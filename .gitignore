@@ -18,3 +18,9 @@ Scripts/rv_build.bat
 
 # EDK II external (not in this repo)
 /../edk2/
+
+edk2/
+build_output.txt
+test.img
+qemu_ovmf/
+test_efi/
