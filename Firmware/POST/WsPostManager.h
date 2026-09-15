@@ -1,8 +1,11 @@
 /** @file
  *  POST Manager Header for WS.firmware
  *
- *  Provides POST initialization and status reporting for the firmware.
+ *  Provides DXE-phase POST status reporting for the firmware.
  *  Uses a table-driven stage execution model.
+ *
+ *  This is NOT a SEC/PEI hardware POST. It runs as a DXE driver
+ *  and tracks the results of software-level initialization stages.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -21,11 +24,23 @@
 
 ///
 /// Maximum number of POST stages tracked.
+/// When exceeded, PostRecordStage() returns EFI_OUT_OF_RESOURCES.
 ///
 #define WS_POST_MAX_STAGES  16
 
 ///
 /// Individual POST stage record.
+///
+/// Each record stores the stage identifier, the semantic result of the
+/// stage, and the UEFI status code from the underlying operation.
+///
+/// Coherence rules:
+///   PostResultPass        + EFI_SUCCESS       (normal)
+///   PostResultWarning     + EFI_SUCCESS       (degraded but functional)
+///   PostResultError       + EFI_DEVICE_ERROR  (or other error)
+///   PostResultSkipped     + EFI_SUCCESS       (intentionally not run)
+///   PostResultUnavailable + EFI_UNSUPPORTED   (no hardware/driver)
+///   PostResultNotPerformed+ EFI_SUCCESS       (no real check exists)
 ///
 typedef struct {
   WS_POST_STAGE    Stage;
@@ -35,6 +50,9 @@ typedef struct {
 
 ///
 /// POST Manager context.
+///
+/// Obtained via WsPostManagerGetContext(), which copies this structure
+/// to the caller's buffer. The caller cannot modify the internal state.
 ///
 typedef struct {
   UINT32                Version;
@@ -47,11 +65,12 @@ typedef struct {
 /**
   Initialize the POST Manager and execute the POST sequence.
 
-  If already initialized, returns EFI_SUCCESS without re-executing
-  the POST sequence (prevents double initialization).
+  Performs one-time initialization: zeroes context, runs all stages
+  from the stage table, and records results.
 
-  @retval EFI_SUCCESS            POST initialization completed successfully.
-  @retval EFI_OUT_OF_RESOURCES   POST stage count exceeds maximum.
+  @retval EFI_SUCCESS          POST initialization completed successfully.
+  @retval EFI_ALREADY_STARTED  POST Manager is already initialized.
+  @retval EFI_OUT_OF_RESOURCES POST stage count exceeds WS_POST_MAX_STAGES.
 **/
 EFI_STATUS
 EFIAPI
@@ -60,7 +79,11 @@ WsPostManagerInitialize (
   );
 
 /**
-  Reset the POST Manager, allowing re-execution of the POST sequence.
+  Reset the POST Manager, returning it to uninitialized state.
+
+  Clears all recorded stage data and the overall result.
+  After reset, WsPostManagerInitialize() can be called again
+  to re-execute the POST sequence.
 
   @retval EFI_SUCCESS  POST Manager reset successfully.
 **/
@@ -72,6 +95,9 @@ WsPostManagerReset (
 
 /**
   Get the current POST Manager context (copy to caller's buffer).
+
+  The internal context is copied via CopyMem(); the caller receives
+  an independent snapshot and cannot modify the manager's state.
 
   @param[out] Context  Pointer to receive the POST manager context.
                        The caller must provide a valid buffer of at least

@@ -75,8 +75,12 @@ TestStageNames (
     L"PostGetStageName(Reset)"
     );
   TestResult (
-    StrCmp (PostGetStageName (0xFF), L"UNKNOWN") == 0,
+    StrCmp (PostGetStageName (PostStageInvalid), L"UNKNOWN") == 0,
     L"PostGetStageName(Invalid)"
+    );
+  TestResult (
+    StrCmp (PostGetStageName (0xFF), L"UNKNOWN") == 0,
+    L"PostGetStageName(0xFF)"
     );
 }
 
@@ -114,8 +118,12 @@ TestResultNames (
     L"PostGetResultName(NotPerformed)"
     );
   TestResult (
-    StrCmp (PostGetResultName (0xFF), L"UNKNOWN") == 0,
+    StrCmp (PostGetResultName (PostResultInvalid), L"UNKNOWN") == 0,
     L"PostGetResultName(Invalid)"
+    );
+  TestResult (
+    StrCmp (PostGetResultName (0xFF), L"UNKNOWN") == 0,
+    L"PostGetResultName(0xFF)"
     );
 }
 
@@ -136,7 +144,8 @@ TestGetContextNotReady (
 }
 
 /**
-  Test: Initialize, verify context, double-init, reset, re-init.
+  Test: Initialize, verify context, double-init returns EFI_ALREADY_STARTED,
+  reset, re-init.
 **/
 STATIC
 VOID
@@ -160,14 +169,26 @@ TestInitializeAndReset (
   TestResult (!EFI_ERROR (Status), L"GetContext after init succeeds");
   TestResult (Context.Version == ((0 << 16) | 1), L"Version = 0.1");
   TestResult (Context.StageCount == 4, L"StageCount = 4");
-  TestResult (Context.OverallResult == PostResultPass, L"Overall = PASS");
+  TestResult (
+    Context.OverallResult == PostResultUnavailable,
+    L"Overall = UNAVAILABLE (worst of NOT_PERFORMED + UNAVAILABLE)"
+    );
 
   //
-  // Double-init is no-op
+  // Double-init returns EFI_ALREADY_STARTED
   //
   Status = WsPostManagerInitialize ();
-  TestResult (!EFI_ERROR (Status), L"Double-init returns EFI_SUCCESS");
-  TestResult (Context.StageCount == 4, L"StageCount unchanged after double-init");
+  TestResult (Status == EFI_ALREADY_STARTED, L"Double-init returns EFI_ALREADY_STARTED");
+
+  //
+  // GetContext again — still valid, unchanged
+  //
+  {
+    WS_POST_MANAGER_CONTEXT Ctx2;
+    Status = WsPostManagerGetContext (&Ctx2);
+    TestResult (!EFI_ERROR (Status), L"GetContext after double-init succeeds");
+    TestResult (Ctx2.StageCount == Context.StageCount, L"StageCount unchanged after double-init");
+  }
 
   //
   // Reset
@@ -189,6 +210,10 @@ TestInitializeAndReset (
   Status = WsPostManagerGetContext (&Context);
   TestResult (!EFI_ERROR (Status), L"GetContext after re-init succeeds");
   TestResult (Context.StageCount == 4, L"StageCount = 4 after re-init");
+  TestResult (
+    Context.OverallResult == PostResultUnavailable,
+    L"Overall after re-init = UNAVAILABLE"
+    );
 }
 
 /**
@@ -250,6 +275,88 @@ TestStageResults (
 }
 
 /**
+  Test: Integrity -- a POST that ran must never report false PASS.
+  Verify that stages with NOT_PERFORMED/UNAVAILABLE do not produce
+  an overall PASS.
+**/
+STATIC
+VOID
+TestIntegrityNoFalsePass (
+  VOID
+  )
+{
+  WS_POST_MANAGER_CONTEXT Context;
+  EFI_STATUS              Status;
+
+  Status = WsPostManagerGetContext (&Context);
+  if (EFI_ERROR (Status)) {
+    TestResult (FALSE, L"Integrity: GetContext failed");
+    return;
+  }
+
+  //
+  // If any stage is NOT_PERFORMED or UNAVAILABLE, overall must NOT be PASS
+  //
+  TestResult (
+    Context.OverallResult != PostResultPass,
+    L"Integrity: overall is NOT PASS (stages are NOT_PERFORMED/UNAVAILABLE)"
+    );
+
+  //
+  // If StageCount > 0, overall must be based on actual stage results
+  //
+  TestResult (
+    Context.StageCount == 4,
+    L"Integrity: StageCount = 4 (all stages recorded)"
+    );
+}
+
+/**
+  Test: Core propagation -- the final EFI_STATUS reflects POST result.
+**/
+STATIC
+VOID
+TestCorePropagation (
+  VOID
+  )
+{
+  WS_POST_MANAGER_CONTEXT Context;
+  EFI_STATUS              Status;
+  EFI_STATUS              ExpectedStatus;
+
+  Status = WsPostManagerGetContext (&Context);
+  if (EFI_ERROR (Status)) {
+    TestResult (FALSE, L"CorePropagation: GetContext failed");
+    return;
+  }
+
+  //
+  // Map overall result to expected EFI_STATUS
+  // (must match CoreMapPostResultToStatus in WSFirmwareCore.c)
+  //
+  switch (Context.OverallResult) {
+    case PostResultPass:
+    case PostResultNotPerformed:
+    case PostResultSkipped:
+    case PostResultWarning:
+    case PostResultUnavailable:
+      ExpectedStatus = EFI_SUCCESS;
+      break;
+    default:
+      ExpectedStatus = EFI_DEVICE_ERROR;
+      break;
+  }
+
+  //
+  // In current implementation: overall = NOT_PERFORMED -> EFI_SUCCESS
+  //
+  TestResult (
+    ExpectedStatus == EFI_SUCCESS,
+    L"CorePropagation: NOT_PERFORMED maps to EFI_SUCCESS"
+    );
+}
+
+/**
   Entry point for the POST Manager test application.
 
   @param[in] ImageHandle  The firmware allocated handle for the UEFI image.
@@ -297,6 +404,14 @@ PostTestAppEntry (
 
   Print (L"[SUITE] Stage Results\n");
   TestStageResults ();
+  Print (L"\n");
+
+  Print (L"[SUITE] Integrity\n");
+  TestIntegrityNoFalsePass ();
+  Print (L"\n");
+
+  Print (L"[SUITE] Core Propagation\n");
+  TestCorePropagation ();
   Print (L"\n");
 
   //

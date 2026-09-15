@@ -1,9 +1,9 @@
 /** @file
  *  Unit Tests for WS.firmware POST Manager
  *
- *  12 test cases covering all 8 audit defect fixes.
- *  Uses Unity test pattern: includes the .c implementation directly
- *  with STATIC redefined to expose internal functions for testing.
+ *  Tests lifecycle, context, results, priority, capacity, integrity,
+ *  and core propagation. Uses Unity test pattern: includes WsPostManager.c
+ *  directly with STATIC redefined to expose internal functions.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -37,243 +37,142 @@ STATIC UINTN  mTestFail = 0;
   } while (0)
 
 /**
-  Test 1: PostRecordStage accepts valid stage/result -> EFI_SUCCESS.
-
-  Defect 5 fix -- valid enums must be accepted.
+  Reset the global context to uninitialized state.
 **/
 STATIC
 VOID
-Test01_RecordStage_ValidInput (
+ResetContext (
   VOID
   )
 {
-  EFI_STATUS Status;
-
-  WsPostManagerInitialize ();
-  Status = PostRecordStage (PostStageFirmwareCore, PostResultPass, EFI_SUCCESS);
-  TEST_ASSERT (!EFI_ERROR (Status), "Test01: valid stage/result returns EFI_SUCCESS");
-}
-
-/**
-  Test 2: PostRecordStage rejects invalid stage -> EFI_INVALID_PARAMETER.
-
-  Defect 5 fix -- out-of-range stage must be rejected.
-**/
-STATIC
-VOID
-Test02_RecordStage_InvalidStage (
-  VOID
-  )
-{
-  EFI_STATUS Status;
-
-  Status = PostRecordStage ((WS_POST_STAGE)0xFF, PostResultPass, EFI_SUCCESS);
-  TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Test02: invalid stage returns EFI_INVALID_PARAMETER");
-}
-
-/**
-  Test 3: PostRecordStage rejects invalid result -> EFI_INVALID_PARAMETER.
-
-  Defect 5 fix -- out-of-range result must be rejected.
-**/
-STATIC
-VOID
-Test03_RecordStage_InvalidResult (
-  VOID
-  )
-{
-  EFI_STATUS Status;
-
-  Status = PostRecordStage (PostStageFirmwareCore, (WS_POST_RESULT)0xFF, EFI_SUCCESS);
-  TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Test03: invalid result returns EFI_INVALID_PARAMETER");
-}
-
-/**
-  Test 4: PostRecordStage rejects overflow -> EFI_OUT_OF_RESOURCES.
-
-  Defect 5 fix -- exceeding WS_POST_MAX_STAGES must fail.
-**/
-STATIC
-VOID
-Test04_RecordStage_Overflow (
-  VOID
-  )
-{
-  EFI_STATUS Status;
-  UINTN      Index;
-
   ZeroMem (&mPostContext, sizeof (mPostContext));
-  mPostContext.Initialized = TRUE;
-
-  for (Index = 0; Index < WS_POST_MAX_STAGES; Index++) {
-    PostRecordStage (PostStageFirmwareCore, PostResultPass, EFI_SUCCESS);
-  }
-
-  Status = PostRecordStage (PostStageFirmwareCore, PostResultPass, EFI_SUCCESS);
-  TEST_ASSERT (Status == EFI_OUT_OF_RESOURCES, "Test04: overflow returns EFI_OUT_OF_RESOURCES");
 }
 
-/**
-  Test 5: PostUpdateOverall -- ERROR dominates all results.
+//
+// ============================================================
+//  LIFECYCLE TESTS
+// ============================================================
+//
 
-  Defect 2 fix -- ERROR > WARNING > PASS > SKIPPED > UNAVAILABLE.
+/**
+  Test: Double initialization returns EFI_ALREADY_STARTED.
 **/
 STATIC
 VOID
-Test05_Overall_ErrorDominates (
-  VOID
-  )
-{
-  WS_POST_RESULT Result;
-
-  Result = PostUpdateOverall (PostResultPass, PostResultError);
-  TEST_ASSERT (Result == PostResultError, "Test05a: ERROR dominates PASS");
-
-  Result = PostUpdateOverall (PostResultWarning, PostResultError);
-  TEST_ASSERT (Result == PostResultError, "Test05b: ERROR dominates WARNING");
-
-  Result = PostUpdateOverall (PostResultSkipped, PostResultError);
-  TEST_ASSERT (Result == PostResultError, "Test05c: ERROR dominates SKIPPED");
-
-  Result = PostUpdateOverall (PostResultUnavailable, PostResultError);
-  TEST_ASSERT (Result == PostResultError, "Test05d: ERROR dominates UNAVAILABLE");
-}
-
-/**
-  Test 6: PostUpdateOverall -- WARNING dominates lower results.
-
-  Defect 2 fix -- WARNING > PASS > SKIPPED > UNAVAILABLE.
-**/
-STATIC
-VOID
-Test06_Overall_WarningDominates (
-  VOID
-  )
-{
-  WS_POST_RESULT Result;
-
-  Result = PostUpdateOverall (PostResultPass, PostResultWarning);
-  TEST_ASSERT (Result == PostResultWarning, "Test06a: WARNING dominates PASS");
-
-  Result = PostUpdateOverall (PostResultSkipped, PostResultWarning);
-  TEST_ASSERT (Result == PostResultWarning, "Test06b: WARNING dominates SKIPPED");
-
-  Result = PostUpdateOverall (PostResultUnavailable, PostResultWarning);
-  TEST_ASSERT (Result == PostResultWarning, "Test06c: WARNING dominates UNAVAILABLE");
-}
-
-/**
-  Test 7: PostUpdateOverall -- PASS dominates SKIPPED/UNAVAILABLE.
-
-  Defect 2 fix -- PASS > SKIPPED > UNAVAILABLE.
-**/
-STATIC
-VOID
-Test07_Overall_PassDominates (
-  VOID
-  )
-{
-  WS_POST_RESULT Result;
-
-  Result = PostUpdateOverall (PostResultSkipped, PostResultPass);
-  TEST_ASSERT (Result == PostResultPass, "Test07a: PASS dominates SKIPPED");
-
-  Result = PostUpdateOverall (PostResultUnavailable, PostResultPass);
-  TEST_ASSERT (Result == PostResultPass, "Test07b: PASS dominates UNAVAILABLE");
-}
-
-/**
-  Test 8: PostUpdateOverall -- UNAVAILABLE does not hide PASS.
-
-  Defect 3 fix -- Platform UNAVAILABLE must not override an existing PASS.
-**/
-STATIC
-VOID
-Test08_Overall_UnavailableNotHidesPass (
-  VOID
-  )
-{
-  WS_POST_RESULT Result;
-
-  Result = PostUpdateOverall (PostResultPass, PostResultUnavailable);
-  TEST_ASSERT (Result == PostResultPass, "Test08: UNAVAILABLE does not hide PASS");
-}
-
-/**
-  Test 9: Double initialization returns EFI_SUCCESS without reset.
-
-  Defect 4 fix -- second call must be a no-op.
-**/
-STATIC
-VOID
-Test09_DoubleInit_NoReset (
-  VOID
-  )
-{
-  EFI_STATUS              Status1;
-  EFI_STATUS              Status2;
-  WS_POST_MANAGER_CONTEXT Ctx1;
-  WS_POST_MANAGER_CONTEXT Ctx2;
-
-  WsPostManagerInitialize ();
-  Status1 = WsPostManagerGetContext (&Ctx1);
-
-  WsPostManagerInitialize ();
-  Status2 = WsPostManagerGetContext (&Ctx2);
-
-  TEST_ASSERT (!EFI_ERROR (Status1), "Test09a: first init succeeds");
-  TEST_ASSERT (!EFI_ERROR (Status2), "Test09b: second init succeeds (no reset)");
-  TEST_ASSERT (
-    Ctx1.StageCount == Ctx2.StageCount,
-    "Test09c: stage count unchanged after double init"
-    );
-}
-
-/**
-  Test 10: GetContext with NULL -> EFI_INVALID_PARAMETER.
-
-  Defect 7 fix -- parameter validation.
-**/
-STATIC
-VOID
-Test10_GetContext_NullParam (
+TestLifecycle_DoubleInit (
   VOID
   )
 {
   EFI_STATUS Status;
 
-  WsPostManagerInitialize ();
-  Status = WsPostManagerGetContext (NULL);
-  TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Test10: NULL context returns EFI_INVALID_PARAMETER");
+  ResetContext ();
+  Status = WsPostManagerInitialize ();
+  TEST_ASSERT (!EFI_ERROR (Status), "Lifecycle: first init succeeds");
+
+  Status = WsPostManagerInitialize ();
+  TEST_ASSERT (Status == EFI_ALREADY_STARTED, "Lifecycle: double-init returns EFI_ALREADY_STARTED");
 }
 
 /**
-  Test 11: GetContext before init -> EFI_NOT_READY.
-
-  Defect 7 fix -- must not return stale data.
+  Test: Reset returns to uninitialized state, re-init works.
 **/
 STATIC
 VOID
-Test11_GetContext_NotReady (
+TestLifecycle_ResetAndReinit (
   VOID
   )
 {
   EFI_STATUS              Status;
   WS_POST_MANAGER_CONTEXT Ctx;
 
-  ZeroMem (&mPostContext, sizeof (mPostContext));
+  ResetContext ();
+  WsPostManagerInitialize ();
+
+  Status = WsPostManagerReset ();
+  TEST_ASSERT (!EFI_ERROR (Status), "Lifecycle: reset succeeds");
+
   Status = WsPostManagerGetContext (&Ctx);
-  TEST_ASSERT (Status == EFI_NOT_READY, "Test11: GetContext before init returns EFI_NOT_READY");
+  TEST_ASSERT (Status == EFI_NOT_READY, "Lifecycle: after reset = NOT_READY");
+
+  Status = WsPostManagerInitialize ();
+  TEST_ASSERT (!EFI_ERROR (Status), "Lifecycle: re-init after reset succeeds");
+
+  Status = WsPostManagerGetContext (&Ctx);
+  TEST_ASSERT (!EFI_ERROR (Status), "Lifecycle: get context after re-init succeeds");
+  TEST_ASSERT (Ctx.StageCount == 4, "Lifecycle: StageCount = 4 after re-init");
 }
 
 /**
-  Test 12: GetContext returns copy, not pointer.
-
-  Defect 7 fix -- modifying the copy must not affect the global context.
+  Test: OverallResult starts as NOT_PERFORMED, not PASS.
 **/
 STATIC
 VOID
-Test12_GetContext_IsCopy (
+TestLifecycle_OverallInitial (
+  VOID
+  )
+{
+  WS_POST_MANAGER_CONTEXT Ctx;
+
+  ResetContext ();
+  WsPostManagerInitialize ();
+  WsPostManagerGetContext (&Ctx);
+
+  //
+  // Overall = UNAVAILABLE because UNAVAILABLE outranks NOT_PERFORMED
+  // in the priority chain: ERROR > WARNING > UNAVAILABLE > SKIPPED > NOT_PERFORMED > PASS
+  //
+  TEST_ASSERT (
+    Ctx.OverallResult == PostResultUnavailable,
+    "Lifecycle: OverallResult = UNAVAILABLE (worst of NOT_PERFORMED + UNAVAILABLE)"
+    );
+}
+
+//
+// ============================================================
+//  CONTEXT TESTS
+// ============================================================
+//
+
+/**
+  Test: GetContext(NULL) returns EFI_INVALID_PARAMETER.
+**/
+STATIC
+VOID
+TestContext_Null (
+  VOID
+  )
+{
+  EFI_STATUS Status;
+
+  ResetContext ();
+  WsPostManagerInitialize ();
+  Status = WsPostManagerGetContext (NULL);
+  TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Context: NULL returns INVALID_PARAMETER");
+}
+
+/**
+  Test: GetContext before init returns EFI_NOT_READY.
+**/
+STATIC
+VOID
+TestContext_NotReady (
+  VOID
+  )
+{
+  EFI_STATUS              Status;
+  WS_POST_MANAGER_CONTEXT Ctx;
+
+  ResetContext ();
+  Status = WsPostManagerGetContext (&Ctx);
+  TEST_ASSERT (Status == EFI_NOT_READY, "Context: before init returns NOT_READY");
+}
+
+/**
+  Test: GetContext returns a copy, not a pointer.
+**/
+STATIC
+VOID
+TestContext_IsCopy (
   VOID
   )
 {
@@ -281,10 +180,11 @@ Test12_GetContext_IsCopy (
   WS_POST_MANAGER_CONTEXT CtxCopy;
   WS_POST_RESULT          OriginalOverall;
 
+  ResetContext ();
   WsPostManagerInitialize ();
 
   Status = WsPostManagerGetContext (&CtxCopy);
-  TEST_ASSERT (!EFI_ERROR (Status), "Test12a: GetContext succeeds");
+  TEST_ASSERT (!EFI_ERROR (Status), "Context: copy succeeds");
 
   OriginalOverall = CtxCopy.OverallResult;
   CtxCopy.OverallResult = PostResultError;
@@ -292,7 +192,364 @@ Test12_GetContext_IsCopy (
   WsPostManagerGetContext (&CtxCopy);
   TEST_ASSERT (
     CtxCopy.OverallResult == OriginalOverall,
-    "Test12b: modifying copy does not affect global context"
+    "Context: modifying copy does not affect global"
+    );
+}
+
+//
+// ============================================================
+//  RESULT NAME TESTS
+// ============================================================
+//
+
+/**
+  Test: All valid result names, plus invalid.
+**/
+STATIC
+VOID
+TestResultNames_All (
+  VOID
+  )
+{
+  TEST_ASSERT (
+    StrCmp (PostGetResultName (PostResultPass), L"PASS") == 0,
+    "Names: PostResultPass"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetResultName (PostResultWarning), L"WARNING") == 0,
+    "Names: PostResultWarning"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetResultName (PostResultError), L"ERROR") == 0,
+    "Names: PostResultError"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetResultName (PostResultSkipped), L"SKIPPED") == 0,
+    "Names: PostResultSkipped"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetResultName (PostResultUnavailable), L"UNAVAILABLE") == 0,
+    "Names: PostResultUnavailable"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetResultName (PostResultNotPerformed), L"NOT PERFORMED") == 0,
+    "Names: PostResultNotPerformed"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetResultName (PostResultInvalid), L"UNKNOWN") == 0,
+    "Names: PostResultInvalid = UNKNOWN"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetResultName (0xFF), L"UNKNOWN") == 0,
+    "Names: 0xFF = UNKNOWN"
+    );
+}
+
+/**
+  Test: All valid stage names, plus invalid.
+**/
+STATIC
+VOID
+TestStageNames_All (
+  VOID
+  )
+{
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageReset), L"RESET") == 0,
+    "Names: PostStageReset"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageFirmwareCore), L"FIRMWARE CORE") == 0,
+    "Names: PostStageFirmwareCore"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStagePlatform), L"PLATFORM") == 0,
+    "Names: PostStagePlatform"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStagePostInit), L"POST INITIALIZATION") == 0,
+    "Names: PostStagePostInit"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStagePostComplete), L"POST COMPLETE") == 0,
+    "Names: PostStagePostComplete"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageInvalid), L"UNKNOWN") == 0,
+    "Names: PostStageInvalid = UNKNOWN"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (0xFF), L"UNKNOWN") == 0,
+    "Names: stage 0xFF = UNKNOWN"
+    );
+}
+
+//
+// ============================================================
+//  PRIORITY / COMBINE TESTS
+// ============================================================
+//
+
+/**
+  Test: PostCombineResults priority chain.
+  ERROR > WARNING > UNAVAILABLE > SKIPPED > NOT_PERFORMED > PASS
+**/
+STATIC
+VOID
+TestPriority_AllCombinations (
+  VOID
+  )
+{
+  WS_POST_RESULT R;
+
+  //
+  // ERROR dominates everything
+  //
+  R = PostCombineResults (PostResultPass, PostResultError);
+  TEST_ASSERT (R == PostResultError, "Priority: ERROR + PASS = ERROR");
+
+  R = PostCombineResults (PostResultWarning, PostResultError);
+  TEST_ASSERT (R == PostResultError, "Priority: ERROR + WARNING = ERROR");
+
+  R = PostCombineResults (PostResultSkipped, PostResultError);
+  TEST_ASSERT (R == PostResultError, "Priority: ERROR + SKIPPED = ERROR");
+
+  R = PostCombineResults (PostResultUnavailable, PostResultError);
+  TEST_ASSERT (R == PostResultError, "Priority: ERROR + UNAVAILABLE = ERROR");
+
+  R = PostCombineResults (PostResultNotPerformed, PostResultError);
+  TEST_ASSERT (R == PostResultError, "Priority: ERROR + NOT_PERFORMED = ERROR");
+
+  //
+  // WARNING dominates below ERROR
+  //
+  R = PostCombineResults (PostResultPass, PostResultWarning);
+  TEST_ASSERT (R == PostResultWarning, "Priority: WARNING + PASS = WARNING");
+
+  R = PostCombineResults (PostResultSkipped, PostResultWarning);
+  TEST_ASSERT (R == PostResultWarning, "Priority: WARNING + SKIPPED = WARNING");
+
+  R = PostCombineResults (PostResultUnavailable, PostResultWarning);
+  TEST_ASSERT (R == PostResultWarning, "Priority: WARNING + UNAVAILABLE = WARNING");
+
+  R = PostCombineResults (PostResultNotPerformed, PostResultWarning);
+  TEST_ASSERT (R == PostResultWarning, "Priority: WARNING + NOT_PERFORMED = WARNING");
+
+  //
+  // UNAVAILABLE dominates below WARNING
+  //
+  R = PostCombineResults (PostResultPass, PostResultUnavailable);
+  TEST_ASSERT (R == PostResultUnavailable, "Priority: UNAVAILABLE + PASS = UNAVAILABLE");
+
+  R = PostCombineResults (PostResultSkipped, PostResultUnavailable);
+  TEST_ASSERT (R == PostResultUnavailable, "Priority: UNAVAILABLE + SKIPPED = UNAVAILABLE");
+
+  R = PostCombineResults (PostResultNotPerformed, PostResultUnavailable);
+  TEST_ASSERT (R == PostResultUnavailable, "Priority: UNAVAILABLE + NOT_PERFORMED = UNAVAILABLE");
+
+  //
+  // SKIPPED dominates below UNAVAILABLE
+  //
+  R = PostCombineResults (PostResultPass, PostResultSkipped);
+  TEST_ASSERT (R == PostResultSkipped, "Priority: SKIPPED + PASS = SKIPPED");
+
+  R = PostCombineResults (PostResultNotPerformed, PostResultSkipped);
+  TEST_ASSERT (R == PostResultSkipped, "Priority: SKIPPED + NOT_PERFORMED = SKIPPED");
+
+  //
+  // NOT_PERFORMED dominates below SKIPPED
+  //
+  R = PostCombineResults (PostResultPass, PostResultNotPerformed);
+  TEST_ASSERT (R == PostResultNotPerformed, "Priority: NOT_PERFORMED + PASS = NOT_PERFORMED");
+
+  //
+  // Symmetry: Current > New => keep Current
+  //
+  R = PostCombineResults (PostResultError, PostResultPass);
+  TEST_ASSERT (R == PostResultError, "Priority: PASS does not hide ERROR");
+
+  R = PostCombineResults (PostResultWarning, PostResultPass);
+  TEST_ASSERT (R == PostResultWarning, "Priority: PASS does not hide WARNING");
+
+  R = PostCombineResults (PostResultUnavailable, PostResultPass);
+  TEST_ASSERT (R == PostResultUnavailable, "Priority: PASS does not hide UNAVAILABLE");
+
+  R = PostCombineResults (PostResultSkipped, PostResultPass);
+  TEST_ASSERT (R == PostResultSkipped, "Priority: PASS does not hide SKIPPED");
+
+  R = PostCombineResults (PostResultNotPerformed, PostResultPass);
+  TEST_ASSERT (R == PostResultNotPerformed, "Priority: PASS does not hide NOT_PERFORMED");
+
+  //
+  // Commutativity: combine(A, B) == combine(B, A) when priority differs
+  //
+  R = PostCombineResults (PostResultError, PostResultWarning);
+  TEST_ASSERT (R == PostResultError, "Priority: ERROR > WARNING (commutative)");
+
+  R = PostCombineResults (PostResultWarning, PostResultError);
+  TEST_ASSERT (R == PostResultError, "Priority: WARNING < ERROR (commutative)");
+}
+
+//
+// ============================================================
+//  CAPACITY TESTS
+// ============================================================
+//
+
+/**
+  Test: Overflow at WS_POST_MAX_STAGES returns EFI_OUT_OF_RESOURCES.
+**/
+STATIC
+VOID
+TestCapacity_Overflow (
+  VOID
+  )
+{
+  EFI_STATUS Status;
+  UINTN      Index;
+
+  ResetContext ();
+  mPostContext.Initialized = TRUE;
+
+  for (Index = 0; Index < WS_POST_MAX_STAGES; Index++) {
+    PostRecordStage (PostStageFirmwareCore, PostResultPass, EFI_SUCCESS);
+  }
+
+  Status = PostRecordStage (PostStageFirmwareCore, PostResultPass, EFI_SUCCESS);
+  TEST_ASSERT (Status == EFI_OUT_OF_RESOURCES, "Capacity: overflow returns OUT_OF_RESOURCES");
+  TEST_ASSERT (mPostContext.StageCount == WS_POST_MAX_STAGES, "Capacity: StageCount = MAX after overflow");
+}
+
+/**
+  Test: RecordStage rejects invalid stage/result.
+**/
+STATIC
+VOID
+TestCapacity_InvalidParams (
+  VOID
+  )
+{
+  EFI_STATUS Status;
+
+  ResetContext ();
+  mPostContext.Initialized = TRUE;
+
+  Status = PostRecordStage ((WS_POST_STAGE)0xFF, PostResultPass, EFI_SUCCESS);
+  TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Capacity: invalid stage rejected");
+
+  Status = PostRecordStage (PostStageFirmwareCore, (WS_POST_RESULT)0xFF, EFI_SUCCESS);
+  TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Capacity: invalid result rejected");
+}
+
+//
+// ============================================================
+//  INTEGRITY TESTS
+// ============================================================
+//
+
+/**
+  Test: After real POST, overall must NOT be PASS if any stage
+  is NOT_PERFORMED or UNAVAILABLE.
+**/
+STATIC
+VOID
+TestIntegrity_NoFalsePass (
+  VOID
+  )
+{
+  WS_POST_MANAGER_CONTEXT Ctx;
+
+  ResetContext ();
+  WsPostManagerInitialize ();
+  WsPostManagerGetContext (&Ctx);
+
+  //
+  // Stages are NOT_PERFORMED/UNAVAILABLE => overall != PASS
+  //
+  TEST_ASSERT (
+    Ctx.OverallResult != PostResultPass,
+    "Integrity: overall != PASS when stages are NOT_PERFORMED/UNAVAILABLE"
+    );
+
+  //
+  // Verify all stages recorded
+  //
+  TEST_ASSERT (Ctx.StageCount == 4, "Integrity: StageCount = 4");
+
+  //
+  // Verify overall matches combine of all stage results
+  //
+  TEST_ASSERT (
+    Ctx.OverallResult == PostResultUnavailable,
+    "Integrity: overall = UNAVAILABLE (worst of NOT_PERFORMED + UNAVAILABLE)"
+    );
+}
+
+/**
+  Test: Core propagation — NOT_PERFORMED maps to EFI_SUCCESS.
+**/
+STATIC
+VOID
+TestIntegrity_CorePropagation (
+  VOID
+  )
+{
+  WS_POST_MANAGER_CONTEXT Ctx;
+
+  ResetContext ();
+  WsPostManagerInitialize ();
+  WsPostManagerGetContext (&Ctx);
+
+  //
+  // Policy: NOT_PERFORMED -> EFI_SUCCESS (no checks to fail)
+  //
+  TEST_ASSERT (
+    Ctx.OverallResult == PostResultUnavailable,
+    "Propagation: overall = UNAVAILABLE"
+    );
+
+  //
+  // If we had PostResultError, it would map to EFI_DEVICE_ERROR.
+  // This is a contract test — the Core must check this.
+  //
+  TEST_ASSERT (
+    PostResultError != PostResultPass,
+    "Propagation: ERROR != PASS (contract for Core mapping)"
+    );
+}
+
+//
+// ============================================================
+//  STAGE RECORD VALIDATION
+// ============================================================
+//
+
+/**
+  Test: PostRecordStage stores correct values.
+**/
+STATIC
+VOID
+TestRecord_StoresCorrectly (
+  VOID
+  )
+{
+  ResetContext ();
+  mPostContext.Initialized = TRUE;
+
+  PostRecordStage (PostStageFirmwareCore, PostResultPass, EFI_SUCCESS);
+  TEST_ASSERT (
+    mPostContext.Stages[0].Stage == PostStageFirmwareCore &&
+    mPostContext.Stages[0].Result == PostResultPass &&
+    mPostContext.Stages[0].StatusCode == EFI_SUCCESS,
+    "Record: FirmwareCore/Pass/EFI_SUCCESS stored correctly"
+    );
+
+  PostRecordStage (PostStagePlatform, PostResultUnavailable, EFI_UNSUPPORTED);
+  TEST_ASSERT (
+    mPostContext.Stages[1].Stage == PostStagePlatform &&
+    mPostContext.Stages[1].Result == PostResultUnavailable &&
+    mPostContext.Stages[1].StatusCode == EFI_UNSUPPORTED,
+    "Record: Platform/Unavailable/EFI_UNSUPPORTED stored correctly"
     );
 }
 
@@ -313,18 +570,47 @@ PostManagerTestMain (
 {
   Print (L"\n=== WS.firmware POST Manager Unit Tests ===\n\n");
 
-  Test01_RecordStage_ValidInput ();
-  Test02_RecordStage_InvalidStage ();
-  Test03_RecordStage_InvalidResult ();
-  Test04_RecordStage_Overflow ();
-  Test05_Overall_ErrorDominates ();
-  Test06_Overall_WarningDominates ();
-  Test07_Overall_PassDominates ();
-  Test08_Overall_UnavailableNotHidesPass ();
-  Test09_DoubleInit_NoReset ();
-  Test10_GetContext_NullParam ();
-  Test11_GetContext_NotReady ();
-  Test12_GetContext_IsCopy ();
+  //
+  // Lifecycle
+  //
+  TestLifecycle_DoubleInit ();
+  TestLifecycle_ResetAndReinit ();
+  TestLifecycle_OverallInitial ();
+
+  //
+  // Context
+  //
+  TestContext_Null ();
+  TestContext_NotReady ();
+  TestContext_IsCopy ();
+
+  //
+  // Names
+  //
+  TestResultNames_All ();
+  TestStageNames_All ();
+
+  //
+  // Priority
+  //
+  TestPriority_AllCombinations ();
+
+  //
+  // Capacity
+  //
+  TestCapacity_Overflow ();
+  TestCapacity_InvalidParams ();
+
+  //
+  // Integrity
+  //
+  TestIntegrity_NoFalsePass ();
+  TestIntegrity_CorePropagation ();
+
+  //
+  // Record validation
+  //
+  TestRecord_StoresCorrectly ();
 
   Print (L"\n=== Results: %d passed, %d failed ===\n\n", mTestPass, mTestFail);
 

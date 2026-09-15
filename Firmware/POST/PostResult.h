@@ -14,14 +14,20 @@
 ///
 /// POST Result codes.
 ///
+/// Priority chain (worst to best) for combining stage results:
+///   ERROR > WARNING > UNAVAILABLE > SKIPPED > NOT_PERFORMED > PASS
+///
+/// An empty or incomplete POST must never result in PASS.
+///
 typedef enum {
-  PostResultPass         = 0x00,
-  PostResultWarning      = 0x01,
-  PostResultError        = 0x02,
-  PostResultSkipped      = 0x03,
-  PostResultUnavailable  = 0x04,
-  PostResultNotPerformed = 0x05,
-  PostResultMax          = 0xFF
+  PostResultPass         = 0x00,  ///< Stage passed all checks.
+  PostResultWarning      = 0x01,  ///< Stage completed with a non-critical issue.
+  PostResultError        = 0x02,  ///< Stage failed.
+  PostResultSkipped      = 0x03,  ///< Stage was intentionally skipped.
+  PostResultUnavailable  = 0x04,  ///< Stage cannot run (hardware/driver not present).
+  PostResultNotPerformed = 0x05,  ///< Stage was not executed (no real check exists yet).
+  PostResultCount        = 0x06,  ///< Number of valid result values (sentinel).
+  PostResultInvalid      = 0xFF   ///< Invalid/uninitialized result.
 } WS_POST_RESULT;
 
 ///

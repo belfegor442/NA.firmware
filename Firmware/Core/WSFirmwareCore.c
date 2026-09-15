@@ -4,6 +4,9 @@
  *  Main entry point for the WS.firmware DXE phase. Initializes the firmware
  *  core, executes the POST sequence via the Post Manager, and reports status.
  *
+ *  This is a DXE-phase driver. It does NOT perform SEC/PEI hardware
+ *  initialization (memory training, CPU init, etc.).
+ *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
  *  SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -39,6 +42,43 @@ CorePrintBanner (
 }
 
 /**
+  Map a POST overall result to an EFI_STATUS.
+
+  Policy:
+    PostResultPass         -> EFI_SUCCESS
+    PostResultNotPerformed -> EFI_SUCCESS (no checks to fail)
+    PostResultSkipped      -> EFI_SUCCESS (intentionally not run)
+    PostResultWarning      -> EFI_SUCCESS (degraded but functional)
+    PostResultUnavailable  -> EFI_SUCCESS (expected in QEMU environment)
+    PostResultError        -> EFI_DEVICE_ERROR
+
+  @param[in] OverallResult  The POST overall result.
+
+  @retval EFI_STATUS  Mapped status.
+**/
+STATIC
+EFI_STATUS
+CoreMapPostResultToStatus (
+  IN WS_POST_RESULT  OverallResult
+  )
+{
+  switch (OverallResult) {
+    case PostResultPass:
+    case PostResultNotPerformed:
+    case PostResultSkipped:
+    case PostResultWarning:
+    case PostResultUnavailable:
+      return EFI_SUCCESS;
+
+    case PostResultError:
+      return EFI_DEVICE_ERROR;
+
+    default:
+      return EFI_DEVICE_ERROR;
+  }
+}
+
+/**
   The entry point for the WSFirmware Core DXE driver.
 
   @param[in] ImageHandle  The firmware allocated handle for the UEFI image.
@@ -58,17 +98,16 @@ WSFirmwareCoreEntryPoint (
   WS_POST_MANAGER_CONTEXT  PostContext;
 
   //
+  // Validate SystemTable pointer before using any services
+  //
+  if (SystemTable == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  //
   // Print banner
   //
   CorePrintBanner ();
-
-  //
-  // Verify SystemTable pointer
-  //
-  if (SystemTable == NULL) {
-    Print (L"[CORE] ERROR: SystemTable is NULL.\n");
-    return EFI_INVALID_PARAMETER;
-  }
 
   //
   // Initialize POST Manager
@@ -90,12 +129,20 @@ WSFirmwareCoreEntryPoint (
   }
 
   //
-  // Report status
+  // Report status -- POST result influences the final EFI_STATUS
   //
   Print (L"[CORE] POST Overall Result: %s\n", PostGetResultName (PostContext.OverallResult));
-  Print (L"[CORE] POST Stages Executed: %d\n\n", PostContext.StageCount);
-  Print (L"[CORE] Firmware Core: %s\n", PostGetResultName (PostContext.OverallResult));
+  Print (L"[CORE] POST Stages Executed: %d\n", PostContext.StageCount);
+
+  Status = CoreMapPostResultToStatus (PostContext.OverallResult);
+
+  if (EFI_ERROR (Status)) {
+    Print (L"[CORE] Firmware Core: FAIL (%r)\n", Status);
+  } else {
+    Print (L"[CORE] Firmware Core: %s\n", PostGetResultName (PostContext.OverallResult));
+  }
+
   Print (L"[CORE] System ready.\n\n");
 
-  return EFI_SUCCESS;
+  return Status;
 }
