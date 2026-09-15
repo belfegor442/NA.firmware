@@ -24,3 +24,5 @@ build_output.txt
 test.img
 qemu_ovmf/
 test_efi/
+tools/nasm.exe
+tools/ndisasm.exe

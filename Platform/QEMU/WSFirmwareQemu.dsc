@@ -1206,6 +1206,7 @@
   #
   ../Firmware/Core/WSFirmwareCore.inf
   ../Firmware/Core/WsPostTestApp.inf
+  ../Tests/Unit/WsPostManagerTest.inf
 
   MdeModulePkg/Bus/Isa/Ps2MouseDxe/Ps2MouseDxe.inf
 

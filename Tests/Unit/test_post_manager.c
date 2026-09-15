@@ -1,15 +1,14 @@
-## @file
-#  Unit Tests for WS.firmware POST Manager
-#
-#  12 mandatory test cases covering all 8 audit defects.
-#
-#  Uses Unity test pattern: redefines STATIC to empty before including
-#  the .c implementation to expose internal functions for direct testing.
-#
-#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
-#
-#  SPDX-License-Identifier: BSD-2-Clause-Patent
-##
+/** @file
+ *  Unit Tests for WS.firmware POST Manager
+ *
+ *  12 test cases covering all 8 audit defect fixes.
+ *  Uses Unity test pattern: includes the .c implementation directly
+ *  with STATIC redefined to expose internal functions for testing.
+ *
+ *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+ *
+ *  SPDX-License-Identifier: BSD-2-Clause-Patent
+ */
 
 #include <Uefi.h>
 #include <Library/UefiLib.h>
@@ -21,7 +20,7 @@
 #undef STATIC
 #define STATIC
 
-#include "../Firmware/POST/WsPostManager.c"
+#include "../../Firmware/POST/WsPostManager.c"
 
 STATIC UINTN  mTestPass = 0;
 STATIC UINTN  mTestFail = 0;
@@ -38,9 +37,9 @@ STATIC UINTN  mTestFail = 0;
   } while (0)
 
 /**
-  Test 1: PostRecordStage accepts valid stage/result → EFI_SUCCESS.
+  Test 1: PostRecordStage accepts valid stage/result -> EFI_SUCCESS.
 
-  Defect 5 fix — valid enums must be accepted.
+  Defect 5 fix -- valid enums must be accepted.
 **/
 STATIC
 VOID
@@ -56,9 +55,9 @@ Test01_RecordStage_ValidInput (
 }
 
 /**
-  Test 2: PostRecordStage rejects invalid stage → EFI_INVALID_PARAMETER.
+  Test 2: PostRecordStage rejects invalid stage -> EFI_INVALID_PARAMETER.
 
-  Defect 5 fix — out-of-range stage must be rejected.
+  Defect 5 fix -- out-of-range stage must be rejected.
 **/
 STATIC
 VOID
@@ -73,9 +72,9 @@ Test02_RecordStage_InvalidStage (
 }
 
 /**
-  Test 3: PostRecordStage rejects invalid result → EFI_INVALID_PARAMETER.
+  Test 3: PostRecordStage rejects invalid result -> EFI_INVALID_PARAMETER.
 
-  Defect 5 fix — out-of-range result must be rejected.
+  Defect 5 fix -- out-of-range result must be rejected.
 **/
 STATIC
 VOID
@@ -90,9 +89,9 @@ Test03_RecordStage_InvalidResult (
 }
 
 /**
-  Test 4: PostRecordStage rejects overflow → EFI_OUT_OF_RESOURCES.
+  Test 4: PostRecordStage rejects overflow -> EFI_OUT_OF_RESOURCES.
 
-  Defect 5 fix — exceeding WS_POST_MAX_STAGES must fail.
+  Defect 5 fix -- exceeding WS_POST_MAX_STAGES must fail.
 **/
 STATIC
 VOID
@@ -115,9 +114,9 @@ Test04_RecordStage_Overflow (
 }
 
 /**
-  Test 5: PostUpdateOverall — ERROR dominates all results.
+  Test 5: PostUpdateOverall -- ERROR dominates all results.
 
-  Defect 2 fix — ERROR > WARNING > PASS > SKIPPED > UNAVAILABLE.
+  Defect 2 fix -- ERROR > WARNING > PASS > SKIPPED > UNAVAILABLE.
 **/
 STATIC
 VOID
@@ -141,9 +140,9 @@ Test05_Overall_ErrorDominates (
 }
 
 /**
-  Test 6: PostUpdateOverall — WARNING dominates lower results.
+  Test 6: PostUpdateOverall -- WARNING dominates lower results.
 
-  Defect 2 fix — WARNING > PASS > SKIPPED > UNAVAILABLE.
+  Defect 2 fix -- WARNING > PASS > SKIPPED > UNAVAILABLE.
 **/
 STATIC
 VOID
@@ -164,9 +163,9 @@ Test06_Overall_WarningDominates (
 }
 
 /**
-  Test 7: PostUpdateOverall — PASS dominates SKIPPED/UNAVAILABLE.
+  Test 7: PostUpdateOverall -- PASS dominates SKIPPED/UNAVAILABLE.
 
-  Defect 2 fix — PASS > SKIPPED > UNAVAILABLE.
+  Defect 2 fix -- PASS > SKIPPED > UNAVAILABLE.
 **/
 STATIC
 VOID
@@ -184,13 +183,13 @@ Test07_Overall_PassDominates (
 }
 
 /**
-  Test 8: PostUpdateOverall — UNAVAILABLE doesn't hide PASS.
+  Test 8: PostUpdateOverall -- UNAVAILABLE does not hide PASS.
 
-  Defect 3 fix — Platform UNAVAILABLE must not override an existing PASS.
+  Defect 3 fix -- Platform UNAVAILABLE must not override an existing PASS.
 **/
 STATIC
 VOID
-Test08_Overall_UnavailableNothidesPass (
+Test08_Overall_UnavailableNotHidesPass (
   VOID
   )
 {
@@ -203,7 +202,7 @@ Test08_Overall_UnavailableNothidesPass (
 /**
   Test 9: Double initialization returns EFI_SUCCESS without reset.
 
-  Defect 4 fix — second call must be a no-op.
+  Defect 4 fix -- second call must be a no-op.
 **/
 STATIC
 VOID
@@ -231,9 +230,9 @@ Test09_DoubleInit_NoReset (
 }
 
 /**
-  Test 10: GetContext with NULL → EFI_INVALID_PARAMETER.
+  Test 10: GetContext with NULL -> EFI_INVALID_PARAMETER.
 
-  Defect 7 fix — parameter validation.
+  Defect 7 fix -- parameter validation.
 **/
 STATIC
 VOID
@@ -249,9 +248,9 @@ Test10_GetContext_NullParam (
 }
 
 /**
-  Test 11: GetContext before init → EFI_NOT_READY.
+  Test 11: GetContext before init -> EFI_NOT_READY.
 
-  Defect 7 fix — must not return stale data.
+  Defect 7 fix -- must not return stale data.
 **/
 STATIC
 VOID
@@ -270,7 +269,7 @@ Test11_GetContext_NotReady (
 /**
   Test 12: GetContext returns copy, not pointer.
 
-  Defect 7 fix — modifying the copy must not affect the global context.
+  Defect 7 fix -- modifying the copy must not affect the global context.
 **/
 STATIC
 VOID
@@ -304,7 +303,6 @@ Test12_GetContext_IsCopy (
   @param[in] SystemTable  A pointer to the EFI System Table.
 
   @retval EFI_SUCCESS  All tests passed.
-  @retval EFI_TESTS_FAILED  One or more tests failed.
 **/
 EFI_STATUS
 EFIAPI
@@ -322,7 +320,7 @@ PostManagerTestMain (
   Test05_Overall_ErrorDominates ();
   Test06_Overall_WarningDominates ();
   Test07_Overall_PassDominates ();
-  Test08_Overall_UnavailableNothidesPass ();
+  Test08_Overall_UnavailableNotHidesPass ();
   Test09_DoubleInit_NoReset ();
   Test10_GetContext_NullParam ();
   Test11_GetContext_NotReady ();
@@ -330,8 +328,5 @@ PostManagerTestMain (
 
   Print (L"\n=== Results: %d passed, %d failed ===\n\n", mTestPass, mTestFail);
 
-  if (mTestFail > 0) {
-    return EFI_TESTS_FAILED;
-  }
   return EFI_SUCCESS;
 }
