@@ -1,0 +1,43 @@
+## @file
+#  WS.firmware POST Manager Test Application
+#
+#  Standalone UEFI Shell application for testing the POST Manager.
+#
+#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WsPostTestApp
+  FILE_GUID                      = C3D4E5F6-A7B8-4901-2345-6789ABCDEF01
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+
+  ENTRY_POINT                    = PostTestAppEntry
+
+[LibraryClasses]
+  UefiBootServicesTableLib
+  UefiApplicationEntryPoint
+  UefiLib
+  DebugLib
+  PrintLib
+  BaseLib
+  BaseMemoryLib
+  StackCheckLibNull
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[Sources]
+  WsPostTestApp.c
+  ../POST/WsPostManager.c
+  ../POST/WsPostManager.h
+  ../POST/PostStage.h
+  ../POST/PostResult.h
+
+[Protocols]
+
+[Depex]
+  TRUE

@@ -23,7 +23,7 @@
   SUPPORTED_ARCHITECTURES        = X64
   BUILD_TARGETS                  = NOOPT|DEBUG|RELEASE
   SKUID_IDENTIFIER               = DEFAULT
-  FLASH_DEFINITION               = ../WS.firmware/Platform/QEMU/WSFirmwareQemu.fdf
+  FLASH_DEFINITION               = ../Platform/QEMU/WSFirmwareQemu.fdf
 
   #
   # Defines for default states.  These can be changed on the command line.
@@ -197,6 +197,7 @@
   UefiDriverEntryPoint|MdePkg/Library/UefiDriverEntryPoint/UefiDriverEntryPoint.inf
   UefiApplicationEntryPoint|MdePkg/Library/UefiApplicationEntryPoint/UefiApplicationEntryPoint.inf
   DevicePathLib|MdePkg/Library/UefiDevicePathLibDevicePathProtocol/UefiDevicePathLibDevicePathProtocol.inf
+  StackCheckLibNull|MdePkg/Library/StackCheckLibNull/StackCheckLibNull.inf
   NvVarsFileLib|OvmfPkg/Library/NvVarsFileLib/NvVarsFileLib.inf
   FileHandleLib|MdePkg/Library/UefiFileHandleLib/UefiFileHandleLib.inf
   SecurityManagementLib|MdeModulePkg/Library/DxeSecurityManagementLib/DxeSecurityManagementLib.inf
@@ -1203,7 +1204,8 @@
   #
   # WS.firmware Custom Module
   #
-  Core/WSFirmwareCore.inf
+  ../Firmware/Core/WSFirmwareCore.inf
+  ../Firmware/Core/WsPostTestApp.inf
 
   MdeModulePkg/Bus/Isa/Ps2MouseDxe/Ps2MouseDxe.inf
 

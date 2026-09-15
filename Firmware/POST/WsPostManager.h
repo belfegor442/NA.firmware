@@ -1,12 +1,12 @@
-## @file
-#  POST Manager Header for WS.firmware
-#
-#  Provides POST initialization and status reporting for the firmware.
-#
-#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
-#
-#  SPDX-License-Identifier: BSD-2-Clause-Patent
-##
+/** @file
+ *  POST Manager Header for WS.firmware
+ *
+ *  Provides POST initialization and status reporting for the firmware.
+ *
+ *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+ *
+ *  SPDX-License-Identifier: BSD-2-Clause-Patent
+ */
 
 #ifndef WS_POST_MANAGER_H_
 #define WS_POST_MANAGER_H_
@@ -37,6 +37,7 @@ typedef struct {
 ///
 typedef struct {
   UINT32                Version;
+  BOOLEAN               Initialized;
   UINT32                StageCount;
   WS_POST_STAGE_RECORD  Stages[WS_POST_MAX_STAGES];
   WS_POST_RESULT        OverallResult;
@@ -56,18 +57,20 @@ WsPostManagerInitialize (
   );
 
 /**
-  Get the current POST Manager context.
+  Get the current POST Manager context (copy to caller's buffer).
 
   @param[out] Context  Pointer to receive the POST manager context.
+                       The caller must provide a valid buffer of at least
+                       sizeof(WS_POST_MANAGER_CONTEXT) bytes.
 
-  @retval EFI_SUCCESS            Context retrieved successfully.
+  @retval EFI_SUCCESS            Context copied successfully.
   @retval EFI_INVALID_PARAMETER  Context is NULL.
   @retval EFI_NOT_READY          POST manager has not been initialized.
 **/
 EFI_STATUS
 EFIAPI
 WsPostManagerGetContext (
-  OUT WS_POST_MANAGER_CONTEXT  **Context
+  OUT WS_POST_MANAGER_CONTEXT  *Context
   );
 
 #endif /* WS_POST_MANAGER_H_ */

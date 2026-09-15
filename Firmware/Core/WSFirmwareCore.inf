@@ -19,11 +19,19 @@
 
 [LibraryClasses]
   UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  UefiDriverEntryPoint
   UefiLib
   DebugLib
   PrintLib
   BaseLib
   BaseMemoryLib
+  PcdLib
+  MemoryAllocationLib
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
 
 [Sources]
   WSFirmwareCore.c

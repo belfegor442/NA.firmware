@@ -1,16 +1,17 @@
-## @file
-#  POST Manager Implementation for WS.firmware
-#
-#  Executes the POST initialization sequence and reports results.
-#
-#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
-#
-#  SPDX-License-Identifier: BSD-2-Clause-Patent
-##
+/** @file
+ *  POST Manager Implementation for WS.firmware
+ *
+ *  Executes the POST initialization sequence and reports results.
+ *
+ *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+ *
+ *  SPDX-License-Identifier: BSD-2-Clause-Patent
+ */
 
 #include <Uefi.h>
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
+#include <Library/BaseMemoryLib.h>
 
 #include "WsPostManager.h"
 
@@ -20,6 +21,40 @@
 STATIC WS_POST_MANAGER_CONTEXT  mPostContext;
 
 /**
+  Validate a POST stage enum value.
+
+  @param[in] Stage  The POST stage to validate.
+
+  @retval TRUE   Stage is valid.
+  @retval FALSE  Stage is out of range.
+**/
+STATIC
+BOOLEAN
+PostIsValidStage (
+  IN WS_POST_STAGE  Stage
+  )
+{
+  return (Stage > PostStageReset && Stage < PostStageMax);
+}
+
+/**
+  Validate a POST result enum value.
+
+  @param[in] Result  The POST result to validate.
+
+  @retval TRUE   Result is valid.
+  @retval FALSE  Result is out of range.
+**/
+STATIC
+BOOLEAN
+PostIsValidResult (
+  IN WS_POST_RESULT  Result
+  )
+{
+  return (Result <= PostResultNotPerformed);
+}
+
+/**
   Record a POST stage result.
 
   @param[in] Stage      The POST stage identifier.
@@ -27,7 +62,8 @@ STATIC WS_POST_MANAGER_CONTEXT  mPostContext;
   @param[in] StatusCode Additional status code (optional, 0 if not applicable).
 
   @retval EFI_SUCCESS            Result recorded successfully.
-  @retval EFI_OUT_OF_CAPACITY    POST stage count exceeds maximum.
+  @retval EFI_INVALID_PARAMETER  Stage or Result is out of valid range.
+  @retval EFI_OUT_OF_RESOURCES   POST stage count exceeds maximum.
 **/
 STATIC
 EFI_STATUS
@@ -37,6 +73,10 @@ PostRecordStage (
   IN EFI_STATUS      StatusCode
   )
 {
+  if (!PostIsValidStage (Stage) || !PostIsValidResult (Result)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
   if (mPostContext.StageCount >= WS_POST_MAX_STAGES) {
     return EFI_OUT_OF_RESOURCES;
   }
@@ -68,19 +108,22 @@ PostPrintResult (
 /**
   Execute the FIRMWARE CORE POST stage.
 
+  No real hardware validation is performed at this stage in Sprint 01.
+  The stage is marked as NOT PERFORMED.
+
   @retval POST result code.
 **/
 STATIC
 WS_POST_RESULT
-PostStageFirmwareCore (
+PostExecFirmwareCore (
   VOID
   )
 {
   PostPrintResult (
     WS_POST_STAGE_NAME_FIRMWARE_CORE,
-    WS_POST_RESULT_NAME_PASS
+    WS_POST_RESULT_NAME_NOT_PERFORMED
     );
-  return PostResultPass;
+  return PostResultNotPerformed;
 }
 
 /**
@@ -93,7 +136,7 @@ PostStageFirmwareCore (
 **/
 STATIC
 WS_POST_RESULT
-PostStagePlatform (
+PostExecPlatform (
   VOID
   )
 {
@@ -107,47 +150,57 @@ PostStagePlatform (
 /**
   Execute the POST INITIALIZATION stage.
 
+  No real initialization is performed at this stage in Sprint 01.
+  The stage is marked as NOT PERFORMED.
+
   @retval POST result code.
 **/
 STATIC
 WS_POST_RESULT
-PostStagePostInit (
+PostExecPostInit (
   VOID
   )
 {
   PostPrintResult (
     WS_POST_STAGE_NAME_POST_INIT,
-    WS_POST_RESULT_NAME_PASS
+    WS_POST_RESULT_NAME_NOT_PERFORMED
     );
-  return PostResultPass;
+  return PostResultNotPerformed;
 }
 
 /**
   Execute the POST COMPLETE stage.
 
+  No real finalization is performed at this stage in Sprint 01.
+  The stage is marked as NOT PERFORMED.
+
   @retval POST result code.
 **/
 STATIC
 WS_POST_RESULT
-PostStagePostComplete (
+PostExecPostComplete (
   VOID
   )
 {
   PostPrintResult (
     WS_POST_STAGE_NAME_POST_COMPLETE,
-    WS_POST_RESULT_NAME_PASS
+    WS_POST_RESULT_NAME_NOT_PERFORMED
     );
-  return PostResultPass;
+  return PostResultNotPerformed;
 }
 
 /**
   Determine the overall POST result from individual stage results.
 
-  The overall result is the worst result across all stages:
-  ERROR > WARNING > PASS > SKIPPED > UNAVAILABLE.
+  The overall result is the worst result across all stages.
+  Priority (highest to lowest):
+    ERROR > WARNING > PASS > SKIPPED > UNAVAILABLE > NOT PERFORMED
 
-  @param[in] Result  The current overall result.
-  @param[in] New     The new stage result.
+  UNAVAILABLE and NOT PERFORMED from platform/optional stages propagate
+  to the global result only if no PASS or worse result exists.
+
+  @param[in] Current  The current overall result.
+  @param[in] New      The new stage result.
 
   @retval WS_POST_RESULT  The updated overall result.
 **/
@@ -164,6 +217,19 @@ PostUpdateOverall (
 
   if (New == PostResultWarning && Current != PostResultError) {
     return PostResultWarning;
+  }
+
+  if (New == PostResultPass &&
+      Current != PostResultError &&
+      Current != PostResultWarning) {
+    return PostResultPass;
+  }
+
+  if (New == PostResultSkipped &&
+      Current != PostResultError &&
+      Current != PostResultWarning &&
+      Current != PostResultPass) {
+    return PostResultSkipped;
   }
 
   return Current;
@@ -206,20 +272,25 @@ PostGetResultName (
   )
 {
   switch (Result) {
-    case PostResultPass:        return WS_POST_RESULT_NAME_PASS;
-    case PostResultWarning:     return WS_POST_RESULT_NAME_WARNING;
-    case PostResultError:       return WS_POST_RESULT_NAME_ERROR;
-    case PostResultSkipped:     return WS_POST_RESULT_NAME_SKIPPED;
-    case PostResultUnavailable: return WS_POST_RESULT_NAME_UNAVAILABLE;
-    default:                    return L"UNKNOWN";
+    case PostResultPass:         return WS_POST_RESULT_NAME_PASS;
+    case PostResultWarning:      return WS_POST_RESULT_NAME_WARNING;
+    case PostResultError:        return WS_POST_RESULT_NAME_ERROR;
+    case PostResultSkipped:      return WS_POST_RESULT_NAME_SKIPPED;
+    case PostResultUnavailable:  return WS_POST_RESULT_NAME_UNAVAILABLE;
+    case PostResultNotPerformed: return WS_POST_RESULT_NAME_NOT_PERFORMED;
+    default:                     return L"UNKNOWN";
   }
 }
 
 /**
   Initialize the POST Manager and execute the POST sequence.
 
+  If already initialized, returns EFI_SUCCESS without re-executing
+  the POST sequence (prevents double initialization).
+
   @retval EFI_SUCCESS            POST initialization completed successfully.
-  @retval EFI_OUT_OF_CAPACITY    POST stage count exceeds maximum.
+  @retval EFI_ALREADY_STARTED    POST manager was already initialized.
+  @retval EFI_OUT_OF_RESOURCES   POST stage count exceeds maximum.
 **/
 EFI_STATUS
 EFIAPI
@@ -229,6 +300,10 @@ WsPostManagerInitialize (
 {
   EFI_STATUS      Status;
   WS_POST_RESULT  Result;
+
+  if (mPostContext.Initialized) {
+    return EFI_SUCCESS;
+  }
 
   ZeroMem (&mPostContext, sizeof (mPostContext));
   mPostContext.Version = (WS_POST_MANAGER_VERSION_MAJOR << 16) |
@@ -243,7 +318,7 @@ WsPostManagerInitialize (
   //
   // Stage: FIRMWARE CORE
   //
-  Result = PostStageFirmwareCore ();
+  Result = PostExecFirmwareCore ();
   Status = PostRecordStage (PostStageFirmwareCore, Result, EFI_SUCCESS);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -253,7 +328,7 @@ WsPostManagerInitialize (
   //
   // Stage: PLATFORM
   //
-  Result = PostStagePlatform ();
+  Result = PostExecPlatform ();
   Status = PostRecordStage (PostStagePlatform, Result, EFI_UNSUPPORTED);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -263,7 +338,7 @@ WsPostManagerInitialize (
   //
   // Stage: POST INITIALIZATION
   //
-  Result = PostStagePostInit ();
+  Result = PostExecPostInit ();
   Status = PostRecordStage (PostStagePostInit, Result, EFI_SUCCESS);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -273,12 +348,17 @@ WsPostManagerInitialize (
   //
   // Stage: POST COMPLETE
   //
-  Result = PostStagePostComplete ();
+  Result = PostExecPostComplete ();
   Status = PostRecordStage (PostStagePostComplete, Result, EFI_SUCCESS);
   if (EFI_ERROR (Status)) {
     return Status;
   }
   mPostContext.OverallResult = PostUpdateOverall (mPostContext.OverallResult, Result);
+
+  //
+  // Mark as initialized
+  //
+  mPostContext.Initialized = TRUE;
 
   //
   // Print summary
@@ -290,28 +370,30 @@ WsPostManagerInitialize (
 }
 
 /**
-  Get the current POST Manager context.
+  Get the current POST Manager context (copy to caller's buffer).
 
   @param[out] Context  Pointer to receive the POST manager context.
+                       The caller must provide a valid buffer of at least
+                       sizeof(WS_POST_MANAGER_CONTEXT) bytes.
 
-  @retval EFI_SUCCESS            Context retrieved successfully.
+  @retval EFI_SUCCESS            Context copied successfully.
   @retval EFI_INVALID_PARAMETER  Context is NULL.
   @retval EFI_NOT_READY          POST manager has not been initialized.
 **/
 EFI_STATUS
 EFIAPI
 WsPostManagerGetContext (
-  OUT WS_POST_MANAGER_CONTEXT  **Context
+  OUT WS_POST_MANAGER_CONTEXT  *Context
   )
 {
   if (Context == NULL) {
     return EFI_INVALID_PARAMETER;
   }
 
-  if (mPostContext.StageCount == 0) {
+  if (!mPostContext.Initialized) {
     return EFI_NOT_READY;
   }
 
-  *Context = &mPostContext;
+  CopyMem (Context, &mPostContext, sizeof (WS_POST_MANAGER_CONTEXT));
   return EFI_SUCCESS;
 }

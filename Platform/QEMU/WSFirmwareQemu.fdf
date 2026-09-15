@@ -292,13 +292,12 @@ INF OvmfPkg/TdxDxe/TdxDxe.inf
 !include NetworkPkg/Network.fdf.inc
 !if $(NETWORK_ENABLE) == TRUE
   INF  OvmfPkg/VirtioNetDxe/VirtioNet.inf
-
-  #
-  # WS.firmware Custom Module
-  #
-  INF Core/WSFirmwareCore.inf
-
 !endif
+
+#
+# WS.firmware Custom Module
+#
+INF ../Firmware/Core/WSFirmwareCore.inf
 
 #
 # Usb Support

@@ -1,16 +1,17 @@
-## @file
-#  WSFirmware Core DXE Driver
-#
-#  Main entry point for the WS.firmware DXE phase. Initializes the firmware
-#  core, executes the POST sequence via the Post Manager, and reports status.
-#
-#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
-#
-#  SPDX-License-Identifier: BSD-2-Clause-Patent
-##
+/** @file
+ *  WSFirmware Core DXE Driver
+ *
+ *  Main entry point for the WS.firmware DXE phase. Initializes the firmware
+ *  core, executes the POST sequence via the Post Manager, and reports status.
+ *
+ *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+ *
+ *  SPDX-License-Identifier: BSD-2-Clause-Patent
+ */
 
 #include <Uefi.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
 
@@ -58,7 +59,7 @@ WSFirmwareCoreEntryPoint (
   )
 {
   EFI_STATUS                Status;
-  WS_POST_MANAGER_CONTEXT   *PostContext;
+  WS_POST_MANAGER_CONTEXT   PostContext;
 
   //
   // Print banner
@@ -90,7 +91,7 @@ WSFirmwareCoreEntryPoint (
   Print (L"[CORE] POST Manager initialized successfully.\n\n");
 
   //
-  // Retrieve POST results
+  // Retrieve POST results (copy to local buffer)
   //
   Status = WsPostManagerGetContext (&PostContext);
   if (EFI_ERROR (Status)) {
@@ -101,14 +102,20 @@ WSFirmwareCoreEntryPoint (
   //
   // Report overall status
   //
-  Print (L"[CORE] POST Overall Result: %d\n", PostContext->OverallResult);
-  Print (L"[CORE] POST Stages Executed: %d\n", PostContext->StageCount);
+  Print (L"[CORE] POST Overall Result: %d\n", PostContext.OverallResult);
+  Print (L"[CORE] POST Stages Executed: %d\n", PostContext.StageCount);
   Print (L"\n");
 
   //
-  // Core initialization complete
+  // Core initialization complete — report actual overall result
   //
-  Print (L"[CORE] Firmware Core initialization: PASS\n");
+  if (PostContext.OverallResult == PostResultError) {
+    Print (L"[CORE] Firmware Core initialization: ERROR\n");
+  } else if (PostContext.OverallResult == PostResultWarning) {
+    Print (L"[CORE] Firmware Core initialization: WARNING\n");
+  } else {
+    Print (L"[CORE] Firmware Core initialization: PASS\n");
+  }
   Print (L"[CORE] System ready.\n\n");
 
   return EFI_SUCCESS;

@@ -1,0 +1,34 @@
+## @file
+#  POST Manager Unit Test Module
+#
+#  Tests all 8 audit defect fixes across POST Manager.
+#
+#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WsPostManagerTest
+  FILE_GUID                      = B2C3D4E5-F6A7-4890-1234-56789ABCDEF1
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+
+  ENTRY_POINT                    = PostManagerTestMain
+
+[LibraryClasses]
+  UefiBootServicesTableLib
+  UefiLib
+  DebugLib
+  PrintLib
+  BaseLib
+  BaseMemoryLib
+
+[Sources]
+  test_post_manager.c
+
+[Protocols]
+
+[Depex]
+  TRUE

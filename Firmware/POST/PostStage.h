@@ -1,12 +1,12 @@
-## @file
-#  POST Stage Definitions for WS.firmware
-#
-#  Defines the initialization stages executed during POST.
-#
-#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
-#
-#  SPDX-License-Identifier: BSD-2-Clause-Patent
-##
+/** @file
+ *  POST Stage Definitions for WS.firmware
+ *
+ *  Defines the initialization stages executed during POST.
+ *
+ *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+ *
+ *  SPDX-License-Identifier: BSD-2-Clause-Patent
+ */
 
 #ifndef WS_POST_STAGE_H_
 #define WS_POST_STAGE_H_
@@ -26,10 +26,10 @@ typedef enum {
 ///
 /// Human-readable names for POST stages.
 ///
-#define WS_POST_STAGE_NAME_RESET        "RESET"
-#define WS_POST_STAGE_NAME_FIRMWARE_CORE "FIRMWARE CORE"
-#define WS_POST_STAGE_NAME_PLATFORM     "PLATFORM"
-#define WS_POST_STAGE_NAME_POST_INIT    "POST INITIALIZATION"
-#define WS_POST_STAGE_NAME_POST_COMPLETE "POST COMPLETE"
+#define WS_POST_STAGE_NAME_RESET        L"RESET"
+#define WS_POST_STAGE_NAME_FIRMWARE_CORE L"FIRMWARE CORE"
+#define WS_POST_STAGE_NAME_PLATFORM     L"PLATFORM"
+#define WS_POST_STAGE_NAME_POST_INIT    L"POST INITIALIZATION"
+#define WS_POST_STAGE_NAME_POST_COMPLETE L"POST COMPLETE"
 
 #endif /* WS_POST_STAGE_H_ */
