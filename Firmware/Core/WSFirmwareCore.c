@@ -20,22 +20,22 @@
 
 /**
   Print the WS.firmware startup banner.
-
-  @param[in] ImageHandle  The firmware allocated handle for the UEFI image.
 **/
 STATIC
 VOID
 CorePrintBanner (
-  IN EFI_HANDLE  ImageHandle
+  VOID
   )
 {
+  Print (L"\n");
+  Print (L"  ========================================\n");
   Print (L"  WS.firmware  v%d.%d.%d\n",
     WS_FIRMWARE_VERSION_MAJOR,
     WS_FIRMWARE_VERSION_MINOR,
     WS_FIRMWARE_VERSION_PATCH);
   Print (L"  Platform: %a\n", WS_FIRMWARE_PLATFORM);
   Print (L"  DXE Phase\n");
-  Print (L"  ========================================\n");
+  Print (L"  ========================================\n\n");
 }
 
 /**
@@ -54,13 +54,13 @@ WSFirmwareCoreEntryPoint (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  EFI_STATUS                Status;
-  WS_POST_MANAGER_CONTEXT   PostContext;
+  EFI_STATUS               Status;
+  WS_POST_MANAGER_CONTEXT  PostContext;
 
   //
   // Print banner
   //
-  CorePrintBanner (ImageHandle);
+  CorePrintBanner ();
 
   //
   // Verify SystemTable pointer
@@ -76,13 +76,12 @@ WSFirmwareCoreEntryPoint (
   Print (L"[CORE] Initializing POST Manager...\n");
   Status = WsPostManagerInitialize ();
   if (EFI_ERROR (Status)) {
-    Print (L"[CORE] ERROR: POST Manager initialization failed: %r\n", Status);
+    Print (L"[CORE] ERROR: POST initialization failed: %r\n", Status);
     return Status;
   }
-  Print (L"[CORE] POST Manager initialized successfully.\n\n");
 
   //
-  // Retrieve POST results (copy to local buffer)
+  // Retrieve POST results
   //
   Status = WsPostManagerGetContext (&PostContext);
   if (EFI_ERROR (Status)) {
@@ -91,28 +90,11 @@ WSFirmwareCoreEntryPoint (
   }
 
   //
-  // Report overall status
+  // Report status
   //
   Print (L"[CORE] POST Overall Result: %s\n", PostGetResultName (PostContext.OverallResult));
-  Print (L"[CORE] POST Stages Executed: %d\n", PostContext.StageCount);
-  Print (L"\n");
-
-  //
-  // Core initialization complete — report actual overall result
-  //
-  if (PostContext.OverallResult == PostResultError) {
-    Print (L"[CORE] Firmware Core initialization: ERROR\n");
-  } else if (PostContext.OverallResult == PostResultWarning) {
-    Print (L"[CORE] Firmware Core initialization: WARNING\n");
-  } else if (PostContext.OverallResult == PostResultPass) {
-    Print (L"[CORE] Firmware Core initialization: PASS\n");
-  } else if (PostContext.OverallResult == PostResultSkipped) {
-    Print (L"[CORE] Firmware Core initialization: SKIPPED\n");
-  } else if (PostContext.OverallResult == PostResultUnavailable) {
-    Print (L"[CORE] Firmware Core initialization: UNAVAILABLE\n");
-  } else {
-    Print (L"[CORE] Firmware Core initialization: NOT PERFORMED\n");
-  }
+  Print (L"[CORE] POST Stages Executed: %d\n\n", PostContext.StageCount);
+  Print (L"[CORE] Firmware Core: %s\n", PostGetResultName (PostContext.OverallResult));
   Print (L"[CORE] System ready.\n\n");
 
   return EFI_SUCCESS;

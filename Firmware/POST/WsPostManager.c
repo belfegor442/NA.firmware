@@ -2,6 +2,7 @@
  *  POST Manager Implementation for WS.firmware
  *
  *  Executes the POST initialization sequence and reports results.
+ *  Uses a table-driven stage execution model for maintainability.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -19,6 +20,46 @@
 /// Global POST Manager context.
 ///
 STATIC WS_POST_MANAGER_CONTEXT  mPostContext;
+
+/**
+  POST stage execution function pointer type.
+
+  @retval WS_POST_RESULT  Result of the stage execution.
+**/
+typedef
+WS_POST_RESULT
+(EFIAPI *POST_STAGE_EXEC)(VOID);
+
+/**
+  POST stage definition for table-driven execution.
+**/
+typedef struct {
+  WS_POST_STAGE      Stage;
+  CONST CHAR16       *Name;
+  POST_STAGE_EXEC    Execute;
+  EFI_STATUS         StatusCode;
+} POST_STAGE_ENTRY;
+
+STATIC WS_POST_RESULT PostExecFirmwareCore (VOID);
+STATIC WS_POST_RESULT PostExecPlatform     (VOID);
+STATIC WS_POST_RESULT PostExecPostInit     (VOID);
+STATIC WS_POST_RESULT PostExecPostComplete (VOID);
+
+///
+/// Stage execution table — add new stages here.
+///
+STATIC POST_STAGE_ENTRY  mStageTable[] = {
+  { PostStageFirmwareCore, WS_POST_STAGE_NAME_FIRMWARE_CORE,
+    PostExecFirmwareCore,  EFI_SUCCESS      },
+  { PostStagePlatform,     WS_POST_STAGE_NAME_PLATFORM,
+    PostExecPlatform,      EFI_UNSUPPORTED  },
+  { PostStagePostInit,     WS_POST_STAGE_NAME_POST_INIT,
+    PostExecPostInit,      EFI_SUCCESS      },
+  { PostStagePostComplete, WS_POST_STAGE_NAME_POST_COMPLETE,
+    PostExecPostComplete,  EFI_SUCCESS      },
+};
+
+#define STAGE_TABLE_COUNT (sizeof (mStageTable) / sizeof (mStageTable[0]))
 
 /**
   Validate a POST stage enum value.
@@ -106,98 +147,11 @@ PostPrintResult (
 }
 
 /**
-  Execute the FIRMWARE CORE POST stage.
-
-  No real hardware validation is performed at this stage in Sprint 01.
-  The stage is marked as NOT PERFORMED.
-
-  @retval POST result code.
-**/
-STATIC
-WS_POST_RESULT
-PostExecFirmwareCore (
-  VOID
-  )
-{
-  PostPrintResult (
-    WS_POST_STAGE_NAME_FIRMWARE_CORE,
-    WS_POST_RESULT_NAME_NOT_PERFORMED
-    );
-  return PostResultNotPerformed;
-}
-
-/**
-  Execute the PLATFORM POST stage.
-
-  In Sprint 01, no real hardware detection is performed.
-  This stage is marked as UNAVAILABLE.
-
-  @retval POST result code.
-**/
-STATIC
-WS_POST_RESULT
-PostExecPlatform (
-  VOID
-  )
-{
-  PostPrintResult (
-    WS_POST_STAGE_NAME_PLATFORM,
-    WS_POST_RESULT_NAME_UNAVAILABLE
-    );
-  return PostResultUnavailable;
-}
-
-/**
-  Execute the POST INITIALIZATION stage.
-
-  No real initialization is performed at this stage in Sprint 01.
-  The stage is marked as NOT PERFORMED.
-
-  @retval POST result code.
-**/
-STATIC
-WS_POST_RESULT
-PostExecPostInit (
-  VOID
-  )
-{
-  PostPrintResult (
-    WS_POST_STAGE_NAME_POST_INIT,
-    WS_POST_RESULT_NAME_NOT_PERFORMED
-    );
-  return PostResultNotPerformed;
-}
-
-/**
-  Execute the POST COMPLETE stage.
-
-  No real finalization is performed at this stage in Sprint 01.
-  The stage is marked as NOT PERFORMED.
-
-  @retval POST result code.
-**/
-STATIC
-WS_POST_RESULT
-PostExecPostComplete (
-  VOID
-  )
-{
-  PostPrintResult (
-    WS_POST_STAGE_NAME_POST_COMPLETE,
-    WS_POST_RESULT_NAME_NOT_PERFORMED
-    );
-  return PostResultNotPerformed;
-}
-
-/**
   Determine the overall POST result from individual stage results.
 
   The overall result is the worst result across all stages.
   Priority (highest to lowest):
     ERROR > WARNING > PASS > SKIPPED > UNAVAILABLE > NOT PERFORMED
-
-  UNAVAILABLE and NOT PERFORMED from platform/optional stages propagate
-  to the global result only if no PASS or worse result exists.
 
   @param[in] Current  The current overall result.
   @param[in] New      The new stage result.
@@ -233,6 +187,74 @@ PostUpdateOverall (
   }
 
   return Current;
+}
+
+/**
+  Execute the FIRMWARE CORE POST stage.
+
+  No real hardware validation is performed at this stage in Sprint 01.
+  The stage is marked as NOT PERFORMED.
+
+  @retval POST result code.
+**/
+STATIC
+WS_POST_RESULT
+PostExecFirmwareCore (
+  VOID
+  )
+{
+  return PostResultNotPerformed;
+}
+
+/**
+  Execute the PLATFORM POST stage.
+
+  In Sprint 01, no real hardware detection is performed.
+  This stage is marked as UNAVAILABLE.
+
+  @retval POST result code.
+**/
+STATIC
+WS_POST_RESULT
+PostExecPlatform (
+  VOID
+  )
+{
+  return PostResultUnavailable;
+}
+
+/**
+  Execute the POST INITIALIZATION stage.
+
+  No real initialization is performed at this stage in Sprint 01.
+  The stage is marked as NOT PERFORMED.
+
+  @retval POST result code.
+**/
+STATIC
+WS_POST_RESULT
+PostExecPostInit (
+  VOID
+  )
+{
+  return PostResultNotPerformed;
+}
+
+/**
+  Execute the POST COMPLETE stage.
+
+  No real finalization is performed at this stage in Sprint 01.
+  The stage is marked as NOT PERFORMED.
+
+  @retval POST result code.
+**/
+STATIC
+WS_POST_RESULT
+PostExecPostComplete (
+  VOID
+  )
+{
+  return PostResultNotPerformed;
 }
 
 /**
@@ -287,7 +309,6 @@ PostGetResultName (
   the POST sequence (prevents double initialization).
 
   @retval EFI_SUCCESS            POST initialization completed successfully.
-  @retval EFI_ALREADY_STARTED    POST manager was already initialized.
   @retval EFI_OUT_OF_RESOURCES   POST stage count exceeds maximum.
 **/
 EFI_STATUS
@@ -296,8 +317,10 @@ WsPostManagerInitialize (
   VOID
   )
 {
-  EFI_STATUS      Status;
-  WS_POST_RESULT  Result;
+  EFI_STATUS       Status;
+  WS_POST_RESULT   Result;
+  UINTN            Index;
+  POST_STAGE_ENTRY *Entry;
 
   if (mPostContext.Initialized) {
     return EFI_SUCCESS;
@@ -314,44 +337,24 @@ WsPostManagerInitialize (
   Print (L"[POST] Beginning POST sequence...\n\n");
 
   //
-  // Stage: FIRMWARE CORE
+  // Execute all stages from table
   //
-  Result = PostExecFirmwareCore ();
-  Status = PostRecordStage (PostStageFirmwareCore, Result, EFI_SUCCESS);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-  mPostContext.OverallResult = PostUpdateOverall (mPostContext.OverallResult, Result);
+  for (Index = 0; Index < STAGE_TABLE_COUNT; Index++) {
+    Entry = &mStageTable[Index];
 
-  //
-  // Stage: PLATFORM
-  //
-  Result = PostExecPlatform ();
-  Status = PostRecordStage (PostStagePlatform, Result, EFI_UNSUPPORTED);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-  mPostContext.OverallResult = PostUpdateOverall (mPostContext.OverallResult, Result);
+    Result = Entry->Execute ();
+    PostPrintResult (Entry->Name, PostGetResultName (Result));
 
-  //
-  // Stage: POST INITIALIZATION
-  //
-  Result = PostExecPostInit ();
-  Status = PostRecordStage (PostStagePostInit, Result, EFI_SUCCESS);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-  mPostContext.OverallResult = PostUpdateOverall (mPostContext.OverallResult, Result);
+    Status = PostRecordStage (Entry->Stage, Result, Entry->StatusCode);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
 
-  //
-  // Stage: POST COMPLETE
-  //
-  Result = PostExecPostComplete ();
-  Status = PostRecordStage (PostStagePostComplete, Result, EFI_SUCCESS);
-  if (EFI_ERROR (Status)) {
-    return Status;
+    mPostContext.OverallResult = PostUpdateOverall (
+      mPostContext.OverallResult,
+      Result
+      );
   }
-  mPostContext.OverallResult = PostUpdateOverall (mPostContext.OverallResult, Result);
 
   //
   // Mark as initialized
@@ -364,6 +367,21 @@ WsPostManagerInitialize (
   Print (L"\n[POST] POST Summary: %s\n", PostGetResultName (mPostContext.OverallResult));
   Print (L"[POST] Stages executed: %d\n", mPostContext.StageCount);
 
+  return EFI_SUCCESS;
+}
+
+/**
+  Reset the POST Manager, allowing re-execution of the POST sequence.
+
+  @retval EFI_SUCCESS  POST Manager reset successfully.
+**/
+EFI_STATUS
+EFIAPI
+WsPostManagerReset (
+  VOID
+  )
+{
+  ZeroMem (&mPostContext, sizeof (mPostContext));
   return EFI_SUCCESS;
 }
 

@@ -2,6 +2,7 @@
  *  POST Manager Header for WS.firmware
  *
  *  Provides POST initialization and status reporting for the firmware.
+ *  Uses a table-driven stage execution model.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -46,12 +47,26 @@ typedef struct {
 /**
   Initialize the POST Manager and execute the POST sequence.
 
+  If already initialized, returns EFI_SUCCESS without re-executing
+  the POST sequence (prevents double initialization).
+
   @retval EFI_SUCCESS            POST initialization completed successfully.
   @retval EFI_OUT_OF_RESOURCES   POST stage count exceeds maximum.
 **/
 EFI_STATUS
 EFIAPI
 WsPostManagerInitialize (
+  VOID
+  );
+
+/**
+  Reset the POST Manager, allowing re-execution of the POST sequence.
+
+  @retval EFI_SUCCESS  POST Manager reset successfully.
+**/
+EFI_STATUS
+EFIAPI
+WsPostManagerReset (
   VOID
   );
 
@@ -77,7 +92,7 @@ WsPostManagerGetContext (
 
   @param[in] Stage  The POST stage.
 
-  @retval CONST CHAR16*  Name of the stage.
+  @retval CONST CHAR16*  Name of the stage, or L"UNKNOWN" if invalid.
 **/
 CONST CHAR16 *
 PostGetStageName (
@@ -89,7 +104,7 @@ PostGetStageName (
 
   @param[in] Result  The POST result.
 
-  @retval CONST CHAR16*  Name of the result.
+  @retval CONST CHAR16*  Name of the result, or L"UNKNOWN" if invalid.
 **/
 CONST CHAR16 *
 PostGetResultName (
