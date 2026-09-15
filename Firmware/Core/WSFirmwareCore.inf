@@ -1,0 +1,39 @@
+## @file
+#  WSFirmware Core Module Information File
+#
+#  DXE driver that initializes the WS.firmware core and POST sequence.
+#
+#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WSFirmwareCore
+  FILE_GUID                      = A1B2C3D4-E5F6-4890-9234-56789ABCDEF0
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+
+  ENTRY_POINT                    = WSFirmwareCoreEntryPoint
+
+[LibraryClasses]
+  UefiBootServicesTableLib
+  UefiLib
+  DebugLib
+  PrintLib
+  BaseLib
+  BaseMemoryLib
+
+[Sources]
+  WSFirmwareCore.c
+  WSFirmwareCore.h
+  ../POST/WsPostManager.c
+  ../POST/WsPostManager.h
+  ../POST/PostStage.h
+  ../POST/PostResult.h
+
+[Protocols]
+
+[Depex]
+  TRUE

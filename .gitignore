@@ -1,10 +1,20 @@
 Build/
 Conf/target.txt
+Conf/tools_def.txt
+Conf/build_rule.txt
 *.efi
 *.fd
 *.map
 *.pdb
 *.log
 *.zip
+build_log*.txt
+build_module.txt
+rv_build.txt
 .vscode/
 .idea/
+Scripts/edksetup_test.bat
+Scripts/rv_build.bat
+
+# EDK II external (not in this repo)
+/../edk2/
