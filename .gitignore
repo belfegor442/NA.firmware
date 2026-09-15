@@ -1,0 +1,10 @@
+Build/
+Conf/target.txt
+*.efi
+*.fd
+*.map
+*.pdb
+*.log
+*.zip
+.vscode/
+.idea/
