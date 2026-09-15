@@ -69,7 +69,7 @@ PostTestAppEntry (
     PostContext.Version >> 16,
     PostContext.Version & 0xFFFF);
   Print (L"  Stage Count:       %d\n", PostContext.StageCount);
-  Print (L"  Overall Result:    %d\n\n", PostContext.OverallResult);
+  Print (L"  Overall Result:    %s\n\n", PostGetResultName (PostContext.OverallResult));
 
   //
   // Test: Double init (should be no-op)
@@ -96,6 +96,15 @@ PostTestAppEntry (
   Print (L"  ========================================\n");
   Print (L"   All tests completed.\n");
   Print (L"  ========================================\n\n");
+
+  Print (L"Press any key to exit...\n");
+
+  {
+    EFI_INPUT_KEY  Key;
+    UINTN          WaitIndex;
+    gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &WaitIndex);
+    gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
+  }
 
   return EFI_SUCCESS;
 }

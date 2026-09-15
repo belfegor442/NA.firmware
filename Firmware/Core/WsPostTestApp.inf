@@ -33,9 +33,6 @@
 [Sources]
   WsPostTestApp.c
   ../POST/WsPostManager.c
-  ../POST/WsPostManager.h
-  ../POST/PostStage.h
-  ../POST/PostResult.h
 
 [Protocols]
 

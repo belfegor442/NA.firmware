@@ -29,17 +29,13 @@ CorePrintBanner (
   IN EFI_HANDLE  ImageHandle
   )
 {
-  Print (L"\n");
-  Print (L"  ========================================\n");
-  Print (L"   WS.firmware  v%d.%d.%d\n",
+  Print (L"  WS.firmware  v%d.%d.%d\n",
     WS_FIRMWARE_VERSION_MAJOR,
     WS_FIRMWARE_VERSION_MINOR,
     WS_FIRMWARE_VERSION_PATCH);
-  Print (L"   Platform: %a\n", WS_FIRMWARE_PLATFORM);
-  Print (L"   ImageHandle: %p\n", ImageHandle);
-  Print (L"   DXE Phase\n");
+  Print (L"  Platform: %a\n", WS_FIRMWARE_PLATFORM);
+  Print (L"  DXE Phase\n");
   Print (L"  ========================================\n");
-  Print (L"\n");
 }
 
 /**
@@ -74,11 +70,6 @@ WSFirmwareCoreEntryPoint (
     return EFI_INVALID_PARAMETER;
   }
 
-  Print (L"[CORE] SystemTable at %p\n", SystemTable);
-  Print (L"[CORE] BootServices at %p\n", gBS);
-  Print (L"[CORE] RuntimeServices at %p\n", gRT);
-  Print (L"\n");
-
   //
   // Initialize POST Manager
   //
@@ -102,7 +93,7 @@ WSFirmwareCoreEntryPoint (
   //
   // Report overall status
   //
-  Print (L"[CORE] POST Overall Result: %d\n", PostContext.OverallResult);
+  Print (L"[CORE] POST Overall Result: %s\n", PostGetResultName (PostContext.OverallResult));
   Print (L"[CORE] POST Stages Executed: %d\n", PostContext.StageCount);
   Print (L"\n");
 
@@ -113,8 +104,14 @@ WSFirmwareCoreEntryPoint (
     Print (L"[CORE] Firmware Core initialization: ERROR\n");
   } else if (PostContext.OverallResult == PostResultWarning) {
     Print (L"[CORE] Firmware Core initialization: WARNING\n");
-  } else {
+  } else if (PostContext.OverallResult == PostResultPass) {
     Print (L"[CORE] Firmware Core initialization: PASS\n");
+  } else if (PostContext.OverallResult == PostResultSkipped) {
+    Print (L"[CORE] Firmware Core initialization: SKIPPED\n");
+  } else if (PostContext.OverallResult == PostResultUnavailable) {
+    Print (L"[CORE] Firmware Core initialization: UNAVAILABLE\n");
+  } else {
+    Print (L"[CORE] Firmware Core initialization: NOT PERFORMED\n");
   }
   Print (L"[CORE] System ready.\n\n");
 

@@ -35,11 +35,7 @@
 
 [Sources]
   WSFirmwareCore.c
-  WSFirmwareCore.h
   ../POST/WsPostManager.c
-  ../POST/WsPostManager.h
-  ../POST/PostStage.h
-  ../POST/PostResult.h
 
 [Protocols]
 

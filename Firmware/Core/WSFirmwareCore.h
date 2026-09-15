@@ -17,7 +17,6 @@
 #define WS_FIRMWARE_VERSION_MINOR  1
 #define WS_FIRMWARE_VERSION_PATCH  0
 
-#define WS_FIRMWARE_NAME           "WS.firmware"
 #define WS_FIRMWARE_PLATFORM       "QEMU x86_64"
 
 #endif /* WS_FIRMWARE_CORE_H_ */

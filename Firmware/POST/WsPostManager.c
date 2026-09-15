@@ -34,7 +34,7 @@ PostIsValidStage (
   IN WS_POST_STAGE  Stage
   )
 {
-  return (Stage > PostStageReset && Stage < PostStageMax);
+  return (Stage >= PostStageReset && Stage < PostStageMax);
 }
 
 /**
@@ -242,7 +242,6 @@ PostUpdateOverall (
 
   @retval CONST CHAR16*  Name of the stage.
 **/
-STATIC
 CONST CHAR16 *
 PostGetStageName (
   IN WS_POST_STAGE  Stage
@@ -265,7 +264,6 @@ PostGetStageName (
 
   @retval CONST CHAR16*  Name of the result.
 **/
-STATIC
 CONST CHAR16 *
 PostGetResultName (
   IN WS_POST_RESULT  Result

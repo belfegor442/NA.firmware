@@ -47,7 +47,6 @@ typedef struct {
   Initialize the POST Manager and execute the POST sequence.
 
   @retval EFI_SUCCESS            POST initialization completed successfully.
-  @retval EFI_INVALID_PARAMETER  A required parameter is NULL.
   @retval EFI_OUT_OF_RESOURCES   POST stage count exceeds maximum.
 **/
 EFI_STATUS
@@ -71,6 +70,30 @@ EFI_STATUS
 EFIAPI
 WsPostManagerGetContext (
   OUT WS_POST_MANAGER_CONTEXT  *Context
+  );
+
+/**
+  Get a human-readable name for a POST stage.
+
+  @param[in] Stage  The POST stage.
+
+  @retval CONST CHAR16*  Name of the stage.
+**/
+CONST CHAR16 *
+PostGetStageName (
+  IN WS_POST_STAGE  Stage
+  );
+
+/**
+  Get a human-readable name for a POST result.
+
+  @param[in] Result  The POST result.
+
+  @retval CONST CHAR16*  Name of the result.
+**/
+CONST CHAR16 *
+PostGetResultName (
+  IN WS_POST_RESULT  Result
   );
 
 #endif /* WS_POST_MANAGER_H_ */
