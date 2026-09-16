@@ -26,15 +26,25 @@
   BaseLib
   BaseMemoryLib
   StackCheckLibNull
+  TimerLib
 
 [Packages]
   MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
 
 [Sources]
   WsPostTestApp.c
   ../POST/WsPostManager.c
+  ../POST/PostStages.c
+  ../POST/PostDisplay.c
+  ../POST/PostBootPolicy.c
 
 [Protocols]
+  gEfiPciRootBridgeIoProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+  gEfiSimplePointerProtocolGuid
+  gEfiAbsolutePointerProtocolGuid
 
 [Depex]
   TRUE

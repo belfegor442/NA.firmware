@@ -28,6 +28,7 @@
   BaseMemoryLib
   PcdLib
   MemoryAllocationLib
+  TimerLib
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -36,8 +37,16 @@
 [Sources]
   WSFirmwareCore.c
   ../POST/WsPostManager.c
+  ../POST/PostStages.c
+  ../POST/PostDisplay.c
+  ../POST/PostBootPolicy.c
 
 [Protocols]
+  gEfiPciRootBridgeIoProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+  gEfiSimplePointerProtocolGuid
+  gEfiAbsolutePointerProtocolGuid
 
 [Depex]
   TRUE

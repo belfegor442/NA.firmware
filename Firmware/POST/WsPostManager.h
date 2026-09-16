@@ -2,10 +2,7 @@
  *  POST Manager Header for WS.firmware
  *
  *  Provides DXE-phase POST status reporting for the firmware.
- *  Uses a table-driven stage execution model.
- *
- *  This is NOT a SEC/PEI hardware POST. It runs as a DXE driver
- *  and tracks the results of software-level initialization stages.
+ *  Uses a table-driven stage execution model with real hardware detection.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -20,53 +17,57 @@
 #include "PostResult.h"
 
 #define WS_POST_MANAGER_VERSION_MAJOR  0
-#define WS_POST_MANAGER_VERSION_MINOR  1
+#define WS_POST_MANAGER_VERSION_MINOR  2
 
 ///
 /// Maximum number of POST stages tracked.
-/// When exceeded, PostRecordStage() returns EFI_OUT_OF_RESOURCES.
 ///
 #define WS_POST_MAX_STAGES  16
 
 ///
 /// Individual POST stage record.
 ///
-/// Each record stores the stage identifier, the semantic result of the
-/// stage, and the UEFI status code from the underlying operation.
-///
-/// Coherence rules:
-///   PostResultPass        + EFI_SUCCESS       (normal)
-///   PostResultWarning     + EFI_SUCCESS       (degraded but functional)
-///   PostResultError       + EFI_DEVICE_ERROR  (or other error)
-///   PostResultSkipped     + EFI_SUCCESS       (intentionally not run)
-///   PostResultUnavailable + EFI_UNSUPPORTED   (no hardware/driver)
-///   PostResultNotPerformed+ EFI_SUCCESS       (no real check exists)
-///
 typedef struct {
   WS_POST_STAGE    Stage;
   WS_POST_RESULT   Result;
   EFI_STATUS       StatusCode;
+  UINT64           DurationUs;
 } WS_POST_STAGE_RECORD;
 
 ///
 /// POST Manager context.
 ///
-/// Obtained via WsPostManagerGetContext(), which copies this structure
-/// to the caller's buffer. The caller cannot modify the internal state.
+typedef struct {
+  UINT32                    Version;
+  BOOLEAN                   Initialized;
+  UINT32                    StageCount;
+  WS_POST_STAGE_RECORD      Stages[WS_POST_MAX_STAGES];
+  WS_POST_RESULT            OverallResult;
+  UINT64                    TotalDurationUs;
+} WS_POST_MANAGER_CONTEXT;
+
+///
+/// Stage descriptor for table-driven execution.
+///
+typedef struct _WS_POST_STAGE_DESCRIPTOR {
+  WS_POST_STAGE Stage;
+  CONST CHAR16               *Name;
+  BOOLEAN                    Required;
+  EFI_STATUS (EFIAPI *Execute)(OUT WS_POST_STAGE_RECORD *Record);
+} WS_POST_STAGE_DESCRIPTOR;
+
+///
+/// Boot policy result. Separates diagnostic result from boot decision.
 ///
 typedef struct {
-  UINT32                Version;
-  BOOLEAN               Initialized;
-  UINT32                StageCount;
-  WS_POST_STAGE_RECORD  Stages[WS_POST_MAX_STAGES];
-  WS_POST_RESULT        OverallResult;
-} WS_POST_MANAGER_CONTEXT;
+  WS_POST_RESULT  PostResult;
+  EFI_STATUS      OverallStatus;
+  BOOLEAN         ShouldHalt;
+  CONST CHAR16    *Action;
+} WS_POST_BOOT_POLICY;
 
 /**
   Initialize the POST Manager and execute the POST sequence.
-
-  Performs one-time initialization: zeroes context, runs all stages
-  from the stage table, and records results.
 
   @retval EFI_SUCCESS          POST initialization completed successfully.
   @retval EFI_ALREADY_STARTED  POST Manager is already initialized.
@@ -81,10 +82,6 @@ WsPostManagerInitialize (
 /**
   Reset the POST Manager, returning it to uninitialized state.
 
-  Clears all recorded stage data and the overall result.
-  After reset, WsPostManagerInitialize() can be called again
-  to re-execute the POST sequence.
-
   @retval EFI_SUCCESS  POST Manager reset successfully.
 **/
 EFI_STATUS
@@ -96,12 +93,7 @@ WsPostManagerReset (
 /**
   Get the current POST Manager context (copy to caller's buffer).
 
-  The internal context is copied via CopyMem(); the caller receives
-  an independent snapshot and cannot modify the manager's state.
-
   @param[out] Context  Pointer to receive the POST manager context.
-                       The caller must provide a valid buffer of at least
-                       sizeof(WS_POST_MANAGER_CONTEXT) bytes.
 
   @retval EFI_SUCCESS            Context copied successfully.
   @retval EFI_INVALID_PARAMETER  Context is NULL.
@@ -135,6 +127,94 @@ PostGetStageName (
 CONST CHAR16 *
 PostGetResultName (
   IN WS_POST_RESULT  Result
+  );
+
+/**
+  Evaluate boot policy based on POST result.
+
+  @param[in]  Overall  The overall POST result.
+  @param[out] Policy   The boot policy decision.
+**/
+VOID
+PostBootPolicyEvaluate (
+  IN  WS_POST_RESULT      Overall,
+  OUT WS_POST_BOOT_POLICY *Policy
+  );
+
+/**
+  Print the POST banner.
+**/
+VOID
+PostDisplayBanner (
+  VOID
+  );
+
+/**
+  Print a stage header line.
+
+  @param[in] StageNumber  Two-digit stage number.
+  @param[in] Name         Stage name.
+**/
+VOID
+PostDisplayStageHeader (
+  IN UINT8        StageNumber,
+  IN CONST CHAR16 *Name
+  );
+
+/**
+  Print a detail line with label and value.
+
+  @param[in] Label  Detail label.
+  @param[in] Value  Detail value.
+**/
+VOID
+PostDisplayDetail (
+  IN CONST CHAR16 *Label,
+  IN CONST CHAR16 *Value
+  );
+
+/**
+  Print a detail line with label and integer value.
+
+  @param[in] Label  Detail label.
+  @param[in] Value  Integer value.
+**/
+VOID
+PostDisplayDetailInt (
+  IN CONST CHAR16 *Label,
+  IN UINT64        Value
+  );
+
+/**
+  Print stage result and duration.
+
+  @param[in] Result     Stage result.
+  @param[in] DurationUs Duration in microseconds.
+**/
+VOID
+PostDisplayResult (
+  IN WS_POST_RESULT Result,
+  IN UINT64         DurationUs
+  );
+
+/**
+  Print the POST summary.
+
+  @param[in] Context  The POST manager context.
+**/
+VOID
+PostDisplaySummary (
+  IN WS_POST_MANAGER_CONTEXT *Context
+  );
+
+/**
+  Get current time in microseconds using performance counter.
+
+  @retval UINT64  Time in microseconds.
+**/
+UINT64
+PostGetTimeUs (
+  VOID
   );
 
 #endif /* WS_POST_MANAGER_H_ */

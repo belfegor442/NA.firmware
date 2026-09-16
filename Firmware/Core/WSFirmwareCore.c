@@ -1,11 +1,8 @@
 /** @file
  *  WSFirmware Core DXE Driver
  *
- *  Main entry point for the WS.firmware DXE phase. Initializes the firmware
- *  core, executes the POST sequence via the Post Manager, and reports status.
- *
- *  This is a DXE-phase driver. It does NOT perform SEC/PEI hardware
- *  initialization (memory training, CPU init, etc.).
+ *  Main entry point for the WS.firmware DXE phase. Executes the POST
+ *  sequence and applies boot policy based on results.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -42,44 +39,10 @@ CorePrintBanner (
 }
 
 /**
-  Map a POST overall result to an EFI_STATUS.
-
-  Policy:
-    PostResultPass         -> EFI_SUCCESS
-    PostResultNotPerformed -> EFI_SUCCESS (no checks to fail)
-    PostResultSkipped      -> EFI_SUCCESS (intentionally not run)
-    PostResultWarning      -> EFI_SUCCESS (degraded but functional)
-    PostResultUnavailable  -> EFI_SUCCESS (expected in QEMU environment)
-    PostResultError        -> EFI_DEVICE_ERROR
-
-  @param[in] OverallResult  The POST overall result.
-
-  @retval EFI_STATUS  Mapped status.
-**/
-STATIC
-EFI_STATUS
-CoreMapPostResultToStatus (
-  IN WS_POST_RESULT  OverallResult
-  )
-{
-  switch (OverallResult) {
-    case PostResultPass:
-    case PostResultNotPerformed:
-    case PostResultSkipped:
-    case PostResultWarning:
-    case PostResultUnavailable:
-      return EFI_SUCCESS;
-
-    case PostResultError:
-      return EFI_DEVICE_ERROR;
-
-    default:
-      return EFI_DEVICE_ERROR;
-  }
-}
-
-/**
   The entry point for the WSFirmware Core DXE driver.
+
+  Executes POST, retrieves results, applies boot policy,
+  and returns the appropriate EFI_STATUS.
 
   @param[in] ImageHandle  The firmware allocated handle for the UEFI image.
   @param[in] SystemTable  A pointer to the EFI System Table.
@@ -96,6 +59,7 @@ WSFirmwareCoreEntryPoint (
 {
   EFI_STATUS               Status;
   WS_POST_MANAGER_CONTEXT  PostContext;
+  WS_POST_BOOT_POLICY      Policy;
 
   //
   // Validate SystemTable pointer before using any services
@@ -112,7 +76,6 @@ WSFirmwareCoreEntryPoint (
   //
   // Initialize POST Manager
   //
-  Print (L"[CORE] Initializing POST Manager...\n");
   Status = WsPostManagerInitialize ();
   if (EFI_ERROR (Status)) {
     Print (L"[CORE] ERROR: POST initialization failed: %r\n", Status);
@@ -129,20 +92,19 @@ WSFirmwareCoreEntryPoint (
   }
 
   //
-  // Report status -- POST result influences the final EFI_STATUS
+  // Apply boot policy (separate from diagnostic result)
   //
-  Print (L"[CORE] POST Overall Result: %s\n", PostGetResultName (PostContext.OverallResult));
-  Print (L"[CORE] POST Stages Executed: %d\n", PostContext.StageCount);
+  PostBootPolicyEvaluate (PostContext.OverallResult, &Policy);
 
-  Status = CoreMapPostResultToStatus (PostContext.OverallResult);
+  Print (L"[CORE] Boot Policy: %s\n", Policy.Action);
 
-  if (EFI_ERROR (Status)) {
-    Print (L"[CORE] Firmware Core: FAIL (%r)\n", Status);
+  if (Policy.ShouldHalt) {
+    Print (L"[CORE] HALT: Critical POST error. System halted.\n");
   } else {
-    Print (L"[CORE] Firmware Core: %s\n", PostGetResultName (PostContext.OverallResult));
+    Print (L"[CORE] System ready.\n");
   }
 
-  Print (L"[CORE] System ready.\n\n");
+  Print (L"\n");
 
-  return Status;
+  return Policy.OverallStatus;
 }

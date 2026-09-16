@@ -1,7 +1,8 @@
 ## @file
 #  POST Manager Unit Test Module
 #
-#  Tests all 8 audit defect fixes by including WsPostManager.c directly
+#  Tests lifecycle, context, results, priority, capacity, timing,
+#  boot policy, and stage executors. Includes WsPostManager.c directly
 #  with STATIC redefined to expose internal functions.
 #
 #  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
@@ -27,14 +28,21 @@
   BaseLib
   BaseMemoryLib
   StackCheckLibNull
+  TimerLib
 
 [Packages]
   MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
 
 [Sources]
   test_post_manager.c
 
 [Protocols]
+  gEfiPciRootBridgeIoProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+  gEfiSimplePointerProtocolGuid
+  gEfiAbsolutePointerProtocolGuid
 
 [Depex]
   TRUE

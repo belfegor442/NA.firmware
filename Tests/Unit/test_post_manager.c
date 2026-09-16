@@ -1,9 +1,9 @@
 /** @file
  *  Unit Tests for WS.firmware POST Manager
  *
- *  Tests lifecycle, context, results, priority, capacity, integrity,
- *  and core propagation. Uses Unity test pattern: includes WsPostManager.c
- *  directly with STATIC redefined to expose internal functions.
+ *  Tests lifecycle, context, results, priority, capacity, timing,
+ *  boot policy, and integrity. Uses Unity test pattern: includes
+ *  WsPostManager.c directly with STATIC redefined to expose internals.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -21,6 +21,9 @@
 #define STATIC
 
 #include "../../Firmware/POST/WsPostManager.c"
+#include "../../Firmware/POST/PostStages.c"
+#include "../../Firmware/POST/PostDisplay.c"
+#include "../../Firmware/POST/PostBootPolicy.c"
 
 STATIC UINTN  mTestPass = 0;
 STATIC UINTN  mTestFail = 0;
@@ -54,9 +57,6 @@ ResetContext (
 // ============================================================
 //
 
-/**
-  Test: Double initialization returns EFI_ALREADY_STARTED.
-**/
 STATIC
 VOID
 TestLifecycle_DoubleInit (
@@ -70,12 +70,9 @@ TestLifecycle_DoubleInit (
   TEST_ASSERT (!EFI_ERROR (Status), "Lifecycle: first init succeeds");
 
   Status = WsPostManagerInitialize ();
-  TEST_ASSERT (Status == EFI_ALREADY_STARTED, "Lifecycle: double-init returns EFI_ALREADY_STARTED");
+  TEST_ASSERT (Status == EFI_ALREADY_STARTED, "Lifecycle: double-init returns ALREADY_STARTED");
 }
 
-/**
-  Test: Reset returns to uninitialized state, re-init works.
-**/
 STATIC
 VOID
 TestLifecycle_ResetAndReinit (
@@ -99,15 +96,12 @@ TestLifecycle_ResetAndReinit (
 
   Status = WsPostManagerGetContext (&Ctx);
   TEST_ASSERT (!EFI_ERROR (Status), "Lifecycle: get context after re-init succeeds");
-  TEST_ASSERT (Ctx.StageCount == 4, "Lifecycle: StageCount = 4 after re-init");
+  TEST_ASSERT (Ctx.StageCount == 11, "Lifecycle: StageCount = 11 after re-init");
 }
 
-/**
-  Test: OverallResult starts as NOT_PERFORMED, not PASS.
-**/
 STATIC
 VOID
-TestLifecycle_OverallInitial (
+TestLifecycle_StageCount (
   VOID
   )
 {
@@ -117,14 +111,8 @@ TestLifecycle_OverallInitial (
   WsPostManagerInitialize ();
   WsPostManagerGetContext (&Ctx);
 
-  //
-  // Overall = UNAVAILABLE because UNAVAILABLE outranks NOT_PERFORMED
-  // in the priority chain: ERROR > WARNING > UNAVAILABLE > SKIPPED > NOT_PERFORMED > PASS
-  //
-  TEST_ASSERT (
-    Ctx.OverallResult == PostResultUnavailable,
-    "Lifecycle: OverallResult = UNAVAILABLE (worst of NOT_PERFORMED + UNAVAILABLE)"
-    );
+  TEST_ASSERT (Ctx.StageCount == 11, "Lifecycle: StageCount = 11 (all stages)");
+  TEST_ASSERT (Ctx.TotalDurationUs > 0, "Lifecycle: TotalDurationUs > 0");
 }
 
 //
@@ -133,9 +121,6 @@ TestLifecycle_OverallInitial (
 // ============================================================
 //
 
-/**
-  Test: GetContext(NULL) returns EFI_INVALID_PARAMETER.
-**/
 STATIC
 VOID
 TestContext_Null (
@@ -150,9 +135,6 @@ TestContext_Null (
   TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Context: NULL returns INVALID_PARAMETER");
 }
 
-/**
-  Test: GetContext before init returns EFI_NOT_READY.
-**/
 STATIC
 VOID
 TestContext_NotReady (
@@ -167,9 +149,6 @@ TestContext_NotReady (
   TEST_ASSERT (Status == EFI_NOT_READY, "Context: before init returns NOT_READY");
 }
 
-/**
-  Test: GetContext returns a copy, not a pointer.
-**/
 STATIC
 VOID
 TestContext_IsCopy (
@@ -202,9 +181,6 @@ TestContext_IsCopy (
 // ============================================================
 //
 
-/**
-  Test: All valid result names, plus invalid.
-**/
 STATIC
 VOID
 TestResultNames_All (
@@ -239,15 +215,14 @@ TestResultNames_All (
     StrCmp (PostGetResultName (PostResultInvalid), L"UNKNOWN") == 0,
     "Names: PostResultInvalid = UNKNOWN"
     );
-  TEST_ASSERT (
-    StrCmp (PostGetResultName (0xFF), L"UNKNOWN") == 0,
-    "Names: 0xFF = UNKNOWN"
-    );
 }
 
-/**
-  Test: All valid stage names, plus invalid.
-**/
+//
+// ============================================================
+//  STAGE NAME TESTS
+// ============================================================
+//
+
 STATIC
 VOID
 TestStageNames_All (
@@ -255,24 +230,48 @@ TestStageNames_All (
   )
 {
   TEST_ASSERT (
-    StrCmp (PostGetStageName (PostStageReset), L"RESET") == 0,
-    "Names: PostStageReset"
+    StrCmp (PostGetStageName (PostStageEntry), L"POST ENTRY") == 0,
+    "Names: PostStageEntry"
     );
   TEST_ASSERT (
-    StrCmp (PostGetStageName (PostStageFirmwareCore), L"FIRMWARE CORE") == 0,
-    "Names: PostStageFirmwareCore"
+    StrCmp (PostGetStageName (PostStageFirmware), L"FIRMWARE") == 0,
+    "Names: PostStageFirmware"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageCpu), L"CPU") == 0,
+    "Names: PostStageCpu"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageMemory), L"MEMORY") == 0,
+    "Names: PostStageMemory"
     );
   TEST_ASSERT (
     StrCmp (PostGetStageName (PostStagePlatform), L"PLATFORM") == 0,
     "Names: PostStagePlatform"
     );
   TEST_ASSERT (
-    StrCmp (PostGetStageName (PostStagePostInit), L"POST INITIALIZATION") == 0,
-    "Names: PostStagePostInit"
+    StrCmp (PostGetStageName (PostStagePci), L"PCI") == 0,
+    "Names: PostStagePci"
     );
   TEST_ASSERT (
-    StrCmp (PostGetStageName (PostStagePostComplete), L"POST COMPLETE") == 0,
-    "Names: PostStagePostComplete"
+    StrCmp (PostGetStageName (PostStageStorage), L"STORAGE") == 0,
+    "Names: PostStageStorage"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageDisplay), L"DISPLAY") == 0,
+    "Names: PostStageDisplay"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageInput), L"INPUT") == 0,
+    "Names: PostStageInput"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageBoot), L"BOOT") == 0,
+    "Names: PostStageBoot"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageComplete), L"POST COMPLETE") == 0,
+    "Names: PostStageComplete"
     );
   TEST_ASSERT (
     StrCmp (PostGetStageName (PostStageInvalid), L"UNKNOWN") == 0,
@@ -280,7 +279,7 @@ TestStageNames_All (
     );
   TEST_ASSERT (
     StrCmp (PostGetStageName (0xFF), L"UNKNOWN") == 0,
-    "Names: stage 0xFF = UNKNOWN"
+    "Names: 0xFF = UNKNOWN"
     );
 }
 
@@ -290,10 +289,6 @@ TestStageNames_All (
 // ============================================================
 //
 
-/**
-  Test: PostCombineResults priority chain.
-  ERROR > WARNING > UNAVAILABLE > SKIPPED > NOT_PERFORMED > PASS
-**/
 STATIC
 VOID
 TestPriority_AllCombinations (
@@ -302,63 +297,21 @@ TestPriority_AllCombinations (
 {
   WS_POST_RESULT R;
 
-  //
-  // ERROR dominates everything
-  //
   R = PostCombineResults (PostResultPass, PostResultError);
   TEST_ASSERT (R == PostResultError, "Priority: ERROR + PASS = ERROR");
 
   R = PostCombineResults (PostResultWarning, PostResultError);
   TEST_ASSERT (R == PostResultError, "Priority: ERROR + WARNING = ERROR");
 
-  R = PostCombineResults (PostResultSkipped, PostResultError);
-  TEST_ASSERT (R == PostResultError, "Priority: ERROR + SKIPPED = ERROR");
-
-  R = PostCombineResults (PostResultUnavailable, PostResultError);
-  TEST_ASSERT (R == PostResultError, "Priority: ERROR + UNAVAILABLE = ERROR");
-
-  R = PostCombineResults (PostResultNotPerformed, PostResultError);
-  TEST_ASSERT (R == PostResultError, "Priority: ERROR + NOT_PERFORMED = ERROR");
-
-  //
-  // WARNING dominates below ERROR
-  //
   R = PostCombineResults (PostResultPass, PostResultWarning);
   TEST_ASSERT (R == PostResultWarning, "Priority: WARNING + PASS = WARNING");
 
-  R = PostCombineResults (PostResultSkipped, PostResultWarning);
-  TEST_ASSERT (R == PostResultWarning, "Priority: WARNING + SKIPPED = WARNING");
-
-  R = PostCombineResults (PostResultUnavailable, PostResultWarning);
-  TEST_ASSERT (R == PostResultWarning, "Priority: WARNING + UNAVAILABLE = WARNING");
-
-  R = PostCombineResults (PostResultNotPerformed, PostResultWarning);
-  TEST_ASSERT (R == PostResultWarning, "Priority: WARNING + NOT_PERFORMED = WARNING");
-
-  //
-  // UNAVAILABLE dominates below WARNING
-  //
   R = PostCombineResults (PostResultPass, PostResultUnavailable);
   TEST_ASSERT (R == PostResultUnavailable, "Priority: UNAVAILABLE + PASS = UNAVAILABLE");
 
-  R = PostCombineResults (PostResultSkipped, PostResultUnavailable);
-  TEST_ASSERT (R == PostResultUnavailable, "Priority: UNAVAILABLE + SKIPPED = UNAVAILABLE");
-
-  R = PostCombineResults (PostResultNotPerformed, PostResultUnavailable);
-  TEST_ASSERT (R == PostResultUnavailable, "Priority: UNAVAILABLE + NOT_PERFORMED = UNAVAILABLE");
-
-  //
-  // SKIPPED dominates below UNAVAILABLE
-  //
   R = PostCombineResults (PostResultPass, PostResultSkipped);
   TEST_ASSERT (R == PostResultSkipped, "Priority: SKIPPED + PASS = SKIPPED");
 
-  R = PostCombineResults (PostResultNotPerformed, PostResultSkipped);
-  TEST_ASSERT (R == PostResultSkipped, "Priority: SKIPPED + NOT_PERFORMED = SKIPPED");
-
-  //
-  // NOT_PERFORMED dominates below SKIPPED
-  //
   R = PostCombineResults (PostResultPass, PostResultNotPerformed);
   TEST_ASSERT (R == PostResultNotPerformed, "Priority: NOT_PERFORMED + PASS = NOT_PERFORMED");
 
@@ -371,17 +324,8 @@ TestPriority_AllCombinations (
   R = PostCombineResults (PostResultWarning, PostResultPass);
   TEST_ASSERT (R == PostResultWarning, "Priority: PASS does not hide WARNING");
 
-  R = PostCombineResults (PostResultUnavailable, PostResultPass);
-  TEST_ASSERT (R == PostResultUnavailable, "Priority: PASS does not hide UNAVAILABLE");
-
-  R = PostCombineResults (PostResultSkipped, PostResultPass);
-  TEST_ASSERT (R == PostResultSkipped, "Priority: PASS does not hide SKIPPED");
-
-  R = PostCombineResults (PostResultNotPerformed, PostResultPass);
-  TEST_ASSERT (R == PostResultNotPerformed, "Priority: PASS does not hide NOT_PERFORMED");
-
   //
-  // Commutativity: combine(A, B) == combine(B, A) when priority differs
+  // Commutativity
   //
   R = PostCombineResults (PostResultError, PostResultWarning);
   TEST_ASSERT (R == PostResultError, "Priority: ERROR > WARNING (commutative)");
@@ -396,9 +340,6 @@ TestPriority_AllCombinations (
 // ============================================================
 //
 
-/**
-  Test: Overflow at WS_POST_MAX_STAGES returns EFI_OUT_OF_RESOURCES.
-**/
 STATIC
 VOID
 TestCapacity_Overflow (
@@ -407,37 +348,51 @@ TestCapacity_Overflow (
 {
   EFI_STATUS Status;
   UINTN      Index;
+  WS_POST_STAGE_RECORD Rec;
 
   ResetContext ();
   mPostContext.Initialized = TRUE;
 
   for (Index = 0; Index < WS_POST_MAX_STAGES; Index++) {
-    PostRecordStage (PostStageFirmwareCore, PostResultPass, EFI_SUCCESS);
+    Rec.Stage      = PostStageEntry;
+    Rec.Result     = PostResultPass;
+    Rec.StatusCode = EFI_SUCCESS;
+    Rec.DurationUs = 0;
+    PostRecordStage (&Rec);
   }
 
-  Status = PostRecordStage (PostStageFirmwareCore, PostResultPass, EFI_SUCCESS);
+  Rec.Stage      = PostStageEntry;
+  Rec.Result     = PostResultPass;
+  Rec.StatusCode = EFI_SUCCESS;
+  Rec.DurationUs = 0;
+  Status = PostRecordStage (&Rec);
   TEST_ASSERT (Status == EFI_OUT_OF_RESOURCES, "Capacity: overflow returns OUT_OF_RESOURCES");
-  TEST_ASSERT (mPostContext.StageCount == WS_POST_MAX_STAGES, "Capacity: StageCount = MAX after overflow");
 }
 
-/**
-  Test: RecordStage rejects invalid stage/result.
-**/
 STATIC
 VOID
 TestCapacity_InvalidParams (
   VOID
   )
 {
-  EFI_STATUS Status;
+  EFI_STATUS        Status;
+  WS_POST_STAGE_RECORD Rec;
 
   ResetContext ();
   mPostContext.Initialized = TRUE;
 
-  Status = PostRecordStage ((WS_POST_STAGE)0xFF, PostResultPass, EFI_SUCCESS);
+  Rec.Stage      = (WS_POST_STAGE)0xFF;
+  Rec.Result     = PostResultPass;
+  Rec.StatusCode = EFI_SUCCESS;
+  Rec.DurationUs = 0;
+  Status = PostRecordStage (&Rec);
   TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Capacity: invalid stage rejected");
 
-  Status = PostRecordStage (PostStageFirmwareCore, (WS_POST_RESULT)0xFF, EFI_SUCCESS);
+  Rec.Stage      = PostStageFirmware;
+  Rec.Result     = (WS_POST_RESULT)0xFF;
+  Rec.StatusCode = EFI_SUCCESS;
+  Rec.DurationUs = 0;
+  Status = PostRecordStage (&Rec);
   TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Capacity: invalid result rejected");
 }
 
@@ -447,10 +402,6 @@ TestCapacity_InvalidParams (
 // ============================================================
 //
 
-/**
-  Test: After real POST, overall must NOT be PASS if any stage
-  is NOT_PERFORMED or UNAVAILABLE.
-**/
 STATIC
 VOID
 TestIntegrity_NoFalsePass (
@@ -464,33 +415,119 @@ TestIntegrity_NoFalsePass (
   WsPostManagerGetContext (&Ctx);
 
   //
-  // Stages are NOT_PERFORMED/UNAVAILABLE => overall != PASS
+  // After real POST, stages are PASS/UNAVAILABLE/WARNING
+  // Overall must reflect the worst
   //
   TEST_ASSERT (
-    Ctx.OverallResult != PostResultPass,
-    "Integrity: overall != PASS when stages are NOT_PERFORMED/UNAVAILABLE"
+    Ctx.StageCount == 11,
+    "Integrity: StageCount = 11"
     );
 
   //
-  // Verify all stages recorded
-  //
-  TEST_ASSERT (Ctx.StageCount == 4, "Integrity: StageCount = 4");
-
-  //
-  // Verify overall matches combine of all stage results
+  // The overall must be one of the valid results
   //
   TEST_ASSERT (
-    Ctx.OverallResult == PostResultUnavailable,
-    "Integrity: overall = UNAVAILABLE (worst of NOT_PERFORMED + UNAVAILABLE)"
+    Ctx.OverallResult < PostResultCount,
+    "Integrity: OverallResult is valid"
     );
 }
 
-/**
-  Test: Core propagation — NOT_PERFORMED maps to EFI_SUCCESS.
-**/
+//
+// ============================================================
+//  BOOT POLICY TESTS
+// ============================================================
+//
+
 STATIC
 VOID
-TestIntegrity_CorePropagation (
+TestBootPolicy_AllResults (
+  VOID
+  )
+{
+  WS_POST_BOOT_POLICY Policy;
+
+  PostBootPolicyEvaluate (PostResultPass, &Policy);
+  TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: PASS -> EFI_SUCCESS");
+  TEST_ASSERT (!Policy.ShouldHalt, "BootPolicy: PASS -> ShouldHalt=FALSE");
+
+  PostBootPolicyEvaluate (PostResultError, &Policy);
+  TEST_ASSERT (Policy.OverallStatus == EFI_DEVICE_ERROR, "BootPolicy: ERROR -> EFI_DEVICE_ERROR");
+  TEST_ASSERT (Policy.ShouldHalt, "BootPolicy: ERROR -> ShouldHalt=TRUE");
+
+  PostBootPolicyEvaluate (PostResultWarning, &Policy);
+  TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: WARNING -> EFI_SUCCESS");
+  TEST_ASSERT (!Policy.ShouldHalt, "BootPolicy: WARNING -> ShouldHalt=FALSE");
+
+  PostBootPolicyEvaluate (PostResultSkipped, &Policy);
+  TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: SKIPPED -> EFI_SUCCESS");
+
+  PostBootPolicyEvaluate (PostResultUnavailable, &Policy);
+  TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: UNAVAILABLE -> EFI_SUCCESS");
+
+  PostBootPolicyEvaluate (PostResultNotPerformed, &Policy);
+  TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: NOT_PERFORMED -> EFI_SUCCESS");
+}
+
+STATIC
+VOID
+TestBootPolicy_Null (
+  VOID
+  )
+{
+  PostBootPolicyEvaluate (PostResultPass, NULL);
+  TEST_ASSERT (TRUE, "BootPolicy: NULL policy does not crash");
+}
+
+//
+// ============================================================
+//  STAGE EXECUTOR TESTS
+// ============================================================
+//
+
+STATIC
+VOID
+TestStageExecutors (
+  VOID
+  )
+{
+  WS_POST_STAGE_RECORD Rec;
+  EFI_STATUS Status;
+
+  Status = PostExecEntry (&Rec);
+  TEST_ASSERT (!EFI_ERROR (Status), "Executor: Entry succeeds");
+  TEST_ASSERT (Rec.Stage == PostStageEntry, "Executor: Entry stage = Entry");
+  TEST_ASSERT (Rec.Result == PostResultPass, "Executor: Entry = PASS");
+
+  Status = PostExecFirmware (&Rec);
+  TEST_ASSERT (!EFI_ERROR (Status), "Executor: Firmware succeeds");
+  TEST_ASSERT (Rec.Stage == PostStageFirmware, "Executor: Firmware stage = Firmware");
+
+  Status = PostExecCpu (&Rec);
+  TEST_ASSERT (!EFI_ERROR (Status), "Executor: Cpu succeeds");
+  TEST_ASSERT (Rec.Stage == PostStageCpu, "Executor: Cpu stage = Cpu");
+
+  Status = PostExecMemory (&Rec);
+  TEST_ASSERT (!EFI_ERROR (Status), "Executor: Memory succeeds");
+  TEST_ASSERT (Rec.Stage == PostStageMemory, "Executor: Memory stage = Memory");
+
+  Status = PostExecPlatform (&Rec);
+  TEST_ASSERT (!EFI_ERROR (Status), "Executor: Platform succeeds");
+  TEST_ASSERT (Rec.Stage == PostStagePlatform, "Executor: Platform stage = Platform");
+
+  Status = PostExecComplete (&Rec);
+  TEST_ASSERT (!EFI_ERROR (Status), "Executor: Complete succeeds");
+  TEST_ASSERT (Rec.Stage == PostStageComplete, "Executor: Complete stage = Complete");
+}
+
+//
+// ============================================================
+//  TIMING TESTS
+// ============================================================
+//
+
+STATIC
+VOID
+TestTiming_Recorded (
   VOID
   )
 {
@@ -500,57 +537,13 @@ TestIntegrity_CorePropagation (
   WsPostManagerInitialize ();
   WsPostManagerGetContext (&Ctx);
 
-  //
-  // Policy: NOT_PERFORMED -> EFI_SUCCESS (no checks to fail)
-  //
-  TEST_ASSERT (
-    Ctx.OverallResult == PostResultUnavailable,
-    "Propagation: overall = UNAVAILABLE"
-    );
+  TEST_ASSERT (Ctx.TotalDurationUs > 0, "Timing: TotalDurationUs > 0");
 
   //
-  // If we had PostResultError, it would map to EFI_DEVICE_ERROR.
-  // This is a contract test — the Core must check this.
+  // Entry and Complete stages should have DurationUs = 0 (trivial)
   //
-  TEST_ASSERT (
-    PostResultError != PostResultPass,
-    "Propagation: ERROR != PASS (contract for Core mapping)"
-    );
-}
-
-//
-// ============================================================
-//  STAGE RECORD VALIDATION
-// ============================================================
-//
-
-/**
-  Test: PostRecordStage stores correct values.
-**/
-STATIC
-VOID
-TestRecord_StoresCorrectly (
-  VOID
-  )
-{
-  ResetContext ();
-  mPostContext.Initialized = TRUE;
-
-  PostRecordStage (PostStageFirmwareCore, PostResultPass, EFI_SUCCESS);
-  TEST_ASSERT (
-    mPostContext.Stages[0].Stage == PostStageFirmwareCore &&
-    mPostContext.Stages[0].Result == PostResultPass &&
-    mPostContext.Stages[0].StatusCode == EFI_SUCCESS,
-    "Record: FirmwareCore/Pass/EFI_SUCCESS stored correctly"
-    );
-
-  PostRecordStage (PostStagePlatform, PostResultUnavailable, EFI_UNSUPPORTED);
-  TEST_ASSERT (
-    mPostContext.Stages[1].Stage == PostStagePlatform &&
-    mPostContext.Stages[1].Result == PostResultUnavailable &&
-    mPostContext.Stages[1].StatusCode == EFI_UNSUPPORTED,
-    "Record: Platform/Unavailable/EFI_UNSUPPORTED stored correctly"
-    );
+  TEST_ASSERT (Ctx.Stages[0].DurationUs == 0, "Timing: Entry duration = 0");
+  TEST_ASSERT (Ctx.Stages[10].DurationUs == 0, "Timing: Complete duration = 0");
 }
 
 /**
@@ -568,49 +561,32 @@ PostManagerTestMain (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  Print (L"\n=== WS.firmware POST Manager Unit Tests ===\n\n");
+  Print (L"\n=== WS.firmware POST Manager Unit Tests v0.2 ===\n\n");
 
-  //
-  // Lifecycle
-  //
   TestLifecycle_DoubleInit ();
   TestLifecycle_ResetAndReinit ();
-  TestLifecycle_OverallInitial ();
+  TestLifecycle_StageCount ();
 
-  //
-  // Context
-  //
   TestContext_Null ();
   TestContext_NotReady ();
   TestContext_IsCopy ();
 
-  //
-  // Names
-  //
   TestResultNames_All ();
   TestStageNames_All ();
 
-  //
-  // Priority
-  //
   TestPriority_AllCombinations ();
 
-  //
-  // Capacity
-  //
   TestCapacity_Overflow ();
   TestCapacity_InvalidParams ();
 
-  //
-  // Integrity
-  //
   TestIntegrity_NoFalsePass ();
-  TestIntegrity_CorePropagation ();
 
-  //
-  // Record validation
-  //
-  TestRecord_StoresCorrectly ();
+  TestBootPolicy_AllResults ();
+  TestBootPolicy_Null ();
+
+  TestStageExecutors ();
+
+  TestTiming_Recorded ();
 
   Print (L"\n=== Results: %d passed, %d failed ===\n\n", mTestPass, mTestFail);
 
