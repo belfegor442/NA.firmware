@@ -40,6 +40,7 @@
   ../POST/PostDisplay.c
   ../POST/PostDisplayEvents.c
   ../POST/PostDiagnostic.c
+  ../POST/PostDiagnosticEngine.c
   ../POST/PostBootPolicy.c
   ../POST/PostHistory.c
   ../POST/PostEvents.c
