@@ -33,6 +33,36 @@ EFI_GUID  gWsPostHistoryVarGuid = {
 STATIC WS_POST_HISTORY_LOG  mHistoryLog;
 
 /**
+  Validate the structural fields of a loaded history log.
+
+  This protects all later circular-buffer indexing from malformed or
+  partially corrupted NVRAM contents.
+**/
+STATIC
+BOOLEAN
+PostHistoryIsValidLog (
+  IN CONST WS_POST_HISTORY_LOG *Log
+  )
+{
+  UINT32  Index;
+
+  if (Log == NULL || Log->Magic != WS_POST_HISTORY_MAGIC ||
+      Log->Version != WS_POST_HISTORY_VERSION ||
+      Log->Head >= WS_POST_HISTORY_MAX ||
+      Log->Count > WS_POST_HISTORY_MAX) {
+    return FALSE;
+  }
+
+  for (Index = 0; Index < Log->Count; Index++) {
+    if (Log->Entries[Index].StageCount > WS_POST_MAX_STAGES) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
+/**
   Get the current RTC time and fill a timestamp structure.
 
   @param[out] Ts  Timestamp to fill.
@@ -44,6 +74,10 @@ PostHistoryFillTimestamp (
   )
 {
   EFI_TIME  Time;
+
+  if (Ts == NULL) {
+    return;
+  }
 
   if (gRT == NULL) {
     ZeroMem (Ts, sizeof (*Ts));
@@ -72,6 +106,10 @@ PostHistorySaveToVariable (
   VOID
   )
 {
+  if (gRT == NULL || gRT->SetVariable == NULL) {
+    return EFI_NOT_READY;
+  }
+
   return gRT->SetVariable (
                WS_POST_HISTORY_VAR_NAME,
                &gWsPostHistoryVarGuid,
@@ -103,9 +141,10 @@ PostHistorySave (
   }
 
   //
-  // Validate log integrity.
+  // Validate log integrity. If the current in-memory state is corrupt,
+  // reset it before using Head as a circular-buffer index.
   //
-  if (mHistoryLog.Magic != WS_POST_HISTORY_MAGIC) {
+  if (!PostHistoryIsValidLog (&mHistoryLog)) {
     ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
     mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
     mHistoryLog.Version = WS_POST_HISTORY_VERSION;
@@ -139,7 +178,8 @@ PostHistorySave (
   }
 
   //
-  // Persist to NV variable.
+  // Persist to NV variable. The in-memory record remains valid even if
+  // firmware does not expose Runtime Services here.
   //
   return PostHistorySaveToVariable ();
 }
@@ -149,10 +189,11 @@ PostHistorySave (
 
   @param[out] Log  Pointer to receive the history log.
 
-  @retval EFI_SUCCESS          History loaded successfully.
-  @retval EFI_INVALID_PARAMETER  Log is NULL.
-  @retval EFI_NOT_FOUND        No history variable exists yet.
-  @retval EFI_OUT_OF_RESOURCES  Variable too large.
+  @retval EFI_SUCCESS           History loaded successfully.
+  @retval EFI_INVALID_PARAMETER Log is NULL.
+  @retval EFI_NOT_FOUND         No valid history variable exists.
+  @retval EFI_NOT_READY         Runtime Services are unavailable.
+  @retval EFI_BAD_BUFFER_SIZE   Stored variable has an unexpected size.
 **/
 EFI_STATUS
 EFIAPI
@@ -167,8 +208,8 @@ PostHistoryLoad (
     return EFI_INVALID_PARAMETER;
   }
 
-  if (gRT == NULL) {
-    return EFI_NOT_STARTED;
+  if (gRT == NULL || gRT->GetVariable == NULL) {
+    return EFI_NOT_READY;
   }
 
   VarSize = sizeof (WS_POST_HISTORY_LOG);
@@ -180,18 +221,15 @@ PostHistoryLoad (
                   &mHistoryLog
                   );
 
-  if (EFI_ERROR (Status)) {
+  if (Status == EFI_BUFFER_TOO_SMALL || VarSize != sizeof (WS_POST_HISTORY_LOG)) {
     ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
     mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
     mHistoryLog.Version = WS_POST_HISTORY_VERSION;
     CopyMem (Log, &mHistoryLog, sizeof (mHistoryLog));
-    return EFI_NOT_FOUND;
+    return EFI_BAD_BUFFER_SIZE;
   }
 
-  //
-  // Validate loaded data.
-  //
-  if (mHistoryLog.Magic != WS_POST_HISTORY_MAGIC) {
+  if (EFI_ERROR (Status) || !PostHistoryIsValidLog (&mHistoryLog)) {
     ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
     mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
     mHistoryLog.Version = WS_POST_HISTORY_VERSION;
@@ -228,7 +266,7 @@ PostHistoryGetEntry (
     return EFI_INVALID_PARAMETER;
   }
 
-  if (mHistoryLog.Magic != WS_POST_HISTORY_MAGIC || mHistoryLog.Count == 0) {
+  if (!PostHistoryIsValidLog (&mHistoryLog) || mHistoryLog.Count == 0) {
     return EFI_NOT_FOUND;
   }
 
@@ -237,21 +275,11 @@ PostHistoryGetEntry (
   }
 
   //
-  // Convert logical index (0 = most recent) to circular buffer index.
+  // Head points to the next write position. Walk backwards from Head - 1
+  // while preserving unsigned arithmetic and the circular-buffer boundary.
   //
-  if (mHistoryLog.Count < WS_POST_HISTORY_MAX) {
-    //
-    // Buffer not full yet: entries are at 0..Count-1, most recent is at Head-1.
-    //
-    RealIndex = (UINT32)((mHistoryLog.Head - 1 - Index + WS_POST_HISTORY_MAX) %
-                          WS_POST_HISTORY_MAX);
-  } else {
-    //
-    // Buffer full: Head points to next write, so most recent is at Head-1.
-    //
-    RealIndex = (UINT32)((mHistoryLog.Head - 1 - Index + WS_POST_HISTORY_MAX) %
-                          WS_POST_HISTORY_MAX);
-  }
+  RealIndex = (mHistoryLog.Head + WS_POST_HISTORY_MAX - 1 - (UINT32)Index) %
+              WS_POST_HISTORY_MAX;
 
   CopyMem (Entry, &mHistoryLog.Entries[RealIndex], sizeof (WS_POST_HISTORY_ENTRY));
   return EFI_SUCCESS;
@@ -276,7 +304,7 @@ PostHistoryGetCount (
     return EFI_INVALID_PARAMETER;
   }
 
-  if (mHistoryLog.Magic != WS_POST_HISTORY_MAGIC) {
+  if (!PostHistoryIsValidLog (&mHistoryLog)) {
     *Count = 0;
     return EFI_NOT_FOUND;
   }
@@ -300,7 +328,7 @@ PostHistoryClear (
   mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
   mHistoryLog.Version = WS_POST_HISTORY_VERSION;
 
-  if (gRT != NULL) {
+  if (gRT != NULL && gRT->SetVariable != NULL) {
     gRT->SetVariable (
            WS_POST_HISTORY_VAR_NAME,
            &gWsPostHistoryVarGuid,
