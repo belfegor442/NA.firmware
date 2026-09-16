@@ -1,8 +1,7 @@
 /** @file
  *  POST Event Definitions for WS.firmware
  *
- *  Defines the event types generated during POST execution.
- *  Events decouple stages from presentation/logging.
+ *  Defines the event types and dispatch interface used during POST execution.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -20,27 +19,22 @@
 /// POST Event types.
 ///
 typedef enum {
-  PostEventStarted           = 0x00,  ///< POST sequence started.
-  PostEventStageStarted      = 0x01,  ///< A stage has begun execution.
-  PostEventStageDetail       = 0x02,  ///< Detail information within a stage.
-  PostEventStageCompleted    = 0x03,  ///< A stage has completed.
-  PostEventWarning           = 0x04,  ///< A warning condition was detected.
-  PostEventError             = 0x05,  ///< An error condition was detected.
-  PostEventCompleted         = 0x06,  ///< POST sequence completed.
-  PostEventPolicyEvaluated   = 0x07,  ///< Boot policy has been evaluated.
-  PostEventHistorySaved      = 0x08,  ///< History log saved.
-  PostEventModeChanged       = 0x09,  ///< POST mode has changed.
-  PostEventCount             = 0x0A   ///< Sentinel.
+  PostEventStarted           = 0x00,
+  PostEventStageStarted      = 0x01,
+  PostEventStageDetail       = 0x02,
+  PostEventStageCompleted    = 0x03,
+  PostEventWarning           = 0x04,
+  PostEventError             = 0x05,
+  PostEventCompleted         = 0x06,
+  PostEventPolicyEvaluated   = 0x07,
+  PostEventHistorySaved      = 0x08,
+  PostEventModeChanged       = 0x09,
+  PostEventCount             = 0x0A
 } WS_POST_EVENT_TYPE;
 
-///
-/// Maximum detail message length.
-///
-#define WS_POST_EVENT_DETAIL_MAX  128
+#define WS_POST_EVENT_DETAIL_MAX    128
+#define WS_POST_EVENT_MAX_HANDLERS  16
 
-///
-/// POST Event structure.
-///
 typedef struct {
   WS_POST_EVENT_TYPE  Type;
   WS_POST_STAGE       Stage;
@@ -50,25 +44,43 @@ typedef struct {
   CHAR16              Detail[WS_POST_EVENT_DETAIL_MAX];
 } WS_POST_EVENT;
 
-///
-/// Event callback function type.
-///
 typedef
 VOID
 (EFIAPI *WS_POST_EVENT_HANDLER)(
   IN CONST WS_POST_EVENT *Event
   );
 
-/**
-  Convert an event type to a human-readable string.
-
-  @param[in] Type  The event type.
-
-  @retval CONST CHAR16*  Name of the event type.
-**/
 CONST CHAR16 *
 PostEventTypeName (
   IN WS_POST_EVENT_TYPE Type
+  );
+
+/** Register an event handler. Duplicate registrations are ignored. */
+EFI_STATUS
+EFIAPI
+PostEventRegisterHandler (
+  IN WS_POST_EVENT_HANDLER Handler
+  );
+
+/** Remove a previously registered handler. */
+EFI_STATUS
+EFIAPI
+PostEventUnregisterHandler (
+  IN WS_POST_EVENT_HANDLER Handler
+  );
+
+/** Dispatch an event to all currently registered handlers. */
+EFI_STATUS
+EFIAPI
+PostEventEmit (
+  IN CONST WS_POST_EVENT *Event
+  );
+
+/** Remove all registered handlers. */
+VOID
+EFIAPI
+PostEventResetHandlers (
+  VOID
   );
 
 #endif /* WS_POST_EVENTS_H_ */
