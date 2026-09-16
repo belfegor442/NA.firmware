@@ -14,6 +14,13 @@
 
 #include "PostEvents.h"
 
+/** Display bridge supplied by PostDisplayEvents.c. */
+VOID
+EFIAPI
+PostDisplayEventHandler (
+  IN CONST WS_POST_EVENT *Event
+  );
+
 STATIC WS_POST_EVENT_HANDLER  mHandlers[WS_POST_EVENT_MAX_HANDLERS];
 STATIC UINTN                  mHandlerCount;
 
@@ -107,7 +114,10 @@ PostEventEmit (
     return EFI_INVALID_PARAMETER;
   }
 
-  // Snapshot handlers so callbacks may register or unregister handlers safely.
+  /* The live console is a first-class POST event consumer. */
+  PostDisplayEventHandler (Event);
+
+  /* Snapshot handlers so callbacks may register or unregister safely. */
   Count = mHandlerCount;
   if (Count > WS_POST_EVENT_MAX_HANDLERS) {
     Count = WS_POST_EVENT_MAX_HANDLERS;
@@ -115,7 +125,8 @@ PostEventEmit (
   CopyMem (Snapshot, mHandlers, Count * sizeof (Snapshot[0]));
 
   for (Index = 0; Index < Count; Index++) {
-    if (Snapshot[Index] != NULL) {
+    if (Snapshot[Index] != NULL &&
+        Snapshot[Index] != PostDisplayEventHandler) {
       Snapshot[Index] (Event);
     }
   }
