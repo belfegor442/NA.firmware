@@ -29,7 +29,8 @@ typedef enum {
   PostStageDisplay    = 0x07,  ///< DISPLAY - graphics output detection.
   PostStageInput      = 0x08,  ///< INPUT - keyboard/mouse detection.
   PostStageBoot       = 0x09,  ///< BOOT - boot option inspection.
-  PostStageComplete   = 0x63,  ///< POST COMPLETE - summary and finalization.
+  PostStageComplete   = 0x0A,  ///< POST COMPLETE - summary and finalization.
+  PostStageCount      = 0x0B,  ///< Number of valid stages (sentinel).
   PostStageInvalid    = 0xFF   ///< Invalid/uninitialized stage.
 } WS_POST_STAGE;
 
@@ -47,5 +48,6 @@ typedef enum {
 #define WS_POST_STAGE_NAME_INPUT      L"INPUT"
 #define WS_POST_STAGE_NAME_BOOT       L"BOOT"
 #define WS_POST_STAGE_NAME_COMPLETE   L"POST COMPLETE"
+#define WS_POST_STAGE_NAME_COUNT      L"COUNT"
 
 #endif /* WS_POST_STAGE_H_ */

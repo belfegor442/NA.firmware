@@ -2,7 +2,8 @@
  *  POST Boot Policy Implementation
  *
  *  Separates POST diagnostic results from boot decisions.
- *  Does not implement complex recovery; prepares architecture for it.
+ *  Evaluates required stage failures, warnings, and unavailable stages
+ *  to determine if boot should proceed, warn, or halt.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -15,34 +16,52 @@
 #include "WsPostManager.h"
 
 /**
-  Evaluate boot policy based on POST result.
+  Evaluate boot policy based on POST context.
 
   Policy mapping:
-    PASS         -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
-    NOT_PERFORMED-> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
-    SKIPPED      -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
-    WARNING      -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=WARN
-    UNAVAILABLE  -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
-    ERROR        -> EFI_device_ERROR, ShouldHalt=TRUE, Action=HALT
+    PASS + no issues        -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
+    NOT_PERFORMED           -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
+    SKIPPED                 -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
+    WARNING                 -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=WARN
+    UNAVAILABLE             -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
+    ERROR + required stage  -> EFI_DEVICE_ERROR, ShouldHalt=TRUE, Action=HALT
+    ERROR + optional stage  -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=WARN
 
-  @param[in]  Overall  The overall POST result.
+  @param[in]  Context  The POST manager context with all stage results.
   @param[out] Policy   The boot policy decision.
 **/
 VOID
 PostBootPolicyEvaluate (
-  IN  WS_POST_RESULT      Overall,
-  OUT WS_POST_BOOT_POLICY *Policy
+  IN  CONST WS_POST_MANAGER_CONTEXT *Context,
+  OUT WS_POST_BOOT_POLICY           *Policy
   )
 {
   if (Policy == NULL) {
     return;
   }
 
-  Policy->PostResult    = Overall;
-  Policy->ShouldHalt    = FALSE;
-  Policy->Action        = L"CONTINUE";
+  Policy->PostResult          = PostResultPass;
+  Policy->ShouldHalt          = FALSE;
+  Policy->RequiredStageFailed = FALSE;
+  Policy->HasWarnings         = FALSE;
+  Policy->HasUnavailable      = FALSE;
+  Policy->Action              = L"CONTINUE";
 
-  switch (Overall) {
+  if (Context == NULL) {
+    Policy->OverallStatus = EFI_INVALID_PARAMETER;
+    Policy->Action        = L"HALT";
+    return;
+  }
+
+  Policy->PostResult          = Context->OverallResult;
+  Policy->RequiredStageFailed = Context->RequiredStageFailed;
+  Policy->HasWarnings         = Context->HasWarnings;
+  Policy->HasUnavailable      = Context->HasUnavailable;
+
+  //
+  // Decision logic based on overall result and context flags.
+  //
+  switch (Context->OverallResult) {
     case PostResultPass:
       Policy->OverallStatus = EFI_SUCCESS;
       Policy->Action = L"CONTINUE";
@@ -69,9 +88,20 @@ PostBootPolicyEvaluate (
       break;
 
     case PostResultError:
-      Policy->OverallStatus = EFI_DEVICE_ERROR;
-      Policy->ShouldHalt = TRUE;
-      Policy->Action = L"HALT";
+      if (Context->RequiredStageFailed) {
+        //
+        // A required stage failed: critical error, halt boot.
+        //
+        Policy->OverallStatus = EFI_DEVICE_ERROR;
+        Policy->ShouldHalt = TRUE;
+        Policy->Action = L"HALT";
+      } else {
+        //
+        // Only optional stages had errors: warn but allow boot.
+        //
+        Policy->OverallStatus = EFI_SUCCESS;
+        Policy->Action = L"WARN";
+      }
       break;
 
     default:

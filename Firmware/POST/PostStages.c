@@ -30,9 +30,74 @@
 #include "PostStages.h"
 
 ///
-/// ACPI Table GUID (RSDP). Manually defined to avoid include issues.
+/// ACPI Table GUID (RSDP).
 ///
 STATIC EFI_GUID  mAcpiTableGuid = { 0x8868E874, 0xE3F5, 0x11D3, { 0xBF, 0x21, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81 } };
+
+/**
+  Extract the Nth SMBIOS string from the string area.
+
+  @param[in]  StringArea  Pointer to the start of the string area.
+  @param[in]  StringNum   1-based string number to extract.
+  @param[out] Buffer      Buffer to receive the converted string.
+  @param[in]  BufSize     Size of Buffer in CHAR16.
+
+  @retval TRUE   String extracted successfully.
+  @retval FALSE  String not found or out of range.
+**/
+STATIC
+BOOLEAN
+PostSmbiosGetString (
+  IN  UINT8   *StringArea,
+  IN  UINT8   StringNum,
+  OUT CHAR16  *Buffer,
+  IN  UINTN   BufSize
+  )
+{
+  UINT8  *Current;
+  UINT8  Num;
+
+  if (StringArea == NULL || StringNum == 0 || Buffer == NULL || BufSize == 0) {
+    return FALSE;
+  }
+
+  Current = StringArea;
+  Num = 1;
+
+  //
+  // Skip to the requested string. Strings are NUL-terminated, double-NUL ends.
+  //
+  while (Num < StringNum) {
+    //
+    // If we hit the double-NUL terminator, string doesn't exist.
+    //
+    if (*Current == 0 && *(Current + 1) == 0) {
+      return FALSE;
+    }
+
+    //
+    // Skip past this NUL-terminated string.
+    //
+    while (*Current != 0) {
+      Current++;
+    }
+    Current++; // skip the NUL
+    Num++;
+  }
+
+  //
+  // Check if the string exists (not at double-NUL).
+  //
+  if (*Current == 0 && *(Current + 1) == 0) {
+    return FALSE;
+  }
+
+  //
+  // Convert ASCII to Unicode.
+  //
+  AsciiStrToUnicodeStr ((CONST CHAR8 *)Current, Buffer);
+  return TRUE;
+}
 
 /**
   Execute the POST ENTRY stage.
@@ -338,9 +403,7 @@ PostExecPlatform (
   SMBIOS_TABLE *Smbios;
   SMBIOS_STRUCTURE *Hdr;
   UINT8        *StrPtr;
-  UINT8        StrIndex;
   CHAR16       Buf[64];
-  BOOLEAN      Done;
 
   StartUs     = PostGetTimeUs ();
   Result      = PostResultPass;
@@ -391,7 +454,8 @@ PostExecPlatform (
   //
   // Extract SMBIOS data if available.
   //
-  if (Smbios != NULL && Smbios->EntryPointLength > 0) {
+  if (Smbios != NULL && Smbios->EntryPointLength > 0 &&
+      Smbios->TableAddress != 0 && Smbios->TableLength > 0) {
     //
     // Walk SMBIOS structures to find Type 0 (BIOS), Type 1 (System),
     // Type 4 (Processor), Type 17 (Memory Device).
@@ -402,8 +466,11 @@ PostExecPlatform (
       BOOLEAN FoundSys  = FALSE;
       BOOLEAN FoundCpu  = FALSE;
       BOOLEAN FoundMem  = FALSE;
+      UINT8   *TableEnd;
 
-      while (Hdr->Type != 127) {
+      TableEnd = (UINT8 *)(UINTN)(Smbios->TableAddress) + Smbios->TableLength;
+
+      while (Hdr->Type != 127 && (UINT8 *)Hdr < TableEnd) {
         //
         // Get pointer to string area (immediately after formatted portion).
         //
@@ -416,30 +483,11 @@ PostExecPlatform (
             //
             SMBIOS_TABLE_TYPE0 *Bios = (SMBIOS_TABLE_TYPE0 *)Hdr;
             PostDisplayDetailInt (L"BIOS Size", (Bios->BiosSize + 1) * 64);
-            StrIndex = Bios->Vendor;
-            if (StrIndex > 0) {
-              // Skip to the Nth string
-              UINT8 *p = StrPtr;
-              while (StrIndex > 1 && *p != 0) {
-                if (*(p + 1) == 0) { StrIndex--; p++; }
-                p++;
-              }
-              if (StrIndex == 1) {
-                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
-                PostDisplayDetail (L"BIOS Vendor", Buf);
-              }
+            if (PostSmbiosGetString (StrPtr, Bios->Vendor, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"BIOS Vendor", Buf);
             }
-            StrIndex = Bios->Version;
-            if (StrIndex > 0) {
-              UINT8 *p = StrPtr;
-              while (StrIndex > 1 && *p != 0) {
-                if (*(p + 1) == 0) { StrIndex--; p++; }
-                p++;
-              }
-              if (StrIndex == 1) {
-                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
-                PostDisplayDetail (L"BIOS Version", Buf);
-              }
+            if (PostSmbiosGetString (StrPtr, Bios->Version, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"BIOS Version", Buf);
             }
             FoundBios = TRUE;
             break;
@@ -450,29 +498,11 @@ PostExecPlatform (
             // System Information (Type 1)
             //
             SMBIOS_TABLE_TYPE1 *Sys = (SMBIOS_TABLE_TYPE1 *)Hdr;
-            StrIndex = Sys->Manufacturer;
-            if (StrIndex > 0) {
-              UINT8 *p = StrPtr;
-              while (StrIndex > 1 && *p != 0) {
-                if (*(p + 1) == 0) { StrIndex--; p++; }
-                p++;
-              }
-              if (StrIndex == 1) {
-                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
-                PostDisplayDetail (L"Manufacturer", Buf);
-              }
+            if (PostSmbiosGetString (StrPtr, Sys->Manufacturer, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"Manufacturer", Buf);
             }
-            StrIndex = Sys->ProductName;
-            if (StrIndex > 0) {
-              UINT8 *p = StrPtr;
-              while (StrIndex > 1 && *p != 0) {
-                if (*(p + 1) == 0) { StrIndex--; p++; }
-                p++;
-              }
-              if (StrIndex == 1) {
-                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
-                PostDisplayDetail (L"Product Name", Buf);
-              }
+            if (PostSmbiosGetString (StrPtr, Sys->ProductName, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"Product Name", Buf);
             }
             FoundSys = TRUE;
             break;
@@ -483,17 +513,8 @@ PostExecPlatform (
             // Processor Information (Type 4)
             //
             SMBIOS_TABLE_TYPE4 *Proc = (SMBIOS_TABLE_TYPE4 *)Hdr;
-            StrIndex = Proc->ProcessorVersion;
-            if (StrIndex > 0) {
-              UINT8 *p = StrPtr;
-              while (StrIndex > 1 && *p != 0) {
-                if (*(p + 1) == 0) { StrIndex--; p++; }
-                p++;
-              }
-              if (StrIndex == 1) {
-                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
-                PostDisplayDetail (L"CPU Model", Buf);
-              }
+            if (PostSmbiosGetString (StrPtr, Proc->ProcessorVersion, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"CPU Model", Buf);
             }
             if (Proc->CurrentSpeed > 0) {
               PostDisplayDetailInt (L"CPU Speed (MHz)", Proc->CurrentSpeed);
@@ -509,27 +530,17 @@ PostExecPlatform (
             //
             SMBIOS_TABLE_TYPE17 *Mem = (SMBIOS_TABLE_TYPE17 *)Hdr;
             if (Mem->Size > 0 && Mem->Size != 0x7FFF) {
-              UINT64 SizeMB = Mem->Size;
               if (Mem->Size == 0xFFFF) {
                 PostDisplayDetail (L"Memory", L"Extended");
               } else if (Mem->Size == 0x7FFE) {
                 PostDisplayDetail (L"Memory", L"Unknown (Assembled)");
               } else {
-                UnicodeSPrint (Buf, sizeof (Buf), L"%lu MB", SizeMB);
+                UnicodeSPrint (Buf, sizeof (Buf), L"%lu MB", (UINT64)Mem->Size);
                 PostDisplayDetail (L"Memory Slot", Buf);
               }
             }
-            StrIndex = Mem->DeviceLocator;
-            if (StrIndex > 0) {
-              UINT8 *p = StrPtr;
-              while (StrIndex > 1 && *p != 0) {
-                if (*(p + 1) == 0) { StrIndex--; p++; }
-                p++;
-              }
-              if (StrIndex == 1) {
-                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
-                PostDisplayDetail (L"Memory Locator", Buf);
-              }
+            if (PostSmbiosGetString (StrPtr, Mem->DeviceLocator, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"Memory Locator", Buf);
             }
             FoundMem = TRUE;
             break;
@@ -551,7 +562,7 @@ PostExecPlatform (
         //
         // Sanity check: don't walk past the table.
         //
-        if ((UINTN)Hdr >= ((UINTN)Smbios->TableAddress + Smbios->TableLength)) {
+        if ((UINT8 *)Hdr >= TableEnd) {
           break;
         }
       }
@@ -889,7 +900,7 @@ PostExecInput (
 
   if (SimplePtr == NULL && AbsPtr == NULL) {
     Record->Stage      = PostStageInput;
-    Record->Result     = PostResultSkipped;
+    Record->Result     = PostResultUnavailable;
     Record->StatusCode = EFI_NOT_FOUND;
     Record->DurationUs = PostGetTimeUs () - StartUs;
     return EFI_SUCCESS;

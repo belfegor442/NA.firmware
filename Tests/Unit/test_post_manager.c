@@ -446,26 +446,47 @@ TestBootPolicy_AllResults (
   )
 {
   WS_POST_BOOT_POLICY Policy;
+  WS_POST_MANAGER_CONTEXT Ctx;
 
-  PostBootPolicyEvaluate (PostResultPass, &Policy);
+  ZeroMem (&Ctx, sizeof (Ctx));
+  Ctx.OverallResult = PostResultPass;
+  PostBootPolicyEvaluate (&Ctx, &Policy);
   TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: PASS -> EFI_SUCCESS");
   TEST_ASSERT (!Policy.ShouldHalt, "BootPolicy: PASS -> ShouldHalt=FALSE");
 
-  PostBootPolicyEvaluate (PostResultError, &Policy);
-  TEST_ASSERT (Policy.OverallStatus == EFI_DEVICE_ERROR, "BootPolicy: ERROR -> EFI_DEVICE_ERROR");
-  TEST_ASSERT (Policy.ShouldHalt, "BootPolicy: ERROR -> ShouldHalt=TRUE");
+  ZeroMem (&Ctx, sizeof (Ctx));
+  Ctx.OverallResult = PostResultError;
+  Ctx.RequiredStageFailed = TRUE;
+  PostBootPolicyEvaluate (&Ctx, &Policy);
+  TEST_ASSERT (Policy.OverallStatus == EFI_DEVICE_ERROR, "BootPolicy: ERROR+Required -> EFI_DEVICE_ERROR");
+  TEST_ASSERT (Policy.ShouldHalt, "BootPolicy: ERROR+Required -> ShouldHalt=TRUE");
 
-  PostBootPolicyEvaluate (PostResultWarning, &Policy);
+  ZeroMem (&Ctx, sizeof (Ctx));
+  Ctx.OverallResult = PostResultError;
+  Ctx.RequiredStageFailed = FALSE;
+  PostBootPolicyEvaluate (&Ctx, &Policy);
+  TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: ERROR+Optional -> EFI_SUCCESS");
+  TEST_ASSERT (!Policy.ShouldHalt, "BootPolicy: ERROR+Optional -> ShouldHalt=FALSE");
+
+  ZeroMem (&Ctx, sizeof (Ctx));
+  Ctx.OverallResult = PostResultWarning;
+  PostBootPolicyEvaluate (&Ctx, &Policy);
   TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: WARNING -> EFI_SUCCESS");
   TEST_ASSERT (!Policy.ShouldHalt, "BootPolicy: WARNING -> ShouldHalt=FALSE");
 
-  PostBootPolicyEvaluate (PostResultSkipped, &Policy);
+  ZeroMem (&Ctx, sizeof (Ctx));
+  Ctx.OverallResult = PostResultSkipped;
+  PostBootPolicyEvaluate (&Ctx, &Policy);
   TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: SKIPPED -> EFI_SUCCESS");
 
-  PostBootPolicyEvaluate (PostResultUnavailable, &Policy);
+  ZeroMem (&Ctx, sizeof (Ctx));
+  Ctx.OverallResult = PostResultUnavailable;
+  PostBootPolicyEvaluate (&Ctx, &Policy);
   TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: UNAVAILABLE -> EFI_SUCCESS");
 
-  PostBootPolicyEvaluate (PostResultNotPerformed, &Policy);
+  ZeroMem (&Ctx, sizeof (Ctx));
+  Ctx.OverallResult = PostResultNotPerformed;
+  PostBootPolicyEvaluate (&Ctx, &Policy);
   TEST_ASSERT (Policy.OverallStatus == EFI_SUCCESS, "BootPolicy: NOT_PERFORMED -> EFI_SUCCESS");
 }
 
@@ -475,8 +496,9 @@ TestBootPolicy_Null (
   VOID
   )
 {
-  PostBootPolicyEvaluate (PostResultPass, NULL);
-  TEST_ASSERT (TRUE, "BootPolicy: NULL policy does not crash");
+  WS_POST_BOOT_POLICY Policy;
+  PostBootPolicyEvaluate (NULL, &Policy);
+  TEST_ASSERT (Policy.ShouldHalt, "BootPolicy: NULL context -> ShouldHalt=TRUE");
 }
 
 //

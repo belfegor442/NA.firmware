@@ -21,13 +21,13 @@
 #include "../POST/PostHistory.h"
 #include "../POST/WsPostManager.h"
 
-#define WS_LOG_VIEWER_TITLE  L"WS.firmware POST History Log"
-
 ///
 /// Number of POST stages in the execution table.
 /// Must match POST_STAGE_COUNT in WsPostManager.c.
 ///
 #define WS_POST_STAGE_COUNT  11
+
+#define WS_LOG_VIEWER_TITLE  L"WS.firmware POST History Log"
 
 /**
   Format a POST timestamp into a readable string.

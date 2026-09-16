@@ -94,7 +94,7 @@ WSFirmwareCoreEntryPoint (
   //
   // Apply boot policy (separate from diagnostic result)
   //
-  PostBootPolicyEvaluate (PostContext.OverallResult, &Policy);
+  PostBootPolicyEvaluate (&PostContext, &Policy);
 
   Print (L"[CORE] Boot Policy: %s\n", Policy.Action);
 

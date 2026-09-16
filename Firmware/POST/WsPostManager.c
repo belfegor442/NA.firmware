@@ -115,11 +115,7 @@ PostIsValidStage (
   IN WS_POST_STAGE  Stage
   )
 {
-  if (Stage >= PostStageEntry && Stage <= PostStageBoot) {
-    return TRUE;
-  }
-
-  if (Stage == PostStageComplete) {
+  if (Stage >= PostStageEntry && Stage < PostStageCount) {
     return TRUE;
   }
 
@@ -303,7 +299,7 @@ WsPostManagerInitialize (
   ZeroMem (&mPostContext, sizeof (mPostContext));
   mPostContext.Version       = (WS_POST_MANAGER_VERSION_MAJOR << 16) |
                                 WS_POST_MANAGER_VERSION_MINOR;
-  mPostContext.OverallResult = PostResultNotPerformed;
+  mPostContext.OverallResult = PostResultPass;
 
   //
   // Load previous POST history from NV variable (best-effort).
@@ -344,6 +340,21 @@ WsPostManagerInitialize (
     Status = PostRecordStage (&Record);
     if (EFI_ERROR (Status)) {
       return Status;
+    }
+
+    //
+    // Track diagnostic flags.
+    //
+    if (Desc->Required && Record.Result == PostResultError) {
+      mPostContext.RequiredStageFailed = TRUE;
+    }
+
+    if (Record.Result == PostResultWarning) {
+      mPostContext.HasWarnings = TRUE;
+    }
+
+    if (Record.Result == PostResultUnavailable) {
+      mPostContext.HasUnavailable = TRUE;
     }
 
     mPostContext.OverallResult = PostCombineResults (

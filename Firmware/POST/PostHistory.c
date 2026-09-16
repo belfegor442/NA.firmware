@@ -118,12 +118,18 @@ PostHistorySave (
 
   ZeroMem (Entry, sizeof (*Entry));
   PostHistoryFillTimestamp (&Entry->Timestamp);
+
+  //
+  // Clamp StageCount to fit in history entry and WS_POST_MAX_STAGES.
+  //
+  Entry->StageCount = (Context->StageCount < WS_POST_MAX_STAGES)
+                        ? (UINT8)Context->StageCount
+                        : WS_POST_MAX_STAGES;
   CopyMem (
     &Entry->Stages,
     &Context->Stages,
-    sizeof (WS_POST_STAGE_RECORD) * Context->StageCount
+    sizeof (WS_POST_STAGE_RECORD) * Entry->StageCount
     );
-  Entry->StageCount      = (UINT8)Context->StageCount;
   Entry->OverallResult   = Context->OverallResult;
   Entry->TotalDurationUs = (UINT32)Context->TotalDurationUs;
 
