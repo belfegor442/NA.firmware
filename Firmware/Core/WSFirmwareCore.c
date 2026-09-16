@@ -17,6 +17,7 @@
 
 #include "WSFirmwareCore.h"
 #include "../POST/WsPostManager.h"
+#include "../POST/PostDiagnostic.h"
 
 /**
   Print the WS.firmware startup banner.
@@ -42,13 +43,7 @@ CorePrintBanner (
   The entry point for the WSFirmware Core DXE driver.
 
   Executes POST, retrieves results, applies boot policy,
-  and returns the appropriate EFI_STATUS.
-
-  @param[in] ImageHandle  The firmware allocated handle for the UEFI image.
-  @param[in] SystemTable  A pointer to the EFI System Table.
-
-  @retval EFI_SUCCESS     The entry point was executed successfully.
-  @retval other           Some error occurred when executing this entry point.
+  and optionally enters the diagnostic console.
 **/
 EFI_STATUS
 EFIAPI
@@ -60,40 +55,39 @@ WSFirmwareCoreEntryPoint (
   EFI_STATUS               Status;
   WS_POST_MANAGER_CONTEXT  PostContext;
   WS_POST_BOOT_POLICY      Policy;
+  WS_POST_MODE             PostMode;
 
-  //
-  // Validate SystemTable pointer before using any services
-  //
   if (SystemTable == NULL) {
     return EFI_INVALID_PARAMETER;
   }
 
-  //
-  // Print banner
-  //
   CorePrintBanner ();
 
-  //
-  // Initialize POST Manager
-  //
-  Status = WsPostManagerInitialize ();
+  PostMode = PostModeNormal;
+  Status = PostDiagnosticSelectMode (PostModeNormal, &PostMode);
+  if (EFI_ERROR (Status)) {
+    PostMode = PostModeNormal;
+  }
+
+  Status = WsPostManagerInitializeMode (PostMode);
   if (EFI_ERROR (Status)) {
     Print (L"[CORE] ERROR: POST initialization failed: %r\n", Status);
     return Status;
   }
 
-  //
-  // Retrieve POST results
-  //
   Status = WsPostManagerGetContext (&PostContext);
   if (EFI_ERROR (Status)) {
     Print (L"[CORE] ERROR: Failed to retrieve POST context: %r\n", Status);
     return Status;
   }
 
-  //
-  // Apply boot policy (separate from diagnostic result)
-  //
+  if (PostMode == PostModeDiagnostic) {
+    Status = PostDiagnosticConsole (&PostContext);
+    if (EFI_ERROR (Status)) {
+      Print (L"[CORE] Diagnostic console exited with: %r\n", Status);
+    }
+  }
+
   PostBootPolicyEvaluate (&PostContext, &Policy);
 
   Print (L"[CORE] Boot Policy: %s\n", Policy.Action);
@@ -106,6 +100,5 @@ WSFirmwareCoreEntryPoint (
   }
 
   Print (L"\n");
-
   return Policy.OverallStatus;
 }
