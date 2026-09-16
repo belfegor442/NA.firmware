@@ -70,6 +70,18 @@ PostExecInput (
 
 EFI_STATUS
 EFIAPI
+PostExecUsb (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+
+EFI_STATUS
+EFIAPI
+PostExecNetwork (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+
+EFI_STATUS
+EFIAPI
 PostExecBoot (
   OUT WS_POST_STAGE_RECORD *Record
   );

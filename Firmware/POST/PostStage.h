@@ -25,9 +25,11 @@ typedef enum {
   PostStageStorage    = 0x06,  ///< STORAGE - block I/O device detection.
   PostStageDisplay    = 0x07,  ///< DISPLAY - graphics output detection.
   PostStageInput      = 0x08,  ///< INPUT - keyboard/mouse detection.
-  PostStageBoot       = 0x09,  ///< BOOT - boot option inspection.
-  PostStageComplete   = 0x0A,  ///< POST COMPLETE - summary and finalization.
-  PostStageCount      = 0x0B,  ///< Number of valid stages (sentinel).
+  PostStageUsb        = 0x09,  ///< USB - USB host controller and device enumeration.
+  PostStageNetwork    = 0x0A,  ///< NETWORK - NIC detection and configuration.
+  PostStageBoot       = 0x0B,  ///< BOOT - boot option inspection.
+  PostStageComplete   = 0x0C,  ///< POST COMPLETE - summary and finalization.
+  PostStageCount      = 0x0D,  ///< Number of valid stages (sentinel).
   PostStageInvalid    = 0xFF   ///< Invalid/uninitialized stage.
 } WS_POST_STAGE;
 
@@ -44,6 +46,8 @@ typedef enum {
 #define WS_POST_CODE_STORAGE    0x70
 #define WS_POST_CODE_DISPLAY    0x80
 #define WS_POST_CODE_INPUT      0x90
+#define WS_POST_CODE_USB        0x91
+#define WS_POST_CODE_NETWORK    0x92
 #define WS_POST_CODE_BOOT       0xA0
 #define WS_POST_CODE_COMPLETE   0xFF
 
@@ -59,8 +63,10 @@ typedef enum {
   PostCategoryStorage    = 5,  ///< Storage devices.
   PostCategoryDisplay    = 6,  ///< Display/graphics.
   PostCategoryInput      = 7,  ///< Input devices.
-  PostCategoryBoot       = 8,  ///< Boot configuration.
-  PostCategoryCount      = 9   ///< Sentinel.
+  PostCategoryUsb        = 8,  ///< USB devices.
+  PostCategoryNetwork    = 9,  ///< Network interfaces.
+  PostCategoryBoot       = 10, ///< Boot configuration.
+  PostCategoryCount      = 11  ///< Sentinel.
 } WS_POST_STAGE_CATEGORY;
 
 ///
@@ -75,6 +81,8 @@ typedef enum {
 #define WS_POST_STAGE_NAME_STORAGE    L"STORAGE"
 #define WS_POST_STAGE_NAME_DISPLAY    L"DISPLAY"
 #define WS_POST_STAGE_NAME_INPUT      L"INPUT"
+#define WS_POST_STAGE_NAME_USB        L"USB"
+#define WS_POST_STAGE_NAME_NETWORK    L"NETWORK"
 #define WS_POST_STAGE_NAME_BOOT       L"BOOT"
 #define WS_POST_STAGE_NAME_COMPLETE   L"POST COMPLETE"
 
@@ -90,6 +98,8 @@ typedef enum {
 #define WS_POST_STAGE_DESC_STORAGE    L"Block I/O device detection"
 #define WS_POST_STAGE_DESC_DISPLAY    L"Graphics output detection"
 #define WS_POST_STAGE_DESC_INPUT      L"Input device detection"
+#define WS_POST_STAGE_DESC_USB        L"USB host controller and device enumeration"
+#define WS_POST_STAGE_DESC_NETWORK    L"NIC detection and configuration"
 #define WS_POST_STAGE_DESC_BOOT       L"Boot option inspection"
 #define WS_POST_STAGE_DESC_COMPLETE   L"POST summary and finalization"
 
@@ -104,6 +114,8 @@ typedef enum {
 #define WS_POST_CATEGORY_NAME_STORAGE    L"Storage"
 #define WS_POST_CATEGORY_NAME_DISPLAY    L"Display"
 #define WS_POST_CATEGORY_NAME_INPUT      L"Input"
+#define WS_POST_CATEGORY_NAME_USB        L"USB"
+#define WS_POST_CATEGORY_NAME_NETWORK    L"Network"
 #define WS_POST_CATEGORY_NAME_BOOT       L"Boot"
 
 #endif /* WS_POST_STAGE_H_ */

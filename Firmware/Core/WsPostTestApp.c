@@ -94,6 +94,14 @@ TestStageNames (
     L"PostGetStageName(Input)"
     );
   TestResult (
+    StrCmp (PostGetStageName (PostStageUsb), L"USB") == 0,
+    L"PostGetStageName(USB)"
+    );
+  TestResult (
+    StrCmp (PostGetStageName (PostStageNetwork), L"NETWORK") == 0,
+    L"PostGetStageName(Network)"
+    );
+  TestResult (
     StrCmp (PostGetStageName (PostStageBoot), L"BOOT") == 0,
     L"PostGetStageName(Boot)"
     );
@@ -180,7 +188,7 @@ TestInitializeAndReset (
   Status = WsPostManagerGetContext (&Context);
   TestResult (!EFI_ERROR (Status), L"GetContext after init succeeds");
   TestResult (Context.Version == ((WS_POST_MANAGER_VERSION_MAJOR << 16) | WS_POST_MANAGER_VERSION_MINOR), L"Version == 1.0");
-  TestResult (Context.StageCount == 11, L"StageCount = 11");
+  TestResult (Context.StageCount == 13, L"StageCount = 13");
   TestResult (Context.TotalDurationUs > 0, L"TotalDurationUs > 0");
 
   Status = WsPostManagerInitialize ();
@@ -197,7 +205,7 @@ TestInitializeAndReset (
 
   Status = WsPostManagerGetContext (&Context);
   TestResult (!EFI_ERROR (Status), L"GetContext after re-init succeeds");
-  TestResult (Context.StageCount == 11, L"StageCount = 11 after re-init");
+  TestResult (Context.StageCount == 13, L"StageCount = 13 after re-init");
 }
 
 /**
@@ -362,8 +370,8 @@ TestHistory (
     Status = PostHistoryGetEntry (0, &Entry);
     TestResult (!EFI_ERROR (Status), L"History: GetEntry(0) succeeds");
     TestResult (
-      Entry.StageCount == 11,
-      L"History: Entry StageCount = 11"
+      Entry.StageCount == 13,
+      L"History: Entry StageCount = 13"
       );
     TestResult (
       Entry.OverallResult == PostResultPass || Entry.OverallResult == PostResultWarning,
@@ -514,6 +522,14 @@ TestCategoryNames (
   TestResult (
     StrCmp (PostGetCategoryName (PostCategoryBoot), L"Boot") == 0,
     L"CategoryName(Boot)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategoryUsb), L"USB") == 0,
+    L"CategoryName(USB)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategoryNetwork), L"Network") == 0,
+    L"CategoryName(Network)"
     );
   TestResult (
     StrCmp (PostGetCategoryName ((WS_POST_STAGE_CATEGORY)0xFF), L"UNKNOWN") == 0,

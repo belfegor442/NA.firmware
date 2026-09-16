@@ -50,9 +50,13 @@
   gEfiGraphicsOutputProtocolGuid
   gEfiSimplePointerProtocolGuid
   gEfiAbsolutePointerProtocolGuid
+  gEfiUsbIoProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gEfiSimpleNetworkProtocolGuid
 
 [Guids]
   gEfiSmbiosTableGuid
+  gEfiAcpiTableGuid
 
 [BuildOptions]
   MSFT:*_*_X64_CC_FLAGS = /W4 /WX

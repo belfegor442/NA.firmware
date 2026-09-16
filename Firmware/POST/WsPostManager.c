@@ -121,11 +121,31 @@ STATIC CONST WS_POST_STAGE_DESCRIPTOR  mPostStages[] = {
     PostExecInput
   },
   {
+    PostStageUsb,
+    WS_POST_STAGE_NAME_USB,
+    WS_POST_STAGE_DESC_USB,
+    WS_POST_CODE_USB,
+    0x09,
+    FALSE,
+    PostCategoryUsb,
+    PostExecUsb
+  },
+  {
+    PostStageNetwork,
+    WS_POST_STAGE_NAME_NETWORK,
+    WS_POST_STAGE_DESC_NETWORK,
+    WS_POST_CODE_NETWORK,
+    0x0A,
+    FALSE,
+    PostCategoryNetwork,
+    PostExecNetwork
+  },
+  {
     PostStageBoot,
     WS_POST_STAGE_NAME_BOOT,
     WS_POST_STAGE_DESC_BOOT,
     WS_POST_CODE_BOOT,
-    0x09,
+    0x0B,
     TRUE,
     PostCategoryBoot,
     PostExecBoot
@@ -135,7 +155,7 @@ STATIC CONST WS_POST_STAGE_DESCRIPTOR  mPostStages[] = {
     WS_POST_STAGE_NAME_COMPLETE,
     WS_POST_STAGE_DESC_COMPLETE,
     WS_POST_CODE_COMPLETE,
-    0x0A,
+    0x0C,
     TRUE,
     PostCategorySystem,
     PostExecComplete
@@ -395,6 +415,8 @@ PostGetCategoryName (
     case PostCategoryStorage:   return WS_POST_CATEGORY_NAME_STORAGE;
     case PostCategoryDisplay:   return WS_POST_CATEGORY_NAME_DISPLAY;
     case PostCategoryInput:     return WS_POST_CATEGORY_NAME_INPUT;
+    case PostCategoryUsb:       return WS_POST_CATEGORY_NAME_USB;
+    case PostCategoryNetwork:   return WS_POST_CATEGORY_NAME_NETWORK;
     case PostCategoryBoot:      return WS_POST_CATEGORY_NAME_BOOT;
     default:                    return L"UNKNOWN";
   }

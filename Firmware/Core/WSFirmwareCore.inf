@@ -29,7 +29,6 @@
   PcdLib
   MemoryAllocationLib
   TimerLib
-
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
@@ -51,9 +50,13 @@
   gEfiGraphicsOutputProtocolGuid
   gEfiSimplePointerProtocolGuid
   gEfiAbsolutePointerProtocolGuid
+  gEfiUsbIoProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gEfiSimpleNetworkProtocolGuid
 
 [Guids]
   gEfiSmbiosTableGuid
+  gEfiAcpiTableGuid
 
 [Depex]
   TRUE

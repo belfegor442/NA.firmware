@@ -49,9 +49,13 @@
   gEfiGraphicsOutputProtocolGuid
   gEfiSimplePointerProtocolGuid
   gEfiAbsolutePointerProtocolGuid
+  gEfiUsbIoProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gEfiSimpleNetworkProtocolGuid
 
 [Guids]
   gEfiSmbiosTableGuid
+  gEfiAcpiTableGuid
 
 [Depex]
   TRUE
