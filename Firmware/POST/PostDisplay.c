@@ -2,9 +2,8 @@
  *  POST Display Implementation
  *
  *  Technical firmware-style POST presentation for text-mode UEFI consoles.
- *  The display deliberately favors dense diagnostic information over a
- *  desktop-style dashboard while keeping the output readable on real
- *  firmware consoles.
+ *  The live view uses fixed screen rows so stage state and diagnostics update
+ *  in place instead of continuously scrolling the console.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -23,6 +22,11 @@
 #define WS_DISPLAY_LINE_WIDTH  78
 #define WS_DISPLAY_INNER_WIDTH 76
 
+#define WS_LIVE_STAGE_FIRST_ROW  6
+#define WS_LIVE_DETAIL_FIRST_ROW 20
+#define WS_LIVE_DETAIL_ROWS      4
+#define WS_LIVE_STATUS_ROW       24
+
 #define WS_COLOR_NORMAL EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK)
 #define WS_COLOR_HEADER EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
 #define WS_COLOR_INFO   EFI_TEXT_ATTR (EFI_LIGHTCYAN, EFI_BLACK)
@@ -30,6 +34,10 @@
 #define WS_COLOR_WARN   EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK)
 #define WS_COLOR_ERROR  EFI_TEXT_ATTR (EFI_LIGHTRED, EFI_BLACK)
 #define WS_COLOR_MUTED  EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK)
+
+STATIC INT32 mPostDisplayCurrentStageRow = -1;
+STATIC INT32 mPostDisplayCurrentDetailRow = WS_LIVE_DETAIL_FIRST_ROW;
+STATIC BOOLEAN mPostDisplayLive = FALSE;
 
 STATIC
 VOID
@@ -49,6 +57,42 @@ PostDisplayResetColor (
   )
 {
   PostDisplayColor (WS_COLOR_NORMAL);
+}
+
+STATIC
+BOOLEAN
+PostDisplaySetCursor (
+  IN INT32 Column,
+  IN INT32 Row
+  )
+{
+  if (gST == NULL || gST->ConOut == NULL ||
+      gST->ConOut->Mode == NULL || Row < 0 || Column < 0) {
+    return FALSE;
+  }
+
+  if (Row >= gST->ConOut->Mode->Rows ||
+      Column >= gST->ConOut->Mode->Columns) {
+    return FALSE;
+  }
+
+  return !EFI_ERROR (gST->ConOut->SetCursorPosition (
+    gST->ConOut, Column, Row));
+}
+
+STATIC
+VOID
+PostDisplayClearRow (
+  IN INT32 Row
+  )
+{
+  if (!PostDisplaySetCursor (0, Row)) {
+    return;
+  }
+
+  PostDisplayColor (WS_COLOR_NORMAL);
+  Print (L"                                                                              ");
+  PostDisplaySetCursor (0, Row);
 }
 
 STATIC
@@ -102,17 +146,16 @@ PostDisplaySection (
   PostDisplayResetColor ();
 }
 
+STATIC
 VOID
-PostDisplayBanner (
+PostDisplayLiveFrame (
   VOID
   )
 {
-  if (gST != NULL && gST->ConOut != NULL) {
-    gST->ConOut->ClearScreen (gST->ConOut);
-  }
+  INT32 Row;
 
+  PostDisplaySetCursor (0, 0);
   PostDisplayResetColor ();
-  Print (L"\n");
   PostDisplayFrameTop ();
 
   PostDisplayColor (WS_COLOR_HEADER);
@@ -123,18 +166,56 @@ PostDisplayBanner (
 
   Print (L"| Hardware Diagnostic Environment                                      |\n");
   PostDisplayFrameBottom ();
-  Print (L"\n");
 
   PostDisplayColor (WS_COLOR_MUTED);
-  Print (L"  POST sequence initialized. Hardware checks will execute below.\n\n");
+  Print (L"  POST STAGE                      STATUS              TIME\n");
   PostDisplayResetColor ();
+
+  for (Row = 5; Row < WS_LIVE_STAGE_FIRST_ROW; Row++) {
+    PostDisplayClearRow (Row);
+  }
+
+  for (Row = 0; Row < 13; Row++) {
+    PostDisplayClearRow (WS_LIVE_STAGE_FIRST_ROW + Row);
+  }
+
+  PostDisplayColor (WS_COLOR_MUTED);
+  PostDisplaySetCursor (0, 19);
+  Print (L"  ------------------------------------------------------------------------------");
+  PostDisplayResetColor ();
+
+  for (Row = 0; Row < WS_LIVE_DETAIL_ROWS; Row++) {
+    PostDisplayClearRow (WS_LIVE_DETAIL_FIRST_ROW + Row);
+  }
+
+  PostDisplayClearRow (WS_LIVE_STATUS_ROW);
+  PostDisplaySetCursor (0, WS_LIVE_STATUS_ROW);
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L"  Waiting for POST sequence...");
+  PostDisplayResetColor ();
+
+  mPostDisplayCurrentStageRow = -1;
+  mPostDisplayCurrentDetailRow = WS_LIVE_DETAIL_FIRST_ROW;
+  mPostDisplayLive = TRUE;
+}
+
+VOID
+PostDisplayBanner (
+  VOID
+  )
+{
+  if (gST != NULL && gST->ConOut != NULL) {
+    gST->ConOut->ClearScreen (gST->ConOut);
+  }
+
+  PostDisplayLiveFrame ();
 }
 
 /**
-  Print the current stage header.
+  Print or update the current stage header.
 
-  The header is emitted before the stage executes, making the last printed
-  stage visibly represent the hardware operation currently being executed.
+  Stage rows are permanent. A running stage therefore replaces its own row
+  instead of pushing previous output down the console.
 **/
 VOID
 PostDisplayStageHeader (
@@ -143,16 +224,51 @@ PostDisplayStageHeader (
   IN UINT8        PostCode
   )
 {
+  INT32 Row;
+
+  if (!mPostDisplayLive) {
+    PostDisplayColor (WS_COLOR_INFO);
+    Print (L"  POST %02X", PostCode);
+    PostDisplayResetColor ();
+    Print (L"  %-14s", Name != NULL ? Name : L"Unknown");
+    PostDisplayColor (WS_COLOR_MUTED);
+    Print (L"  STAGE %02u  ", StageNumber);
+    PostDisplayColor (WS_COLOR_INFO);
+    Print (L"[>> RUNNING]");
+    PostDisplayResetColor ();
+    Print (L"\n");
+    return;
+  }
+
+  Row = WS_LIVE_STAGE_FIRST_ROW + ((StageNumber > 0) ? StageNumber - 1 : 0);
+  if (!PostDisplaySetCursor (0, Row)) {
+    return;
+  }
+
+  PostDisplayClearRow (Row);
+  PostDisplaySetCursor (0, Row);
   PostDisplayColor (WS_COLOR_INFO);
-  Print (L"  POST %02X", PostCode);
+  Print (L"  %02u  POST %02X  %-14s", StageNumber, PostCode,
+    Name != NULL ? Name : L"Unknown");
   PostDisplayResetColor ();
-  Print (L"  %-14s", Name != NULL ? Name : L"Unknown");
-  PostDisplayColor (WS_COLOR_MUTED);
-  Print (L"  STAGE %02u  ", StageNumber);
+  Print (L"  ");
   PostDisplayColor (WS_COLOR_INFO);
   Print (L"[>> RUNNING]");
   PostDisplayResetColor ();
-  Print (L"\n");
+
+  mPostDisplayCurrentStageRow = Row;
+  mPostDisplayCurrentDetailRow = WS_LIVE_DETAIL_FIRST_ROW;
+
+  for (Row = 0; Row < WS_LIVE_DETAIL_ROWS; Row++) {
+    PostDisplayClearRow (WS_LIVE_DETAIL_FIRST_ROW + Row);
+  }
+
+  PostDisplaySetCursor (0, WS_LIVE_STATUS_ROW);
+  PostDisplayClearRow (WS_LIVE_STATUS_ROW);
+  PostDisplaySetCursor (0, WS_LIVE_STATUS_ROW);
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L"  POST %02X / STAGE %02u / RUNNING", PostCode, StageNumber);
+  PostDisplayResetColor ();
 }
 
 VOID
@@ -162,6 +278,22 @@ PostDisplayDetail (
   )
 {
   if (Label == NULL) {
+    return;
+  }
+
+  if (mPostDisplayLive) {
+    if (mPostDisplayCurrentDetailRow >=
+        WS_LIVE_DETAIL_FIRST_ROW + WS_LIVE_DETAIL_ROWS) {
+      mPostDisplayCurrentDetailRow = WS_LIVE_DETAIL_FIRST_ROW;
+    }
+
+    PostDisplayClearRow (mPostDisplayCurrentDetailRow);
+    PostDisplaySetCursor (0, mPostDisplayCurrentDetailRow);
+    PostDisplayColor (WS_COLOR_MUTED);
+    Print (L"    %-24s", Label);
+    PostDisplayResetColor ();
+    Print (L" %s", Value != NULL ? Value : L"-");
+    mPostDisplayCurrentDetailRow++;
     return;
   }
 
@@ -262,6 +394,31 @@ PostDisplayStageResult (
 
   FormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
 
+  if (mPostDisplayLive && mPostDisplayCurrentStageRow >= 0) {
+    PostDisplayClearRow (mPostDisplayCurrentStageRow);
+    PostDisplaySetCursor (0, mPostDisplayCurrentStageRow);
+
+    PostDisplayColor (WS_COLOR_INFO);
+    Print (L"  POST %02X  %-14s", PostCode,
+      Name != NULL ? Name : L"Unknown");
+    PostDisplayResetColor ();
+    Print (L"  ");
+    PostDisplayColor (PostDisplayResultColor (Result));
+    Print (L"[%s]", PostDisplayResultLabel (Result));
+    PostDisplayResetColor ();
+    PostDisplayColor (WS_COLOR_MUTED);
+    Print (L"  %10s", DurationStr);
+    PostDisplayResetColor ();
+
+    PostDisplayClearRow (WS_LIVE_STATUS_ROW);
+    PostDisplaySetCursor (0, WS_LIVE_STATUS_ROW);
+    PostDisplayColor (PostDisplayResultColor (Result));
+    Print (L"  POST %02X / %-14s / [%s]", PostCode,
+      Name != NULL ? Name : L"Unknown", PostDisplayResultLabel (Result));
+    PostDisplayResetColor ();
+    return;
+  }
+
   Print (L"    RESULT       ");
   PostDisplayColor (PostDisplayResultColor (Result));
   Print (L"[%s]", PostDisplayResultLabel (Result));
@@ -319,6 +476,11 @@ PostDisplaySummary (
     return;
   }
 
+  if (mPostDisplayLive && gST != NULL && gST->ConOut != NULL) {
+    gST->ConOut->ClearScreen (gST->ConOut);
+    mPostDisplayLive = FALSE;
+  }
+
   Print (L"\n");
   PostDisplayFrameTop ();
   PostDisplaySection (L"POST SEQUENCE");
@@ -371,6 +533,7 @@ PostDisplayCompactSummary (
     return;
   }
 
+  mPostDisplayLive = FALSE;
   PostDisplayResetColor ();
   Print (L"\n");
   PostDisplayFrameTop ();
