@@ -38,6 +38,8 @@
   ../POST/WsPostManager.c
   ../POST/PostStages.c
   ../POST/PostDisplay.c
+  ../POST/PostDisplayEvents.c
+  ../POST/PostDiagnostic.c
   ../POST/PostBootPolicy.c
   ../POST/PostHistory.c
   ../POST/PostEvents.c
