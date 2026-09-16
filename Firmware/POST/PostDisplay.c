@@ -1,9 +1,10 @@
 /** @file
  *  POST Display Implementation
  *
- *  Provides visual output functions for the POST sequence.
- *  Uses a compact firmware-dashboard style that remains compatible with
- *  text-mode UEFI consoles.
+ *  Technical firmware-style POST presentation for text-mode UEFI consoles.
+ *  The display deliberately favors dense diagnostic information over a
+ *  desktop-style dashboard while keeping the output readable on real
+ *  firmware consoles.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -28,11 +29,8 @@
 #define WS_COLOR_PASS   EFI_TEXT_ATTR (EFI_LIGHTGREEN, EFI_BLACK)
 #define WS_COLOR_WARN   EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK)
 #define WS_COLOR_ERROR  EFI_TEXT_ATTR (EFI_LIGHTRED, EFI_BLACK)
-#define WS_COLOR_MUTED  EFI_TEXT_ATTR (EFI_GRAY, EFI_BLACK)
+#define WS_COLOR_MUTED  EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK)
 
-/**
-  Set the POST console color.
-**/
 STATIC
 VOID
 PostDisplayColor (
@@ -44,9 +42,6 @@ PostDisplayColor (
   }
 }
 
-/**
-  Restore the normal console attribute.
-**/
 STATIC
 VOID
 PostDisplayResetColor (
@@ -56,9 +51,6 @@ PostDisplayResetColor (
   PostDisplayColor (WS_COLOR_NORMAL);
 }
 
-/**
-  Print a horizontal line.
-**/
 STATIC
 VOID
 PostDisplayLine (
@@ -73,8 +65,45 @@ PostDisplayLine (
   Print (L"\n");
 }
 
+STATIC
+VOID
+PostDisplayFrameTop (
+  VOID
+  )
+{
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L"+------------------------------------------------------------------------------+\n");
+  PostDisplayResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayFrameBottom (
+  VOID
+  )
+{
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L"+------------------------------------------------------------------------------+\n");
+  PostDisplayResetColor ();
+}
+
+STATIC
+VOID
+PostDisplaySection (
+  IN CONST CHAR16 *Title
+  )
+{
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L"+-- ");
+  PostDisplayColor (WS_COLOR_INFO);
+  Print (L"%-68s", Title != NULL ? Title : L"");
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L" --+\n");
+  PostDisplayResetColor ();
+}
+
 /**
-  Print the POST banner and establish the visual theme.
+  Print the POST banner and establish the technical firmware theme.
 **/
 VOID
 PostDisplayBanner (
@@ -87,29 +116,22 @@ PostDisplayBanner (
 
   PostDisplayResetColor ();
   Print (L"\n");
+  PostDisplayFrameTop ();
 
   PostDisplayColor (WS_COLOR_HEADER);
-  Print (L"  WS.FIRMWARE POST - POWER ON SELF TEST                                      ");
-  Print (L"\n");
+  Print (L"| WS.firmware POST                                      ");
+  Print (L"v%d.%d.%d |");
   PostDisplayResetColor ();
+  Print (L"\n", WS_POST_MANAGER_VERSION_MAJOR,
+    WS_POST_MANAGER_VERSION_MINOR, 0);
 
-  Print (L"  Firmware diagnostics console  |  DXE Phase  |  v%d.%d.%d\n",
-    WS_POST_MANAGER_VERSION_MAJOR,
-    WS_POST_MANAGER_VERSION_MINOR,
-    0);
-
-  PostDisplayColor (WS_COLOR_MUTED);
-  PostDisplayLine (L'-');
-  PostDisplayResetColor ();
+  Print (L"| Hardware Diagnostic Environment                                      |\n");
+  PostDisplayFrameBottom ();
   Print (L"\n");
 }
 
 /**
-  Print a stage header line.
-
-  @param[in] StageNumber  Stage number.
-  @param[in] Name         Stage name.
-  @param[in] PostCode     POST code for the stage.
+  Print a compact stage header.
 **/
 VOID
 PostDisplayStageHeader (
@@ -119,20 +141,16 @@ PostDisplayStageHeader (
   )
 {
   PostDisplayColor (WS_COLOR_INFO);
-  Print (L"  STAGE %02u", StageNumber);
+  Print (L"  POST %02X", PostCode);
   PostDisplayResetColor ();
-  Print (L"  %-14s  ", Name);
+  Print (L"  %-14s", Name != NULL ? Name : L"Unknown");
   PostDisplayColor (WS_COLOR_MUTED);
-  Print (L"POST 0x%02X", PostCode);
+  Print (L"  STAGE %02u\n", StageNumber);
   PostDisplayResetColor ();
-  Print (L"\n");
 }
 
 /**
-  Print a detail line with label and value.
-
-  @param[in] Label  Detail label.
-  @param[in] Value  Detail value.
+  Print a diagnostic detail line.
 **/
 VOID
 PostDisplayDetail (
@@ -140,31 +158,16 @@ PostDisplayDetail (
   IN CONST CHAR16 *Value
   )
 {
-  UINTN LabelLen;
-  UINTN Index;
-  UINTN PadLen;
-
   if (Label == NULL) {
     return;
   }
 
-  Print (L"    %s", Label);
-  LabelLen = StrLen (Label);
-  PadLen = (LabelLen < 24) ? (24 - LabelLen) : 1;
-
-  for (Index = 0; Index < PadLen; Index++) {
-    Print (L".");
-  }
-
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L"    %-24s", Label);
+  PostDisplayResetColor ();
   Print (L" %s\n", Value != NULL ? Value : L"-");
 }
 
-/**
-  Print a detail line with label and integer value.
-
-  @param[in] Label  Detail label.
-  @param[in] Value  Integer value.
-**/
 VOID
 PostDisplayDetailInt (
   IN CONST CHAR16 *Label,
@@ -177,9 +180,6 @@ PostDisplayDetailInt (
   PostDisplayDetail (Label, ValueStr);
 }
 
-/**
-  Format a duration value to a compact string.
-**/
 STATIC
 VOID
 FormatDuration (
@@ -205,9 +205,6 @@ FormatDuration (
   }
 }
 
-/**
-  Select the console color for a POST result.
-**/
 STATIC
 UINTN
 PostDisplayResultColor (
@@ -226,9 +223,6 @@ PostDisplayResultColor (
   }
 }
 
-/**
-  Get the short result label used by the visual theme.
-**/
 STATIC
 CONST CHAR16 *
 PostDisplayResultLabel (
@@ -237,7 +231,7 @@ PostDisplayResultLabel (
 {
   switch (Result) {
     case PostResultPass:
-      return L"PASS";
+      return L"OK";
     case PostResultWarning:
       return L"WARN";
     case PostResultError:
@@ -245,7 +239,7 @@ PostDisplayResultLabel (
     case PostResultSkipped:
       return L"SKIP";
     case PostResultUnavailable:
-      return L"N/A";
+      return L"--";
     case PostResultNotPerformed:
       return L"----";
     default:
@@ -254,7 +248,7 @@ PostDisplayResultLabel (
 }
 
 /**
-  Print stage result line with POST code, result, and duration.
+  Print one completed stage in the condensed POST list.
 **/
 VOID
 PostDisplayStageResult (
@@ -268,7 +262,7 @@ PostDisplayStageResult (
 
   FormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
 
-  Print (L"  [0x%02X] %-14s  ", PostCode, Name != NULL ? Name : L"Unknown");
+  Print (L"  %02X  %-14s  ", PostCode, Name != NULL ? Name : L"Unknown");
   PostDisplayColor (PostDisplayResultColor (Result));
   Print (L"%-5s", PostDisplayResultLabel (Result));
   PostDisplayResetColor ();
@@ -278,8 +272,41 @@ PostDisplayStageResult (
   Print (L"\n");
 }
 
+STATIC
+VOID
+PostDisplaySummaryStats (
+  IN WS_POST_MANAGER_CONTEXT *Context
+  )
+{
+  CHAR16 TotalStr[32];
+
+  FormatDuration (Context->TotalDurationUs, TotalStr, sizeof (TotalStr));
+
+  PostDisplaySection (L"RESULT");
+
+  Print (L"  RESULT          ");
+  PostDisplayColor (PostDisplayResultColor (Context->OverallResult));
+  Print (L"%s", PostDisplayResultLabel (Context->OverallResult));
+  PostDisplayResetColor ();
+  Print (L"\n");
+
+  PostDisplayDetail (L"Elapsed", TotalStr);
+  PostDisplayDetailInt (L"Stages completed", Context->Stats.PassCount +
+    Context->Stats.WarningCount + Context->Stats.ErrorCount +
+    Context->Stats.UnavailableCount);
+
+  Print (L"\n");
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L"  PASS %u    WARN %u    FAIL %u    N/A %u\n",
+    Context->Stats.PassCount,
+    Context->Stats.WarningCount,
+    Context->Stats.ErrorCount,
+    Context->Stats.UnavailableCount);
+  PostDisplayResetColor ();
+}
+
 /**
-  Print the POST summary with statistics.
+  Print the full technical POST summary.
 **/
 VOID
 PostDisplaySummary (
@@ -287,27 +314,19 @@ PostDisplaySummary (
   )
 {
   UINTN Index;
-  CHAR16 TotalStr[32];
   CHAR16 SlowestStr[32];
   CHAR16 FastestStr[32];
-  WS_POST_RESULT OverallResult;
 
   if (Context == NULL) {
     return;
   }
 
-  OverallResult = Context->OverallResult;
-
-  PostDisplayResetColor ();
   Print (L"\n");
-  PostDisplayColor (WS_COLOR_HEADER);
-  Print (L"  POST DIAGNOSTICS SUMMARY                                                  ");
-  Print (L"\n");
-  PostDisplayResetColor ();
+  PostDisplayFrameTop ();
+  PostDisplaySection (L"POST SEQUENCE");
 
   PostDisplayColor (WS_COLOR_MUTED);
-  Print (L"  CODE      STAGE             RESULT        DURATION\n");
-  PostDisplayLine (L'-');
+  Print (L"  CODE  STAGE           STATUS       DURATION\n");
   PostDisplayResetColor ();
 
   for (Index = 0; Index < Context->StageCount; Index++) {
@@ -324,54 +343,26 @@ PostDisplaySummary (
   }
 
   Print (L"\n");
-  PostDisplayColor (WS_COLOR_MUTED);
-  PostDisplayLine (L'-');
-  PostDisplayResetColor ();
-
-  Print (L"  OVERALL RESULT   ");
-  PostDisplayColor (PostDisplayResultColor (OverallResult));
-  Print (L"%s", PostDisplayResultLabel (OverallResult));
-  PostDisplayResetColor ();
-  Print (L"\n");
-
-  FormatDuration (Context->TotalDurationUs, TotalStr, sizeof (TotalStr));
-  Print (L"  TOTAL TIME       %s\n", TotalStr);
+  PostDisplaySummaryStats (Context);
 
   if (Context->Stats.SlowestStageUs > 0) {
     FormatDuration (Context->Stats.SlowestStageUs, SlowestStr, sizeof (SlowestStr));
-    Print (L"  SLOWEST STAGE    %-14s %s\n",
-      PostGetStageName (Context->Stats.SlowestStage), SlowestStr);
+    PostDisplayDetail (L"Slowest stage", SlowestStr);
   }
 
   if (Context->Stats.FastestStageUs > 0) {
     FormatDuration (Context->Stats.FastestStageUs, FastestStr, sizeof (FastestStr));
-    Print (L"  FASTEST STAGE    %-14s %s\n",
-      PostGetStageName (Context->Stats.FastestStage), FastestStr);
+    PostDisplayDetail (L"Fastest stage", FastestStr);
   }
 
   Print (L"\n");
-  Print (L"  RESULTS          ");
-  PostDisplayColor (WS_COLOR_PASS);
-  Print (L"%u PASS", Context->Stats.PassCount);
+  PostDisplayFrameBottom ();
   PostDisplayResetColor ();
-  Print (L"  ");
-  PostDisplayColor (WS_COLOR_WARN);
-  Print (L"%u WARN", Context->Stats.WarningCount);
-  PostDisplayResetColor ();
-  Print (L"  ");
-  PostDisplayColor (WS_COLOR_ERROR);
-  Print (L"%u ERR", Context->Stats.ErrorCount);
-  PostDisplayResetColor ();
-  Print (L"  %u N/A\n", Context->Stats.UnavailableCount);
-
-  PostDisplayColor (WS_COLOR_MUTED);
-  PostDisplayLine (L'-');
-  PostDisplayResetColor ();
-  Print (L"  WS.firmware diagnostics complete.\n\n");
+  Print (L"\n");
 }
 
 /**
-  Print the compact POST summary.
+  Print the compact technical POST summary.
 **/
 VOID
 PostDisplayCompactSummary (
@@ -387,10 +378,11 @@ PostDisplayCompactSummary (
 
   PostDisplayResetColor ();
   Print (L"\n");
+  PostDisplayFrameTop ();
   PostDisplayColor (WS_COLOR_HEADER);
-  Print (L"  WS.FIRMWARE POST  |  COMPACT DIAGNOSTICS                                   ");
-  Print (L"\n");
+  Print (L"| WS.firmware POST / COMPACT DIAGNOSTICS                                  |\n");
   PostDisplayResetColor ();
+  PostDisplayFrameBottom ();
 
   for (Index = 0; Index < Context->StageCount; Index++) {
     if (Context->Stages[Index].Stage == PostStageEntry ||
@@ -406,19 +398,18 @@ PostDisplayCompactSummary (
     PostDisplayColor (PostDisplayResultColor (Context->Stages[Index].Result));
     Print (L"%-5s", PostDisplayResultLabel (Context->Stages[Index].Result));
     PostDisplayResetColor ();
-    Print (L" %s\n", DurationStr);
+    Print (L" %10s\n", DurationStr);
   }
 
   Print (L"\n  RESULT  ");
   PostDisplayColor (PostDisplayResultColor (Context->OverallResult));
   Print (L"%s", PostDisplayResultLabel (Context->OverallResult));
   PostDisplayResetColor ();
-  FormatDuration (Context->TotalDurationUs, DurationStr, sizeof (DurationStr));
-  Print (L"  |  %s\n\n", DurationStr);
+  Print (L"\n\n");
 }
 
 /**
-  Print stage result and duration (legacy format).
+  Print stage result and duration using the legacy API.
 **/
 VOID
 PostDisplayResult (
@@ -431,7 +422,8 @@ PostDisplayResult (
   FormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
 
   PostDisplayDetail (L"Result", PostGetResultName (Result));
-  Print (L"    Duration........ %s\n\n", DurationStr);
+  PostDisplayDetail (L"Duration", DurationStr);
+  Print (L"\n");
 }
 
 /**
