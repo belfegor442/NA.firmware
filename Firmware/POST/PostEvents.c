@@ -99,6 +99,7 @@ PostEventEmit (
   IN CONST WS_POST_EVENT *Event
   )
 {
+  WS_POST_EVENT_HANDLER Snapshot[WS_POST_EVENT_MAX_HANDLERS];
   UINTN Index;
   UINTN Count;
 
@@ -106,11 +107,16 @@ PostEventEmit (
     return EFI_INVALID_PARAMETER;
   }
 
-  // Snapshot the count so handlers may safely unregister themselves.
+  // Snapshot handlers so callbacks may register or unregister handlers safely.
   Count = mHandlerCount;
+  if (Count > WS_POST_EVENT_MAX_HANDLERS) {
+    Count = WS_POST_EVENT_MAX_HANDLERS;
+  }
+  CopyMem (Snapshot, mHandlers, Count * sizeof (Snapshot[0]));
+
   for (Index = 0; Index < Count; Index++) {
-    if (mHandlers[Index] != NULL) {
-      mHandlers[Index] (Event);
+    if (Snapshot[Index] != NULL) {
+      Snapshot[Index] (Event);
     }
   }
 
