@@ -29,6 +29,25 @@ STATIC UINTN              mLogHead = 0;
 STATIC UINTN              mLogCount = 0;
 
 /**
+  Normalize a log level supplied by a caller.
+
+  Invalid values are clamped to the most verbose supported level instead of
+  being allowed to silently disable logging.
+**/
+STATIC
+WS_POST_LOG_LEVEL
+PostLoggerNormalizeLevel (
+  IN WS_POST_LOG_LEVEL Level
+  )
+{
+  if (Level >= PostLogLevelCount) {
+    return PostLogLevelTrace;
+  }
+
+  return Level;
+}
+
+/**
   Initialize the POST logger.
 
   @param[in] Level     Initial log level.
@@ -40,7 +59,7 @@ PostLoggerInit (
   IN UINT8             DestFlags
   )
 {
-  mLogLevel   = Level;
+  mLogLevel   = PostLoggerNormalizeLevel (Level);
   mDestFlags  = DestFlags;
   mLogHead    = 0;
   mLogCount   = 0;
@@ -57,7 +76,7 @@ PostLoggerSetLevel (
   IN WS_POST_LOG_LEVEL Level
   )
 {
-  mLogLevel = Level;
+  mLogLevel = PostLoggerNormalizeLevel (Level);
 }
 
 /**
@@ -91,13 +110,16 @@ PostLoggerLog (
 {
   VA_LIST             Args;
   WS_POST_LOG_ENTRY   *Entry;
+  UINT64              Counter;
 
-  if (Level > mLogLevel) {
+  if (Level >= PostLogLevelCount || Level > mLogLevel || Format == NULL) {
     return;
   }
 
   //
-  // Store in memory buffer (circular).
+  // Store in memory buffer (circular). The memory destination is always
+  // available to the logger so that log history remains inspectable even
+  // when console/debug output is disabled.
   //
   if (mLogCount < WS_POST_LOG_MAX_ENTRIES) {
     Entry = &mLogBuffer[mLogCount];
@@ -106,7 +128,8 @@ PostLoggerLog (
     mLogHead = (mLogHead + 1) % WS_POST_LOG_MAX_ENTRIES;
   }
 
-  Entry->TimestampUs = 0;
+  Counter = GetPerformanceCounter ();
+  Entry->TimestampUs = GetTimeInNanoSecond (Counter) / 1000;
   Entry->Level       = Level;
   Entry->PostCode    = PostCode;
 
@@ -130,13 +153,14 @@ PostLoggerLog (
   }
 
   //
-  // Output to debug if enabled.
+  // Output to debug if enabled. Entry->Message is CHAR16, therefore %s is
+  // required here; %a interprets the pointer as an ASCII string.
   //
   if ((mDestFlags & WS_LOG_DEST_DEBUG) != 0) {
     if (PostCode != 0) {
-      DEBUG ((DEBUG_INFO, "[POST %02X] %a\n", PostCode, Entry->Message));
+      DEBUG ((DEBUG_INFO, "[POST %02X] %s\n", PostCode, Entry->Message));
     } else {
-      DEBUG ((DEBUG_INFO, "  %a\n", Entry->Message));
+      DEBUG ((DEBUG_INFO, "  %s\n", Entry->Message));
     }
   }
 }
