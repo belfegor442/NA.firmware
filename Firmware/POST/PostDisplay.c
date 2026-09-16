@@ -2,7 +2,8 @@
  *  POST Display Implementation
  *
  *  Provides visual output functions for the POST sequence.
- *  Supports normal, verbose, and compact display modes.
+ *  Uses a compact firmware-dashboard style that remains compatible with
+ *  text-mode UEFI consoles.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -17,7 +18,43 @@
 
 #include "WsPostManager.h"
 
-#define WS_DISPLAY_LINE_WIDTH  64
+#define WS_DISPLAY_WIDTH       78
+#define WS_DISPLAY_LINE_WIDTH  78
+#define WS_DISPLAY_INNER_WIDTH 76
+
+#define WS_COLOR_NORMAL EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK)
+#define WS_COLOR_HEADER EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
+#define WS_COLOR_INFO   EFI_TEXT_ATTR (EFI_LIGHTCYAN, EFI_BLACK)
+#define WS_COLOR_PASS   EFI_TEXT_ATTR (EFI_LIGHTGREEN, EFI_BLACK)
+#define WS_COLOR_WARN   EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK)
+#define WS_COLOR_ERROR  EFI_TEXT_ATTR (EFI_LIGHTRED, EFI_BLACK)
+#define WS_COLOR_MUTED  EFI_TEXT_ATTR (EFI_GRAY, EFI_BLACK)
+
+/**
+  Set the POST console color.
+**/
+STATIC
+VOID
+PostDisplayColor (
+  IN UINTN Attribute
+  )
+{
+  if (gST != NULL && gST->ConOut != NULL) {
+    gST->ConOut->SetAttribute (gST->ConOut, Attribute);
+  }
+}
+
+/**
+  Restore the normal console attribute.
+**/
+STATIC
+VOID
+PostDisplayResetColor (
+  VOID
+  )
+{
+  PostDisplayColor (WS_COLOR_NORMAL);
+}
 
 /**
   Print a horizontal line.
@@ -29,6 +66,7 @@ PostDisplayLine (
   )
 {
   UINTN Index;
+
   for (Index = 0; Index < WS_DISPLAY_LINE_WIDTH; Index++) {
     Print (L"%c", Char);
   }
@@ -36,28 +74,40 @@ PostDisplayLine (
 }
 
 /**
-  Print the POST banner.
+  Print the POST banner and establish the visual theme.
 **/
 VOID
 PostDisplayBanner (
   VOID
   )
 {
+  if (gST != NULL && gST->ConOut != NULL) {
+    gST->ConOut->ClearScreen (gST->ConOut);
+  }
+
+  PostDisplayResetColor ();
   Print (L"\n");
-  PostDisplayLine (L'=');
-  Print (L"                     WS.firmware POST\n");
-  Print (L"                   v%d.%d.%d DXE Phase\n",
+
+  PostDisplayColor (WS_COLOR_HEADER);
+  Print (L"  WS.FIRMWARE POST - POWER ON SELF TEST                                      ");
+  Print (L"\n");
+  PostDisplayResetColor ();
+
+  Print (L"  Firmware diagnostics console  |  DXE Phase  |  v%d.%d.%d\n",
     WS_POST_MANAGER_VERSION_MAJOR,
     WS_POST_MANAGER_VERSION_MINOR,
     0);
-  PostDisplayLine (L'=');
+
+  PostDisplayColor (WS_COLOR_MUTED);
+  PostDisplayLine (L'-');
+  PostDisplayResetColor ();
   Print (L"\n");
 }
 
 /**
   Print a stage header line.
 
-  @param[in] StageNumber  Two-digit stage number.
+  @param[in] StageNumber  Stage number.
   @param[in] Name         Stage name.
   @param[in] PostCode     POST code for the stage.
 **/
@@ -68,7 +118,14 @@ PostDisplayStageHeader (
   IN UINT8        PostCode
   )
 {
-  Print (L"[%02d] %-12s (0x%02X)\n", StageNumber, Name, PostCode);
+  PostDisplayColor (WS_COLOR_INFO);
+  Print (L"  STAGE %02u", StageNumber);
+  PostDisplayResetColor ();
+  Print (L"  %-14s  ", Name);
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L"POST 0x%02X", PostCode);
+  PostDisplayResetColor ();
+  Print (L"\n");
 }
 
 /**
@@ -83,20 +140,23 @@ PostDisplayDetail (
   IN CONST CHAR16 *Value
   )
 {
-  UINTN  LabelLen;
-  UINTN  Index;
-  UINTN  PadLen;
+  UINTN LabelLen;
+  UINTN Index;
+  UINTN PadLen;
 
-  Print (L"     ");
-  Print (L"%s", Label);
+  if (Label == NULL) {
+    return;
+  }
 
+  Print (L"    %s", Label);
   LabelLen = StrLen (Label);
-  PadLen = (LabelLen < 26) ? (26 - LabelLen) : 1;
+  PadLen = (LabelLen < 24) ? (24 - LabelLen) : 1;
+
   for (Index = 0; Index < PadLen; Index++) {
     Print (L".");
   }
 
-  Print (L" %s\n", Value);
+  Print (L" %s\n", Value != NULL ? Value : L"-");
 }
 
 /**
@@ -111,19 +171,90 @@ PostDisplayDetailInt (
   IN UINT64        Value
   )
 {
-  CHAR16  ValueStr[32];
+  CHAR16 ValueStr[32];
 
   UnicodeSPrint (ValueStr, sizeof (ValueStr), L"%lu", Value);
   PostDisplayDetail (Label, ValueStr);
 }
 
 /**
-  Print stage result line with POST code, result, and duration.
+  Format a duration value to a compact string.
+**/
+STATIC
+VOID
+FormatDuration (
+  IN  UINT64 DurationUs,
+  OUT CHAR16 *Buf,
+  IN  UINTN  BufSize
+  )
+{
+  if (Buf == NULL || BufSize == 0) {
+    return;
+  }
 
-  @param[in] PostCode  POST code for the stage.
-  @param[in] Name      Stage name.
-  @param[in] Result    Stage result.
-  @param[in] DurationUs Duration in microseconds.
+  if (DurationUs >= 1000000) {
+    UnicodeSPrint (Buf, BufSize, L"%u.%03u s",
+      (UINT32)(DurationUs / 1000000),
+      (UINT32)((DurationUs % 1000000) / 1000));
+  } else if (DurationUs >= 1000) {
+    UnicodeSPrint (Buf, BufSize, L"%u.%02u ms",
+      (UINT32)(DurationUs / 1000),
+      (UINT32)((DurationUs % 1000) / 10));
+  } else {
+    UnicodeSPrint (Buf, BufSize, L"%u us", (UINT32)DurationUs);
+  }
+}
+
+/**
+  Select the console color for a POST result.
+**/
+STATIC
+UINTN
+PostDisplayResultColor (
+  IN WS_POST_RESULT Result
+  )
+{
+  switch (Result) {
+    case PostResultPass:
+      return WS_COLOR_PASS;
+    case PostResultWarning:
+      return WS_COLOR_WARN;
+    case PostResultError:
+      return WS_COLOR_ERROR;
+    default:
+      return WS_COLOR_MUTED;
+  }
+}
+
+/**
+  Get the short result label used by the visual theme.
+**/
+STATIC
+CONST CHAR16 *
+PostDisplayResultLabel (
+  IN WS_POST_RESULT Result
+  )
+{
+  switch (Result) {
+    case PostResultPass:
+      return L"PASS";
+    case PostResultWarning:
+      return L"WARN";
+    case PostResultError:
+      return L"FAIL";
+    case PostResultSkipped:
+      return L"SKIP";
+    case PostResultUnavailable:
+      return L"N/A";
+    case PostResultNotPerformed:
+      return L"----";
+    default:
+      return L"????";
+  }
+}
+
+/**
+  Print stage result line with POST code, result, and duration.
 **/
 VOID
 PostDisplayStageResult (
@@ -133,189 +264,133 @@ PostDisplayStageResult (
   IN UINT64        DurationUs
   )
 {
-  CHAR16  DurationStr[32];
-  CHAR16  ResultStr[16];
+  CHAR16 DurationStr[32];
 
-  //
-  // Format duration.
-  //
-  if (DurationUs >= 1000000) {
-    UnicodeSPrint (
-      DurationStr, sizeof (DurationStr),
-      L"%u.%03u s",
-      (UINT32)(DurationUs / 1000000),
-      (UINT32)((DurationUs % 1000000) / 1000)
-      );
-  } else if (DurationUs >= 1000) {
-    UnicodeSPrint (
-      DurationStr, sizeof (DurationStr),
-      L"%u.%02u ms",
-      (UINT32)(DurationUs / 1000),
-      (UINT32)((DurationUs % 1000) / 10)
-      );
-  } else {
-    UnicodeSPrint (
-      DurationStr, sizeof (DurationStr),
-      L"%u us",
-      (UINT32)DurationUs
-      );
-  }
+  FormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
 
-  //
-  // Format result.
-  //
-  switch (Result) {
-    case PostResultPass:         CopyMem (ResultStr, L"PASS", sizeof (L"PASS"));         break;
-    case PostResultWarning:      CopyMem (ResultStr, L"WARNING", sizeof (L"WARNING"));      break;
-    case PostResultError:        CopyMem (ResultStr, L"ERROR", sizeof (L"ERROR"));        break;
-    case PostResultSkipped:      CopyMem (ResultStr, L"SKIPPED", sizeof (L"SKIPPED"));      break;
-    case PostResultUnavailable:  CopyMem (ResultStr, L"N/A", sizeof (L"N/A"));          break;
-    case PostResultNotPerformed: CopyMem (ResultStr, L"SKIP", sizeof (L"SKIP"));         break;
-    default:                     CopyMem (ResultStr, L"???", sizeof (L"???"));          break;
-  }
-
-  Print (
-    L"  [0x%02X] %-12s %-10s %s\n",
-    PostCode,
-    Name,
-    ResultStr,
-    DurationStr
-    );
-}
-
-/**
-  Format a duration value to a compact string.
-
-  @param[in]  DurationUs  Duration in microseconds.
-  @param[out] Buf         Output buffer.
-  @param[in]  BufSize     Size of buffer in CHAR16.
-**/
-STATIC
-VOID
-FormatDuration (
-  IN  UINT64  DurationUs,
-  OUT CHAR16  *Buf,
-  IN  UINTN   BufSize
-  )
-{
-  if (DurationUs >= 1000000) {
-    UnicodeSPrint (
-      Buf, BufSize,
-      L"%u.%03u s",
-      (UINT32)(DurationUs / 1000000),
-      (UINT32)((DurationUs % 1000000) / 1000)
-      );
-  } else if (DurationUs >= 1000) {
-    UnicodeSPrint (
-      Buf, BufSize,
-      L"%u.%02u ms",
-      (UINT32)(DurationUs / 1000),
-      (UINT32)((DurationUs % 1000) / 10)
-      );
-  } else {
-    UnicodeSPrint (
-      Buf, BufSize,
-      L"%u us",
-      (UINT32)DurationUs
-      );
-  }
+  Print (L"  [0x%02X] %-14s  ", PostCode, Name != NULL ? Name : L"Unknown");
+  PostDisplayColor (PostDisplayResultColor (Result));
+  Print (L"%-5s", PostDisplayResultLabel (Result));
+  PostDisplayResetColor ();
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L"  %10s", DurationStr);
+  PostDisplayResetColor ();
+  Print (L"\n");
 }
 
 /**
   Print the POST summary with statistics.
-
-  @param[in] Context  The POST manager context.
 **/
 VOID
 PostDisplaySummary (
   IN WS_POST_MANAGER_CONTEXT *Context
   )
 {
-  UINTN   Index;
-  CHAR16  TotalStr[32];
-  CHAR16  SlowestStr[32];
-  CHAR16  FastestStr[32];
+  UINTN Index;
+  CHAR16 TotalStr[32];
+  CHAR16 SlowestStr[32];
+  CHAR16 FastestStr[32];
+  WS_POST_RESULT OverallResult;
 
-  PostDisplayLine (L'=');
-  Print (L"POST SUMMARY\n");
-  PostDisplayLine (L'=');
+  if (Context == NULL) {
+    return;
+  }
+
+  OverallResult = Context->OverallResult;
+
+  PostDisplayResetColor ();
   Print (L"\n");
+  PostDisplayColor (WS_COLOR_HEADER);
+  Print (L"  POST DIAGNOSTICS SUMMARY                                                  ");
+  Print (L"\n");
+  PostDisplayResetColor ();
 
-  //
-  // Stage results table.
-  //
+  PostDisplayColor (WS_COLOR_MUTED);
+  Print (L"  CODE      STAGE             RESULT        DURATION\n");
+  PostDisplayLine (L'-');
+  PostDisplayResetColor ();
+
   for (Index = 0; Index < Context->StageCount; Index++) {
     if (Context->Stages[Index].Stage == PostStageEntry ||
         Context->Stages[Index].Stage == PostStageComplete) {
       continue;
     }
+
     PostDisplayStageResult (
       Context->Stages[Index].PostCode,
       PostGetStageName (Context->Stages[Index].Stage),
       Context->Stages[Index].Result,
-      Context->Stages[Index].DurationUs
-      );
+      Context->Stages[Index].DurationUs);
   }
 
   Print (L"\n");
+  PostDisplayColor (WS_COLOR_MUTED);
   PostDisplayLine (L'-');
+  PostDisplayResetColor ();
 
-  //
-  // Overall result.
-  //
-  Print (L"POST RESULT: %s\n", PostGetResultName (Context->OverallResult));
+  Print (L"  OVERALL RESULT   ");
+  PostDisplayColor (PostDisplayResultColor (OverallResult));
+  Print (L"%s", PostDisplayResultLabel (OverallResult));
+  PostDisplayResetColor ();
+  Print (L"\n");
 
-  //
-  // Statistics.
-  //
   FormatDuration (Context->TotalDurationUs, TotalStr, sizeof (TotalStr));
-  Print (L"TOTAL TIME: %s\n", TotalStr);
+  Print (L"  TOTAL TIME       %s\n", TotalStr);
 
   if (Context->Stats.SlowestStageUs > 0) {
     FormatDuration (Context->Stats.SlowestStageUs, SlowestStr, sizeof (SlowestStr));
-    Print (L"Slowest Stage: %s (%s)\n",
+    Print (L"  SLOWEST STAGE    %-14s %s\n",
       PostGetStageName (Context->Stats.SlowestStage), SlowestStr);
   }
 
-  if (Context->Stats.FastestStageUs > 0 && Context->Stats.FastestStageUs < Context->Stats.SlowestStageUs) {
+  if (Context->Stats.FastestStageUs > 0) {
     FormatDuration (Context->Stats.FastestStageUs, FastestStr, sizeof (FastestStr));
-    Print (L"Fastest Stage: %s (%s)\n",
+    Print (L"  FASTEST STAGE    %-14s %s\n",
       PostGetStageName (Context->Stats.FastestStage), FastestStr);
   }
 
-  //
-  // Stage counts.
-  //
-  Print (L"Stages: %u PASS / %u WARN / %u ERR / %u UNAVAIL\n",
-    Context->Stats.PassCount,
-    Context->Stats.WarningCount,
-    Context->Stats.ErrorCount,
-    Context->Stats.UnavailableCount
-    );
-
-  PostDisplayLine (L'-');
   Print (L"\n");
+  Print (L"  RESULTS          ");
+  PostDisplayColor (WS_COLOR_PASS);
+  Print (L"%u PASS", Context->Stats.PassCount);
+  PostDisplayResetColor ();
+  Print (L"  ");
+  PostDisplayColor (WS_COLOR_WARN);
+  Print (L"%u WARN", Context->Stats.WarningCount);
+  PostDisplayResetColor ();
+  Print (L"  ");
+  PostDisplayColor (WS_COLOR_ERROR);
+  Print (L"%u ERR", Context->Stats.ErrorCount);
+  PostDisplayResetColor ();
+  Print (L"  %u N/A\n", Context->Stats.UnavailableCount);
+
+  PostDisplayColor (WS_COLOR_MUTED);
+  PostDisplayLine (L'-');
+  PostDisplayResetColor ();
+  Print (L"  WS.firmware diagnostics complete.\n\n");
 }
 
 /**
-  Print the compact POST summary (single-line per stage).
-
-  @param[in] Context  The POST manager context.
+  Print the compact POST summary.
 **/
 VOID
 PostDisplayCompactSummary (
   IN WS_POST_MANAGER_CONTEXT *Context
   )
 {
-  UINTN   Index;
-  CHAR16  DurationStr[32];
-  CHAR16  ResultStr[16];
-  CHAR16  OverallStr[16];
+  UINTN Index;
+  CHAR16 DurationStr[32];
 
-  PostDisplayLine (L'=');
-  Print (L"                     WS.firmware POST\n");
-  PostDisplayLine (L'=');
+  if (Context == NULL) {
+    return;
+  }
+
+  PostDisplayResetColor ();
   Print (L"\n");
+  PostDisplayColor (WS_COLOR_HEADER);
+  Print (L"  WS.FIRMWARE POST  |  COMPACT DIAGNOSTICS                                   ");
+  Print (L"\n");
+  PostDisplayResetColor ();
 
   for (Index = 0; Index < Context->StageCount; Index++) {
     if (Context->Stages[Index].Stage == PostStageEntry ||
@@ -324,50 +399,26 @@ PostDisplayCompactSummary (
     }
 
     FormatDuration (Context->Stages[Index].DurationUs, DurationStr, sizeof (DurationStr));
-
-    switch (Context->Stages[Index].Result) {
-      case PostResultPass:         CopyMem (ResultStr, L"PASS", sizeof (L"PASS"));         break;
-      case PostResultWarning:      CopyMem (ResultStr, L"WARNING", sizeof (L"WARNING"));      break;
-      case PostResultError:        CopyMem (ResultStr, L"ERROR", sizeof (L"ERROR"));        break;
-      case PostResultSkipped:      CopyMem (ResultStr, L"SKIPPED", sizeof (L"SKIPPED"));      break;
-      case PostResultUnavailable:  CopyMem (ResultStr, L"N/A", sizeof (L"N/A"));          break;
-      case PostResultNotPerformed: CopyMem (ResultStr, L"SKIP", sizeof (L"SKIP"));         break;
-      default:                     CopyMem (ResultStr, L"???", sizeof (L"???"));          break;
-    }
-
-    Print (
-      L"[0x%02X] %-12s %-10s %s\n",
+    Print (L"  %02X  %-14s  ",
       Context->Stages[Index].PostCode,
-      PostGetStageName (Context->Stages[Index].Stage),
-      ResultStr,
-      DurationStr
-      );
+      PostGetStageName (Context->Stages[Index].Stage));
+
+    PostDisplayColor (PostDisplayResultColor (Context->Stages[Index].Result));
+    Print (L"%-5s", PostDisplayResultLabel (Context->Stages[Index].Result));
+    PostDisplayResetColor ();
+    Print (L" %s\n", DurationStr);
   }
 
-  Print (L"\n");
-  PostDisplayLine (L'-');
-
-  switch (Context->OverallResult) {
-    case PostResultPass:    CopyMem (OverallStr, L"PASS", sizeof (L"PASS"));    break;
-    case PostResultWarning: CopyMem (OverallStr, L"WARNING", sizeof (L"WARNING")); break;
-    case PostResultError:   CopyMem (OverallStr, L"ERROR", sizeof (L"ERROR"));   break;
-    default:                CopyMem (OverallStr, L"???", sizeof (L"???"));     break;
-  }
-
-  Print (L"POST RESULT: %s\n", OverallStr);
-
+  Print (L"\n  RESULT  ");
+  PostDisplayColor (PostDisplayResultColor (Context->OverallResult));
+  Print (L"%s", PostDisplayResultLabel (Context->OverallResult));
+  PostDisplayResetColor ();
   FormatDuration (Context->TotalDurationUs, DurationStr, sizeof (DurationStr));
-  Print (L"TOTAL TIME: %s\n", DurationStr);
-
-  PostDisplayLine (L'-');
-  Print (L"\n");
+  Print (L"  |  %s\n\n", DurationStr);
 }
 
 /**
   Print stage result and duration (legacy format).
-
-  @param[in] Result     Stage result.
-  @param[in] DurationUs Duration in microseconds.
 **/
 VOID
 PostDisplayResult (
@@ -375,12 +426,12 @@ PostDisplayResult (
   IN UINT64         DurationUs
   )
 {
-  CHAR16  DurationStr[32];
+  CHAR16 DurationStr[32];
 
   FormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
 
   PostDisplayDetail (L"Result", PostGetResultName (Result));
-  Print (L"     Duration: %s\n\n", DurationStr);
+  Print (L"    Duration........ %s\n\n", DurationStr);
 }
 
 /**
@@ -393,10 +444,10 @@ PostGetTimeUs (
   VOID
   )
 {
-  UINT64  Counter;
-  UINT64  StartValue;
-  UINT64  EndValue;
-  UINT64  Frequency;
+  UINT64 Counter;
+  UINT64 StartValue;
+  UINT64 EndValue;
+  UINT64 Frequency;
 
   Counter   = GetPerformanceCounter ();
   Frequency = GetPerformanceCounterProperties (&StartValue, &EndValue);
@@ -405,5 +456,7 @@ PostGetTimeUs (
     return 0;
   }
 
-  return DivU64x32 (MultU64x32 (Counter - StartValue, 1000000), (UINT32)Frequency);
+  return DivU64x32 (
+    MultU64x32 (Counter - StartValue, 1000000),
+    (UINT32)Frequency);
 }
