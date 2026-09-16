@@ -124,7 +124,6 @@ PostDiagnosticSelectMode (
   return EFI_SUCCESS;
 }
 
-STATIC
 CONST CHAR16 *
 PostDiagnosticModeName (
   IN WS_POST_MODE Mode
