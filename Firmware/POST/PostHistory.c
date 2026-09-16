@@ -167,6 +167,14 @@ PostHistoryLoad (
                   &mHistoryLog
                   );
 
+  if (Status == EFI_NOT_FOUND) {
+    ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
+    mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
+    mHistoryLog.Version = WS_POST_HISTORY_VERSION;
+    CopyMem (Log, &mHistoryLog, sizeof (mHistoryLog));
+    return EFI_NOT_FOUND;
+  }
+
   if (Status == EFI_BUFFER_TOO_SMALL || VarSize != sizeof (WS_POST_HISTORY_LOG)) {
     ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
     mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
@@ -175,12 +183,16 @@ PostHistoryLoad (
     return EFI_BAD_BUFFER_SIZE;
   }
 
-  if (EFI_ERROR (Status) || !PostHistoryIsValidLog (&mHistoryLog)) {
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (!PostHistoryIsValidLog (&mHistoryLog)) {
     ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
     mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
     mHistoryLog.Version = WS_POST_HISTORY_VERSION;
     CopyMem (Log, &mHistoryLog, sizeof (mHistoryLog));
-    return EFI_NOT_FOUND;
+    return EFI_COMPROMISED_DATA;
   }
 
   CopyMem (Log, &mHistoryLog, sizeof (mHistoryLog));
