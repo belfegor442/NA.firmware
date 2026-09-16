@@ -15,14 +15,31 @@
 #include <Uefi.h>
 #include "PostStage.h"
 #include "PostResult.h"
+#include "PostEvents.h"
 
-#define WS_POST_MANAGER_VERSION_MAJOR  0
-#define WS_POST_MANAGER_VERSION_MINOR  2
+#define WS_POST_MANAGER_VERSION_MAJOR  1
+#define WS_POST_MANAGER_VERSION_MINOR  0
 
 ///
 /// Maximum number of POST stages tracked.
 ///
 #define WS_POST_MAX_STAGES  16
+
+///
+/// Maximum diagnostic text length in a stage record.
+///
+#define WS_POST_DETAIL_MAX  128
+
+///
+/// POST execution modes.
+///
+typedef enum {
+  PostModeQuick     = 0,  ///< Essential checks only.
+  PostModeNormal    = 1,  ///< Standard POST.
+  PostModeExtended  = 2,  ///< Extended information.
+  PostModeDiagnostic= 3,  ///< Maximum detail.
+  PostModeCount     = 4   ///< Sentinel.
+} WS_POST_MODE;
 
 ///
 /// Individual POST stage record.
@@ -31,8 +48,32 @@ typedef struct {
   WS_POST_STAGE    Stage;
   WS_POST_RESULT   Result;
   EFI_STATUS       StatusCode;
+  UINT8            PostCode;
   UINT64           DurationUs;
+  BOOLEAN          Required;
+  WS_POST_STAGE_CATEGORY Category;
+  CHAR16           Detail[WS_POST_DETAIL_MAX];
 } WS_POST_STAGE_RECORD;
+
+///
+/// POST Statistics.
+///
+typedef struct {
+  UINT32  StagesExecuted;
+  UINT32  PassCount;
+  UINT32  WarningCount;
+  UINT32  ErrorCount;
+  UINT32  SkippedCount;
+  UINT32  UnavailableCount;
+  UINT32  NotPerformedCount;
+  UINT32  RequiredFailures;
+  UINT32  OptionalFailures;
+  UINT64  TotalDurationUs;
+  UINT64  SlowestStageUs;
+  UINT64  FastestStageUs;
+  WS_POST_STAGE SlowestStage;
+  WS_POST_STAGE FastestStage;
+} WS_POST_STATISTICS;
 
 ///
 /// POST Manager context.
@@ -40,6 +81,7 @@ typedef struct {
 typedef struct {
   UINT32                    Version;
   BOOLEAN                   Initialized;
+  WS_POST_MODE              Mode;
   UINT32                    StageCount;
   WS_POST_STAGE_RECORD      Stages[WS_POST_MAX_STAGES];
   WS_POST_RESULT            OverallResult;
@@ -47,15 +89,20 @@ typedef struct {
   BOOLEAN                   RequiredStageFailed;
   BOOLEAN                   HasWarnings;
   BOOLEAN                   HasUnavailable;
+  WS_POST_STATISTICS        Stats;
 } WS_POST_MANAGER_CONTEXT;
 
 ///
 /// Stage descriptor for table-driven execution.
 ///
 typedef struct _WS_POST_STAGE_DESCRIPTOR {
-  WS_POST_STAGE Stage;
-  CONST CHAR16               *Name;
-  BOOLEAN                    Required;
+  WS_POST_STAGE          Stage;
+  CONST CHAR16           *Name;
+  CONST CHAR16           *Description;
+  UINT8                  PostCode;
+  UINT8                  Order;
+  BOOLEAN                Required;
+  WS_POST_STAGE_CATEGORY Category;
   EFI_STATUS (EFIAPI *Execute)(OUT WS_POST_STAGE_RECORD *Record);
 } WS_POST_STAGE_DESCRIPTOR;
 
@@ -69,6 +116,8 @@ typedef struct {
   BOOLEAN         RequiredStageFailed;
   BOOLEAN         HasWarnings;
   BOOLEAN         HasUnavailable;
+  UINT32          RequiredPassed;
+  UINT32          RequiredTotal;
   CONST CHAR16    *Action;
 } WS_POST_BOOT_POLICY;
 
@@ -83,6 +132,20 @@ EFI_STATUS
 EFIAPI
 WsPostManagerInitialize (
   VOID
+  );
+
+/**
+  Initialize the POST Manager with a specific mode.
+
+  @param[in] Mode  The POST execution mode.
+
+  @retval EFI_SUCCESS          POST initialization completed successfully.
+  @retval EFI_ALREADY_STARTED  POST Manager is already initialized.
+**/
+EFI_STATUS
+EFIAPI
+WsPostManagerInitializeMode (
+  IN WS_POST_MODE Mode
   );
 
 /**
@@ -112,6 +175,23 @@ WsPostManagerGetContext (
   );
 
 /**
+  Get the stage descriptor for a given stage.
+
+  @param[in]  Stage      The stage to look up.
+  @param[out] Descriptor Pointer to receive the descriptor.
+
+  @retval EFI_SUCCESS            Descriptor found.
+  @retval EFI_INVALID_PARAMETER  Descriptor is NULL.
+  @retval EFI_NOT_FOUND          Stage not found in registry.
+**/
+EFI_STATUS
+EFIAPI
+PostGetStageDescriptor (
+  IN  WS_POST_STAGE                Stage,
+  OUT CONST WS_POST_STAGE_DESCRIPTOR **Descriptor
+  );
+
+/**
   Get a human-readable name for a POST stage.
 
   @param[in] Stage  The POST stage.
@@ -133,6 +213,30 @@ PostGetStageName (
 CONST CHAR16 *
 PostGetResultName (
   IN WS_POST_RESULT  Result
+  );
+
+/**
+  Get a human-readable name for a POST mode.
+
+  @param[in] Mode  The POST mode.
+
+  @retval CONST CHAR16*  Name of the mode, or L"UNKNOWN" if invalid.
+**/
+CONST CHAR16 *
+PostGetModeName (
+  IN WS_POST_MODE Mode
+  );
+
+/**
+  Get a human-readable name for a stage category.
+
+  @param[in] Category  The stage category.
+
+  @retval CONST CHAR16*  Name of the category, or L"UNKNOWN" if invalid.
+**/
+CONST CHAR16 *
+PostGetCategoryName (
+  IN WS_POST_STAGE_CATEGORY Category
   );
 
 /**
@@ -160,11 +264,13 @@ PostDisplayBanner (
 
   @param[in] StageNumber  Two-digit stage number.
   @param[in] Name         Stage name.
+  @param[in] PostCode     POST code for the stage.
 **/
 VOID
 PostDisplayStageHeader (
   IN UINT8        StageNumber,
-  IN CONST CHAR16 *Name
+  IN CONST CHAR16 *Name,
+  IN UINT8        PostCode
   );
 
 /**
@@ -192,7 +298,23 @@ PostDisplayDetailInt (
   );
 
 /**
-  Print stage result and duration.
+  Print stage result line with POST code, result, and duration.
+
+  @param[in] PostCode  POST code for the stage.
+  @param[in] Name      Stage name.
+  @param[in] Result    Stage result.
+  @param[in] DurationUs Duration in microseconds.
+**/
+VOID
+PostDisplayStageResult (
+  IN UINT8         PostCode,
+  IN CONST CHAR16  *Name,
+  IN WS_POST_RESULT Result,
+  IN UINT64        DurationUs
+  );
+
+/**
+  Print stage result and duration (legacy format).
 
   @param[in] Result     Stage result.
   @param[in] DurationUs Duration in microseconds.
@@ -204,12 +326,22 @@ PostDisplayResult (
   );
 
 /**
-  Print the POST summary.
+  Print the POST summary with statistics.
 
   @param[in] Context  The POST manager context.
 **/
 VOID
 PostDisplaySummary (
+  IN WS_POST_MANAGER_CONTEXT *Context
+  );
+
+/**
+  Print the compact POST summary (single-line per stage).
+
+  @param[in] Context  The POST manager context.
+**/
+VOID
+PostDisplayCompactSummary (
   IN WS_POST_MANAGER_CONTEXT *Context
   );
 
@@ -225,8 +357,6 @@ PostGetTimeUs (
 
 //
 // POST History Log API declarations are in PostHistory.h.
-// PostHistory.h includes this header, so include it after this header
-// to avoid circular dependency.
 //
 
 #endif /* WS_POST_MANAGER_H_ */

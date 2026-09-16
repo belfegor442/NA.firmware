@@ -139,13 +139,13 @@ PrintEntryDetails (
     }
 
     switch (Entry->Stages[i].Result) {
-      case PostResultPass:         StrCpy (ResultStr, L"PASS");         break;
-      case PostResultWarning:      StrCpy (ResultStr, L"WARNING");      break;
-      case PostResultError:        StrCpy (ResultStr, L"ERROR");        break;
-      case PostResultSkipped:      StrCpy (ResultStr, L"SKIPPED");      break;
-      case PostResultUnavailable:  StrCpy (ResultStr, L"UNAVAILABLE");  break;
-      case PostResultNotPerformed: StrCpy (ResultStr, L"NOT_PERFORMED"); break;
-      default:                     StrCpy (ResultStr, L"???");          break;
+      case PostResultPass:         CopyMem (ResultStr, L"PASS", sizeof (L"PASS"));         break;
+      case PostResultWarning:      CopyMem (ResultStr, L"WARNING", sizeof (L"WARNING"));      break;
+      case PostResultError:        CopyMem (ResultStr, L"ERROR", sizeof (L"ERROR"));        break;
+      case PostResultSkipped:      CopyMem (ResultStr, L"SKIPPED", sizeof (L"SKIPPED"));      break;
+      case PostResultUnavailable:  CopyMem (ResultStr, L"UNAVAILABLE", sizeof (L"UNAVAILABLE"));  break;
+      case PostResultNotPerformed: CopyMem (ResultStr, L"NOT_PERFORMED", sizeof (L"NOT_PERFORMED")); break;
+      default:                     CopyMem (ResultStr, L"???", sizeof (L"???"));          break;
     }
 
     Print (
@@ -202,13 +202,13 @@ PrintHistory (
     FormatDuration (Entry.TotalDurationUs, DurationBuf, sizeof (DurationBuf));
 
     switch (Entry.OverallResult) {
-      case PostResultPass:         StrCpy (OverallBuf, L"PASS");         break;
-      case PostResultWarning:      StrCpy (OverallBuf, L"WARNING");      break;
-      case PostResultError:        StrCpy (OverallBuf, L"ERROR");        break;
-      case PostResultSkipped:      StrCpy (OverallBuf, L"SKIPPED");      break;
-      case PostResultUnavailable:  StrCpy (OverallBuf, L"UNAVAILABLE");  break;
-      case PostResultNotPerformed: StrCpy (OverallBuf, L"NOT_PERFORMED"); break;
-      default:                     StrCpy (OverallBuf, L"???");          break;
+      case PostResultPass:         CopyMem (OverallBuf, L"PASS", sizeof (L"PASS"));         break;
+      case PostResultWarning:      CopyMem (OverallBuf, L"WARNING", sizeof (L"WARNING"));      break;
+      case PostResultError:        CopyMem (OverallBuf, L"ERROR", sizeof (L"ERROR"));        break;
+      case PostResultSkipped:      CopyMem (OverallBuf, L"SKIPPED", sizeof (L"SKIPPED"));      break;
+      case PostResultUnavailable:  CopyMem (OverallBuf, L"UNAVAILABLE", sizeof (L"UNAVAILABLE"));  break;
+      case PostResultNotPerformed: CopyMem (OverallBuf, L"NOT_PERFORMED", sizeof (L"NOT_PERFORMED")); break;
+      default:                     CopyMem (OverallBuf, L"???", sizeof (L"???"));          break;
     }
 
     Print (L"\n  [%u] %s  |  Overall: %-14s  |  %s\n", Index, TimeBuf, OverallBuf, DurationBuf);
@@ -238,10 +238,6 @@ WsPostLogViewerEntry (
 {
   EFI_STATUS  Status;
   UINT32      Count;
-  UINTN       i;
-  WS_POST_STAGE_RECORD  EmptyRecord;
-
-  InitializeLib (ImageHandle, SystemTable);
 
   Print (L"\n");
   PrintLine (L'=', 70);

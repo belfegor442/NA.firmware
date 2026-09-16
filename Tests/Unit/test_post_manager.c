@@ -25,6 +25,8 @@
 #include "../../Firmware/POST/PostDisplay.c"
 #include "../../Firmware/POST/PostBootPolicy.c"
 #include "../../Firmware/POST/PostHistory.c"
+#include "../../Firmware/POST/PostEvents.c"
+#include "../../Firmware/POST/PostLogger.c"
 
 STATIC UINTN  mTestPass = 0;
 STATIC UINTN  mTestFail = 0;
@@ -569,6 +571,267 @@ TestTiming_Recorded (
   TEST_ASSERT (Ctx.Stages[10].DurationUs == 0, "Timing: Complete duration = 0");
 }
 
+//
+// ============================================================
+//  MODE TESTS
+// ============================================================
+//
+
+STATIC
+VOID
+TestMode_All (
+  VOID
+  )
+{
+  TEST_ASSERT (
+    StrCmp (PostGetModeName (PostModeQuick), L"QUICK") == 0,
+    "Mode: Quick"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetModeName (PostModeNormal), L"NORMAL") == 0,
+    "Mode: Normal"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetModeName (PostModeExtended), L"EXTENDED") == 0,
+    "Mode: Extended"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetModeName (PostModeDiagnostic), L"DIAGNOSTIC") == 0,
+    "Mode: Diagnostic"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetModeName ((WS_POST_MODE)0xFF), L"UNKNOWN") == 0,
+    "Mode: Invalid = UNKNOWN"
+    );
+}
+
+STATIC
+VOID
+TestMode_InitializeMode (
+  VOID
+  )
+{
+  EFI_STATUS              Status;
+  WS_POST_MANAGER_CONTEXT Ctx;
+
+  ResetContext ();
+  Status = WsPostManagerInitializeMode (PostModeExtended);
+  TEST_ASSERT (!EFI_ERROR (Status), "Mode: InitializeMode(Extended) succeeds");
+
+  Status = WsPostManagerGetContext (&Ctx);
+  TEST_ASSERT (!EFI_ERROR (Status), "Mode: GetContext after InitializeMode succeeds");
+  TEST_ASSERT (Ctx.Mode == PostModeExtended, "Mode: Mode = Extended");
+
+  //
+  // Double-init should fail.
+  //
+  Status = WsPostManagerInitializeMode (PostModeDiagnostic);
+  TEST_ASSERT (Status == EFI_ALREADY_STARTED, "Mode: double-init returns ALREADY_STARTED");
+
+  WsPostManagerReset ();
+}
+
+//
+// ============================================================
+//  CATEGORY TESTS
+// ============================================================
+//
+
+STATIC
+VOID
+TestCategory_All (
+  VOID
+  )
+{
+  TEST_ASSERT (
+    StrCmp (PostGetCategoryName (PostCategorySystem), L"System") == 0,
+    "Category: System"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetCategoryName (PostCategoryProcessor), L"Processor") == 0,
+    "Category: Processor"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetCategoryName (PostCategoryMemory), L"Memory") == 0,
+    "Category: Memory"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetCategoryName (PostCategoryPlatform), L"Platform") == 0,
+    "Category: Platform"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetCategoryName (PostCategoryBus), L"Bus") == 0,
+    "Category: Bus"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetCategoryName (PostCategoryStorage), L"Storage") == 0,
+    "Category: Storage"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetCategoryName (PostCategoryDisplay), L"Display") == 0,
+    "Category: Display"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetCategoryName (PostCategoryInput), L"Input") == 0,
+    "Category: Input"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetCategoryName (PostCategoryBoot), L"Boot") == 0,
+    "Category: Boot"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetCategoryName ((WS_POST_STAGE_CATEGORY)0xFF), L"UNKNOWN") == 0,
+    "Category: Invalid = UNKNOWN"
+    );
+}
+
+//
+// ============================================================
+//  STAGE DESCRIPTOR TESTS
+// ============================================================
+//
+
+STATIC
+VOID
+TestStageDescriptor_All (
+  VOID
+  )
+{
+  CONST WS_POST_STAGE_DESCRIPTOR *Desc;
+  EFI_STATUS Status;
+
+  ResetContext ();
+  WsPostManagerInitialize ();
+
+  Status = PostGetStageDescriptor (PostStageEntry, &Desc);
+  TEST_ASSERT (!EFI_ERROR (Status), "Descriptor: Entry found");
+  TEST_ASSERT (Desc->Stage == PostStageEntry, "Descriptor: Entry stage");
+  TEST_ASSERT (Desc->PostCode == 0x10, "Descriptor: Entry POST code");
+  TEST_ASSERT (Desc->Required == FALSE, "Descriptor: Entry not required");
+
+  Status = PostGetStageDescriptor (PostStageCpu, &Desc);
+  TEST_ASSERT (!EFI_ERROR (Status), "Descriptor: CPU found");
+  TEST_ASSERT (Desc->PostCode == 0x30, "Descriptor: CPU POST code");
+  TEST_ASSERT (Desc->Required == TRUE, "Descriptor: CPU required");
+
+  Status = PostGetStageDescriptor (PostStageMemory, &Desc);
+  TEST_ASSERT (!EFI_ERROR (Status), "Descriptor: Memory found");
+  TEST_ASSERT (Desc->PostCode == 0x40, "Descriptor: Memory POST code");
+
+  //
+  // NULL descriptor pointer.
+  //
+  Status = PostGetStageDescriptor (PostStageEntry, NULL);
+  TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Descriptor: NULL out = INVALID_PARAMETER");
+
+  //
+  // Invalid stage.
+  //
+  Status = PostGetStageDescriptor ((WS_POST_STAGE)0xFF, &Desc);
+  TEST_ASSERT (Status == EFI_NOT_FOUND, "Descriptor: Invalid stage = NOT_FOUND");
+}
+
+//
+// ============================================================
+//  EVENT TESTS
+// ============================================================
+//
+
+STATIC
+VOID
+TestEvent_TypeName (
+  VOID
+  )
+{
+  TEST_ASSERT (
+    StrCmp (PostEventTypeName (PostEventStarted), L"STARTED") == 0,
+    "Event: Started"
+    );
+  TEST_ASSERT (
+    StrCmp (PostEventTypeName (PostEventStageStarted), L"STAGE_STARTED") == 0,
+    "Event: StageStarted"
+    );
+  TEST_ASSERT (
+    StrCmp (PostEventTypeName (PostEventStageCompleted), L"STAGE_COMPLETED") == 0,
+    "Event: StageCompleted"
+    );
+  TEST_ASSERT (
+    StrCmp (PostEventTypeName (PostEventError), L"ERROR") == 0,
+    "Event: Error"
+    );
+  TEST_ASSERT (
+    StrCmp (PostEventTypeName ((WS_POST_EVENT_TYPE)0xFF), L"UNKNOWN") == 0,
+    "Event: Invalid = UNKNOWN"
+    );
+}
+
+//
+// ============================================================
+//  LOGGER TESTS
+// ============================================================
+//
+
+STATIC
+VOID
+TestLogger_InitAndLog (
+  VOID
+  )
+{
+  WS_POST_LOG_ENTRY Entry;
+
+  PostLoggerInit (PostLogLevelNormal, WS_LOG_DEST_MEMORY);
+
+  TEST_ASSERT (PostLoggerGetLevel () == PostLogLevelNormal, "Logger: Level = Normal");
+  TEST_ASSERT (PostLoggerGetCount () == 0, "Logger: Empty after init");
+
+  PostLoggerSetLevel (PostLogLevelVerbose);
+  TEST_ASSERT (PostLoggerGetLevel () == PostLogLevelVerbose, "Logger: SetLevel = Verbose");
+
+  TEST_ASSERT (PostLoggerGetCount () == 0, "Logger: Count = 0 (no log call)");
+  TEST_ASSERT (
+    PostLoggerGetEntry (0, &Entry) == EFI_NOT_FOUND,
+    "Logger: GetEntry when empty = NOT_FOUND"
+    );
+
+  //
+  // NULL parameter checks.
+  //
+  TEST_ASSERT (
+    PostLoggerGetEntry (0, NULL) == EFI_INVALID_PARAMETER,
+    "Logger: GetEntry(0, NULL) = INVALID_PARAMETER"
+    );
+
+  TEST_ASSERT (
+    PostLoggerGetEntry (999, &Entry) == EFI_INVALID_PARAMETER,
+    "Logger: GetEntry(999) = INVALID_PARAMETER (out of range)"
+    );
+
+  PostLoggerClear ();
+  TEST_ASSERT (PostLoggerGetCount () == 0, "Logger: Empty after clear");
+}
+
+//
+// ============================================================
+//  STATISTICS TESTS
+// ============================================================
+//
+
+STATIC
+VOID
+TestStatistics_Captured (
+  VOID
+  )
+{
+  WS_POST_MANAGER_CONTEXT Ctx;
+
+  ResetContext ();
+  WsPostManagerInitialize ();
+  WsPostManagerGetContext (&Ctx);
+
+  TEST_ASSERT (Ctx.Stats.StagesExecuted == 11, "Stats: StagesExecuted = 11");
+  TEST_ASSERT (Ctx.Stats.TotalDurationUs > 0, "Stats: TotalDurationUs > 0");
+}
+
 /**
   Main test entry point.
 
@@ -584,7 +847,7 @@ PostManagerTestMain (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  Print (L"\n=== WS.firmware POST Manager Unit Tests v0.2 ===\n\n");
+  Print (L"\n=== WS.firmware POST Manager Unit Tests v1.0 ===\n\n");
 
   TestLifecycle_DoubleInit ();
   TestLifecycle_ResetAndReinit ();
@@ -610,6 +873,19 @@ PostManagerTestMain (
   TestStageExecutors ();
 
   TestTiming_Recorded ();
+
+  TestMode_All ();
+  TestMode_InitializeMode ();
+
+  TestCategory_All ();
+
+  TestStageDescriptor_All ();
+
+  TestEvent_TypeName ();
+
+  TestLogger_InitAndLog ();
+
+  TestStatistics_Captured ();
 
   Print (L"\n=== Results: %d passed, %d failed ===\n\n", mTestPass, mTestFail);
 

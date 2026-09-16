@@ -1,8 +1,8 @@
 /** @file
  *  POST Manager Implementation for WS.firmware
  *
- *  Executes the DXE-phase POST sequence using a table-driven model.
- *  Each stage performs real detection/checks when possible.
+ *  Orchestrates the POST sequence using a table-driven model.
+ *  Generates events, tracks statistics, and coordinates subsystems.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -18,6 +18,8 @@
 #include "WsPostManager.h"
 #include "PostStages.h"
 #include "PostHistory.h"
+#include "PostEvents.h"
+#include "PostLogger.h"
 
 ///
 /// Global POST Manager context.
@@ -25,76 +27,117 @@
 STATIC WS_POST_MANAGER_CONTEXT  mPostContext;
 
 ///
-/// Stage execution table.
-///
-/// Each entry maps a stage to its executor function, name, and
-/// whether it is required for a successful POST.
+/// Stage execution table (the single source of truth).
 ///
 STATIC CONST WS_POST_STAGE_DESCRIPTOR  mPostStages[] = {
   {
-    PostStageEntry,
-    WS_POST_STAGE_NAME_ENTRY,
-    TRUE,
-    PostExecEntry
+    PostStageEntry,                         // Stage
+    WS_POST_STAGE_NAME_ENTRY,               // Name
+    WS_POST_STAGE_DESC_ENTRY,               // Description
+    WS_POST_CODE_ENTRY,                     // PostCode
+    0x00,                                   // Order
+    TRUE,                                   // Required
+    PostCategorySystem,                     // Category
+    PostExecEntry                           // Execute
   },
   {
     PostStageFirmware,
     WS_POST_STAGE_NAME_FIRMWARE,
+    WS_POST_STAGE_DESC_FIRMWARE,
+    WS_POST_CODE_FIRMWARE,
+    0x01,
     TRUE,
+    PostCategorySystem,
     PostExecFirmware
   },
   {
     PostStageCpu,
     WS_POST_STAGE_NAME_CPU,
+    WS_POST_STAGE_DESC_CPU,
+    WS_POST_CODE_CPU,
+    0x02,
     TRUE,
+    PostCategoryProcessor,
     PostExecCpu
   },
   {
     PostStageMemory,
     WS_POST_STAGE_NAME_MEMORY,
+    WS_POST_STAGE_DESC_MEMORY,
+    WS_POST_CODE_MEMORY,
+    0x03,
     TRUE,
+    PostCategoryMemory,
     PostExecMemory
   },
   {
     PostStagePlatform,
     WS_POST_STAGE_NAME_PLATFORM,
+    WS_POST_STAGE_DESC_PLATFORM,
+    WS_POST_CODE_PLATFORM,
+    0x04,
     TRUE,
+    PostCategoryPlatform,
     PostExecPlatform
   },
   {
     PostStagePci,
     WS_POST_STAGE_NAME_PCI,
+    WS_POST_STAGE_DESC_PCI,
+    WS_POST_CODE_PCI,
+    0x05,
     FALSE,
+    PostCategoryBus,
     PostExecPci
   },
   {
     PostStageStorage,
     WS_POST_STAGE_NAME_STORAGE,
+    WS_POST_STAGE_DESC_STORAGE,
+    WS_POST_CODE_STORAGE,
+    0x06,
     FALSE,
+    PostCategoryStorage,
     PostExecStorage
   },
   {
     PostStageDisplay,
     WS_POST_STAGE_NAME_DISPLAY,
+    WS_POST_STAGE_DESC_DISPLAY,
+    WS_POST_CODE_DISPLAY,
+    0x07,
     FALSE,
+    PostCategoryDisplay,
     PostExecDisplay
   },
   {
     PostStageInput,
     WS_POST_STAGE_NAME_INPUT,
+    WS_POST_STAGE_DESC_INPUT,
+    WS_POST_CODE_INPUT,
+    0x08,
     FALSE,
+    PostCategoryInput,
     PostExecInput
   },
   {
     PostStageBoot,
     WS_POST_STAGE_NAME_BOOT,
+    WS_POST_STAGE_DESC_BOOT,
+    WS_POST_CODE_BOOT,
+    0x09,
     TRUE,
+    PostCategoryBoot,
     PostExecBoot
   },
   {
     PostStageComplete,
     WS_POST_STAGE_NAME_COMPLETE,
+    WS_POST_STAGE_DESC_COMPLETE,
+    WS_POST_CODE_COMPLETE,
+    0x0A,
     TRUE,
+    PostCategorySystem,
     PostExecComplete
   },
 };
@@ -118,7 +161,6 @@ PostIsValidStage (
   if (Stage >= PostStageEntry && Stage < PostStageCount) {
     return TRUE;
   }
-
   return FALSE;
 }
 
@@ -192,9 +234,6 @@ PostCombineResults (
   IN WS_POST_RESULT  New
   )
 {
-  //
-  // Priority lookup: higher index = worse result.
-  //
   STATIC CONST UINT8  mPriority[] = {
     /* PostResultPass         = 0 */ 0,
     /* PostResultWarning      = 1 */ 4,
@@ -223,6 +262,53 @@ PostCombineResults (
 }
 
 /**
+  Update statistics after a stage completes.
+
+  @param[in] Record       The completed stage record.
+  @param[in] Desc         The stage descriptor.
+**/
+STATIC
+VOID
+PostUpdateStatistics (
+  IN WS_POST_STAGE_RECORD         *Record,
+  IN CONST WS_POST_STAGE_DESCRIPTOR *Desc
+  )
+{
+  mPostContext.Stats.StagesExecuted++;
+
+  switch (Record->Result) {
+    case PostResultPass:         mPostContext.Stats.PassCount++;         break;
+    case PostResultWarning:      mPostContext.Stats.WarningCount++;      break;
+    case PostResultError:        mPostContext.Stats.ErrorCount++;        break;
+    case PostResultSkipped:      mPostContext.Stats.SkippedCount++;      break;
+    case PostResultUnavailable:  mPostContext.Stats.UnavailableCount++;  break;
+    case PostResultNotPerformed: mPostContext.Stats.NotPerformedCount++; break;
+    default: break;
+  }
+
+  if (Desc->Required && Record->Result == PostResultError) {
+    mPostContext.Stats.RequiredFailures++;
+  }
+
+  if (!Desc->Required && Record->Result == PostResultError) {
+    mPostContext.Stats.OptionalFailures++;
+  }
+
+  if (Record->DurationUs > mPostContext.Stats.SlowestStageUs) {
+    mPostContext.Stats.SlowestStageUs = Record->DurationUs;
+    mPostContext.Stats.SlowestStage   = Record->Stage;
+  }
+
+  if (mPostContext.Stats.FastestStageUs == 0 ||
+      Record->DurationUs < mPostContext.Stats.FastestStageUs) {
+    if (Record->DurationUs > 0) {
+      mPostContext.Stats.FastestStageUs = Record->DurationUs;
+      mPostContext.Stats.FastestStage   = Record->Stage;
+    }
+  }
+}
+
+/**
   Get a human-readable name for a POST stage.
 
   @param[in] Stage  The POST stage.
@@ -234,20 +320,14 @@ PostGetStageName (
   IN WS_POST_STAGE  Stage
   )
 {
-  switch (Stage) {
-    case PostStageEntry:      return WS_POST_STAGE_NAME_ENTRY;
-    case PostStageFirmware:   return WS_POST_STAGE_NAME_FIRMWARE;
-    case PostStageCpu:        return WS_POST_STAGE_NAME_CPU;
-    case PostStageMemory:     return WS_POST_STAGE_NAME_MEMORY;
-    case PostStagePlatform:   return WS_POST_STAGE_NAME_PLATFORM;
-    case PostStagePci:        return WS_POST_STAGE_NAME_PCI;
-    case PostStageStorage:    return WS_POST_STAGE_NAME_STORAGE;
-    case PostStageDisplay:    return WS_POST_STAGE_NAME_DISPLAY;
-    case PostStageInput:      return WS_POST_STAGE_NAME_INPUT;
-    case PostStageBoot:       return WS_POST_STAGE_NAME_BOOT;
-    case PostStageComplete:   return WS_POST_STAGE_NAME_COMPLETE;
-    default:                  return L"UNKNOWN";
+  UINTN  Index;
+
+  for (Index = 0; Index < POST_STAGE_COUNT; Index++) {
+    if (mPostStages[Index].Stage == Stage) {
+      return mPostStages[Index].Name;
+    }
   }
+  return L"UNKNOWN";
 }
 
 /**
@@ -274,6 +354,86 @@ PostGetResultName (
 }
 
 /**
+  Get a human-readable name for a POST mode.
+
+  @param[in] Mode  The POST mode.
+
+  @retval CONST CHAR16*  Name of the mode, or L"UNKNOWN" if invalid.
+**/
+CONST CHAR16 *
+PostGetModeName (
+  IN WS_POST_MODE Mode
+  )
+{
+  switch (Mode) {
+    case PostModeQuick:      return L"QUICK";
+    case PostModeNormal:     return L"NORMAL";
+    case PostModeExtended:   return L"EXTENDED";
+    case PostModeDiagnostic: return L"DIAGNOSTIC";
+    default:                 return L"UNKNOWN";
+  }
+}
+
+/**
+  Get a human-readable name for a stage category.
+
+  @param[in] Category  The stage category.
+
+  @retval CONST CHAR16*  Name of the category, or L"UNKNOWN" if invalid.
+**/
+CONST CHAR16 *
+PostGetCategoryName (
+  IN WS_POST_STAGE_CATEGORY Category
+  )
+{
+  switch (Category) {
+    case PostCategorySystem:    return WS_POST_CATEGORY_NAME_SYSTEM;
+    case PostCategoryProcessor: return WS_POST_CATEGORY_NAME_PROCESSOR;
+    case PostCategoryMemory:    return WS_POST_CATEGORY_NAME_MEMORY;
+    case PostCategoryPlatform:  return WS_POST_CATEGORY_NAME_PLATFORM;
+    case PostCategoryBus:       return WS_POST_CATEGORY_NAME_BUS;
+    case PostCategoryStorage:   return WS_POST_CATEGORY_NAME_STORAGE;
+    case PostCategoryDisplay:   return WS_POST_CATEGORY_NAME_DISPLAY;
+    case PostCategoryInput:     return WS_POST_CATEGORY_NAME_INPUT;
+    case PostCategoryBoot:      return WS_POST_CATEGORY_NAME_BOOT;
+    default:                    return L"UNKNOWN";
+  }
+}
+
+/**
+  Get the stage descriptor for a given stage.
+
+  @param[in]  Stage      The stage to look up.
+  @param[out] Descriptor Pointer to receive the descriptor.
+
+  @retval EFI_SUCCESS            Descriptor found.
+  @retval EFI_INVALID_PARAMETER  Descriptor is NULL.
+  @retval EFI_NOT_FOUND          Stage not found in registry.
+**/
+EFI_STATUS
+EFIAPI
+PostGetStageDescriptor (
+  IN  WS_POST_STAGE                     Stage,
+  OUT CONST WS_POST_STAGE_DESCRIPTOR    **Descriptor
+  )
+{
+  UINTN  Index;
+
+  if (Descriptor == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  for (Index = 0; Index < POST_STAGE_COUNT; Index++) {
+    if (mPostStages[Index].Stage == Stage) {
+      *Descriptor = &mPostStages[Index];
+      return EFI_SUCCESS;
+    }
+  }
+
+  return EFI_NOT_FOUND;
+}
+
+/**
   Initialize the POST Manager and execute the POST sequence.
 
   @retval EFI_SUCCESS          POST initialization completed successfully.
@@ -284,6 +444,23 @@ EFI_STATUS
 EFIAPI
 WsPostManagerInitialize (
   VOID
+  )
+{
+  return WsPostManagerInitializeMode (PostModeNormal);
+}
+
+/**
+  Initialize the POST Manager with a specific mode.
+
+  @param[in] Mode  The POST execution mode.
+
+  @retval EFI_SUCCESS          POST initialization completed successfully.
+  @retval EFI_ALREADY_STARTED  POST Manager is already initialized.
+**/
+EFI_STATUS
+EFIAPI
+WsPostManagerInitializeMode (
+  IN WS_POST_MODE Mode
   )
 {
   EFI_STATUS              Status;
@@ -300,6 +477,12 @@ WsPostManagerInitialize (
   mPostContext.Version       = (WS_POST_MANAGER_VERSION_MAJOR << 16) |
                                 WS_POST_MANAGER_VERSION_MINOR;
   mPostContext.OverallResult = PostResultPass;
+  mPostContext.Mode          = Mode;
+
+  //
+  // Initialize logger.
+  //
+  PostLoggerInit (PostLogLevelNormal, WS_LOG_DEST_CONSOLE);
 
   //
   // Load previous POST history from NV variable (best-effort).
@@ -309,30 +492,47 @@ WsPostManagerInitialize (
     PostHistoryLoad (&PrevLog);
   }
 
-  PostDisplayBanner ();
-  PostDisplayStageHeader (0, WS_POST_STAGE_NAME_ENTRY);
+  //
+  // Display banner based on mode.
+  //
+  if (Mode == PostModeQuick || Mode == PostModeNormal) {
+    PostDisplayBanner ();
+  }
 
   PostStartUs = PostGetTimeUs ();
 
   //
-  // Execute all stages from table
+  // Execute all stages from table.
   //
   for (Index = 0; Index < POST_STAGE_COUNT; Index++) {
     Desc = &mPostStages[Index];
 
     //
-    // Don't print header for Entry/Complete (they are bookends)
+    // Don't print header for Entry/Complete (they are bookends).
     //
     if (Desc->Stage != PostStageEntry && Desc->Stage != PostStageComplete) {
-      PostDisplayStageHeader ((UINT8)Desc->Stage, Desc->Name);
+      PostDisplayStageHeader ((UINT8)Index, Desc->Name, Desc->PostCode);
     }
 
     ZeroMem (&Record, sizeof (Record));
+    Record.Stage      = Desc->Stage;
+    Record.Result     = PostResultNotPerformed;
+    Record.PostCode   = Desc->PostCode;
+    Record.Required   = Desc->Required;
+    Record.Category   = Desc->Category;
+
     Status = Desc->Execute (&Record);
     if (EFI_ERROR (Status)) {
       Record.Stage      = Desc->Stage;
       Record.Result     = PostResultError;
       Record.StatusCode = Status;
+    }
+
+    //
+    // Ensure PostCode is always set.
+    //
+    if (Record.PostCode == 0) {
+      Record.PostCode = Desc->PostCode;
     }
 
     PostDisplayResult (Record.Result, Record.DurationUs);
@@ -341,6 +541,11 @@ WsPostManagerInitialize (
     if (EFI_ERROR (Status)) {
       return Status;
     }
+
+    //
+    // Update statistics.
+    //
+    PostUpdateStatistics (&Record, Desc);
 
     //
     // Track diagnostic flags.
@@ -364,15 +569,20 @@ WsPostManagerInitialize (
   }
 
   mPostContext.TotalDurationUs = PostGetTimeUs () - PostStartUs;
+  mPostContext.Stats.TotalDurationUs = mPostContext.TotalDurationUs;
   mPostContext.Initialized     = TRUE;
 
   //
-  // Print summary
+  // Print summary based on mode.
   //
-  PostDisplaySummary (&mPostContext);
+  if (Mode == PostModeQuick) {
+    PostDisplayCompactSummary (&mPostContext);
+  } else {
+    PostDisplaySummary (&mPostContext);
+  }
 
   //
-  // Save POST results to history log (persistent across reboots).
+  // Save POST results to history log (best-effort).
   //
   PostHistorySave (&mPostContext);
 

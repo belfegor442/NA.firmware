@@ -97,6 +97,7 @@ WSFirmwareCoreEntryPoint (
   PostBootPolicyEvaluate (&PostContext, &Policy);
 
   Print (L"[CORE] Boot Policy: %s\n", Policy.Action);
+  Print (L"[CORE] Required: %d/%d passed\n", Policy.RequiredPassed, Policy.RequiredTotal);
 
   if (Policy.ShouldHalt) {
     Print (L"[CORE] HALT: Critical POST error. System halted.\n");

@@ -41,6 +41,9 @@
   ../POST/PostDisplay.c
   ../POST/PostBootPolicy.c
   ../POST/PostHistory.c
+  ../POST/PostEvents.c
+  ../POST/PostLogger.c
+  ../POST/StackCheckStub.nasm
 
 [Protocols]
   gEfiPciRootBridgeIoProtocolGuid

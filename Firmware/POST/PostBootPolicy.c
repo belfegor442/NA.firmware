@@ -49,6 +49,7 @@ PostBootPolicyEvaluate (
 
   if (Context == NULL) {
     Policy->OverallStatus = EFI_INVALID_PARAMETER;
+    Policy->ShouldHalt   = TRUE;
     Policy->Action        = L"HALT";
     return;
   }

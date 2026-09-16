@@ -2,7 +2,7 @@
  *  POST Stage Definitions for WS.firmware
  *
  *  Defines the initialization stages executed during POST.
- *  Stages are numbered to correspond with their display order.
+ *  Each stage has a unique ID, name, POST code, and category.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -14,9 +14,6 @@
 
 ///
 /// POST Stage identifiers.
-///
-/// Each stage corresponds to a specific hardware or software check.
-/// Stage numbers match their display order in the POST output.
 ///
 typedef enum {
   PostStageEntry      = 0x00,  ///< POST ENTRY - initialization marker.
@@ -35,6 +32,38 @@ typedef enum {
 } WS_POST_STAGE;
 
 ///
+/// POST Codes for each stage.
+/// Used for diagnostic output, history logging, and firmware POST code display.
+///
+#define WS_POST_CODE_ENTRY      0x10
+#define WS_POST_CODE_FIRMWARE   0x20
+#define WS_POST_CODE_CPU        0x30
+#define WS_POST_CODE_MEMORY     0x40
+#define WS_POST_CODE_PLATFORM   0x50
+#define WS_POST_CODE_PCI        0x60
+#define WS_POST_CODE_STORAGE    0x70
+#define WS_POST_CODE_DISPLAY    0x80
+#define WS_POST_CODE_INPUT      0x90
+#define WS_POST_CODE_BOOT       0xA0
+#define WS_POST_CODE_COMPLETE   0xFF
+
+///
+/// Stage subsystem categories for grouping.
+///
+typedef enum {
+  PostCategorySystem     = 0,  ///< System-level checks (Entry, Firmware, Complete).
+  PostCategoryProcessor  = 1,  ///< Processor-related (CPU).
+  PostCategoryMemory     = 2,  ///< Memory-related (Memory).
+  PostCategoryPlatform   = 3,  ///< Platform-related (Platform, SMBIOS, ACPI).
+  PostCategoryBus        = 4,  ///< Bus enumeration (PCI).
+  PostCategoryStorage    = 5,  ///< Storage devices.
+  PostCategoryDisplay    = 6,  ///< Display/graphics.
+  PostCategoryInput      = 7,  ///< Input devices.
+  PostCategoryBoot       = 8,  ///< Boot configuration.
+  PostCategoryCount      = 9   ///< Sentinel.
+} WS_POST_STAGE_CATEGORY;
+
+///
 /// Human-readable names for POST stages.
 ///
 #define WS_POST_STAGE_NAME_ENTRY      L"POST ENTRY"
@@ -48,6 +77,33 @@ typedef enum {
 #define WS_POST_STAGE_NAME_INPUT      L"INPUT"
 #define WS_POST_STAGE_NAME_BOOT       L"BOOT"
 #define WS_POST_STAGE_NAME_COMPLETE   L"POST COMPLETE"
-#define WS_POST_STAGE_NAME_COUNT      L"COUNT"
+
+///
+/// Human-readable descriptions for POST stages.
+///
+#define WS_POST_STAGE_DESC_ENTRY      L"POST initialization marker"
+#define WS_POST_STAGE_DESC_FIRMWARE   L"UEFI environment validation"
+#define WS_POST_STAGE_DESC_CPU        L"Processor detection and validation"
+#define WS_POST_STAGE_DESC_MEMORY     L"Memory map inspection and analysis"
+#define WS_POST_STAGE_DESC_PLATFORM   L"SMBIOS/ACPI platform data"
+#define WS_POST_STAGE_DESC_PCI        L"PCI bus enumeration"
+#define WS_POST_STAGE_DESC_STORAGE    L"Block I/O device detection"
+#define WS_POST_STAGE_DESC_DISPLAY    L"Graphics output detection"
+#define WS_POST_STAGE_DESC_INPUT      L"Input device detection"
+#define WS_POST_STAGE_DESC_BOOT       L"Boot option inspection"
+#define WS_POST_STAGE_DESC_COMPLETE   L"POST summary and finalization"
+
+///
+/// Human-readable category names.
+///
+#define WS_POST_CATEGORY_NAME_SYSTEM     L"System"
+#define WS_POST_CATEGORY_NAME_PROCESSOR  L"Processor"
+#define WS_POST_CATEGORY_NAME_MEMORY     L"Memory"
+#define WS_POST_CATEGORY_NAME_PLATFORM   L"Platform"
+#define WS_POST_CATEGORY_NAME_BUS        L"Bus"
+#define WS_POST_CATEGORY_NAME_STORAGE    L"Storage"
+#define WS_POST_CATEGORY_NAME_DISPLAY    L"Display"
+#define WS_POST_CATEGORY_NAME_INPUT      L"Input"
+#define WS_POST_CATEGORY_NAME_BOOT       L"Boot"
 
 #endif /* WS_POST_STAGE_H_ */

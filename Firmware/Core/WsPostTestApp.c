@@ -17,6 +17,8 @@
 
 #include "../POST/WsPostManager.h"
 #include "../POST/PostHistory.h"
+#include "../POST/PostEvents.h"
+#include "../POST/PostLogger.h"
 
 ///
 /// Test counters.
@@ -177,7 +179,7 @@ TestInitializeAndReset (
 
   Status = WsPostManagerGetContext (&Context);
   TestResult (!EFI_ERROR (Status), L"GetContext after init succeeds");
-  TestResult (Context.Version == ((0 << 16) | 2), L"Version = 0.2");
+  TestResult (Context.Version == ((WS_POST_MANAGER_VERSION_MAJOR << 16) | WS_POST_MANAGER_VERSION_MINOR), L"Version == 1.0");
   TestResult (Context.StageCount == 11, L"StageCount = 11");
   TestResult (Context.TotalDurationUs > 0, L"TotalDurationUs > 0");
 
@@ -391,6 +393,191 @@ TestHistory (
 }
 
 /**
+  Test: POST Mode initialization and mode names.
+**/
+STATIC
+VOID
+TestMode (
+  VOID
+  )
+{
+  EFI_STATUS              Status;
+  WS_POST_MANAGER_CONTEXT Context;
+
+  //
+  // Mode name tests.
+  //
+  TestResult (
+    StrCmp (PostGetModeName (PostModeQuick), L"QUICK") == 0,
+    L"ModeName(Quick)"
+    );
+  TestResult (
+    StrCmp (PostGetModeName (PostModeNormal), L"NORMAL") == 0,
+    L"ModeName(Normal)"
+    );
+  TestResult (
+    StrCmp (PostGetModeName (PostModeExtended), L"EXTENDED") == 0,
+    L"ModeName(Extended)"
+    );
+  TestResult (
+    StrCmp (PostGetModeName (PostModeDiagnostic), L"DIAGNOSTIC") == 0,
+    L"ModeName(Diagnostic)"
+    );
+  TestResult (
+    StrCmp (PostGetModeName ((WS_POST_MODE)0xFF), L"UNKNOWN") == 0,
+    L"ModeName(Invalid)"
+    );
+
+  //
+  // Initialize with mode.
+  //
+  WsPostManagerReset ();
+  Status = WsPostManagerInitializeMode (PostModeDiagnostic);
+  TestResult (!EFI_ERROR (Status), L"InitializeMode(Diagnostic) succeeds");
+
+  Status = WsPostManagerGetContext (&Context);
+  TestResult (!EFI_ERROR (Status), L"GetContext after InitializeMode succeeds");
+  TestResult (Context.Mode == PostModeDiagnostic, L"Mode = Diagnostic after InitializeMode");
+
+  WsPostManagerReset ();
+}
+
+/**
+  Test: Stage descriptor lookup.
+**/
+STATIC
+VOID
+TestStageDescriptor (
+  VOID
+  )
+{
+  CONST WS_POST_STAGE_DESCRIPTOR *Desc;
+  EFI_STATUS Status;
+
+  Status = PostGetStageDescriptor (PostStageEntry, &Desc);
+  TestResult (!EFI_ERROR (Status), L"GetStageDescriptor(Entry) succeeds");
+  TestResult (Desc->Stage == PostStageEntry, L"Descriptor.Entry.Stage");
+  TestResult (Desc->PostCode == 0x10, L"Descriptor.Entry.PostCode = 0x10");
+
+  Status = PostGetStageDescriptor (PostStageCpu, &Desc);
+  TestResult (!EFI_ERROR (Status), L"GetStageDescriptor(CPU) succeeds");
+  TestResult (Desc->Required == TRUE, L"Descriptor.CPU.Required = TRUE");
+
+  Status = PostGetStageDescriptor ((WS_POST_STAGE)0xFF, &Desc);
+  TestResult (Status == EFI_NOT_FOUND, L"GetStageDescriptor(Invalid) = NOT_FOUND");
+
+  Status = PostGetStageDescriptor (PostStageEntry, NULL);
+  TestResult (Status == EFI_INVALID_PARAMETER, L"GetStageDescriptor(NULL) = INVALID_PARAMETER");
+}
+
+/**
+  Test: Category names.
+**/
+STATIC
+VOID
+TestCategoryNames (
+  VOID
+  )
+{
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategorySystem), L"System") == 0,
+    L"CategoryName(System)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategoryProcessor), L"Processor") == 0,
+    L"CategoryName(Processor)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategoryMemory), L"Memory") == 0,
+    L"CategoryName(Memory)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategoryPlatform), L"Platform") == 0,
+    L"CategoryName(Platform)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategoryBus), L"Bus") == 0,
+    L"CategoryName(Bus)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategoryStorage), L"Storage") == 0,
+    L"CategoryName(Storage)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategoryDisplay), L"Display") == 0,
+    L"CategoryName(Display)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategoryInput), L"Input") == 0,
+    L"CategoryName(Input)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName (PostCategoryBoot), L"Boot") == 0,
+    L"CategoryName(Boot)"
+    );
+  TestResult (
+    StrCmp (PostGetCategoryName ((WS_POST_STAGE_CATEGORY)0xFF), L"UNKNOWN") == 0,
+    L"CategoryName(Invalid)"
+    );
+}
+
+/**
+  Test: POST Logger operations.
+**/
+STATIC
+VOID
+TestLogger (
+  VOID
+  )
+{
+  WS_POST_LOG_ENTRY Entry;
+
+  PostLoggerInit (PostLogLevelNormal, WS_LOG_DEST_MEMORY);
+
+  TestResult (PostLoggerGetLevel () == PostLogLevelNormal, L"Logger.Level = Normal");
+  TestResult (PostLoggerGetCount () == 0, L"Logger.Empty after init");
+
+  PostLoggerSetLevel (PostLogLevelVerbose);
+  TestResult (PostLoggerGetLevel () == PostLogLevelVerbose, L"Logger.SetLevel = Verbose");
+
+  TestResult (PostLoggerGetCount () == 0, L"Logger.Count = 0 (no log call)");
+  TestResult (
+    PostLoggerGetEntry (0, &Entry) == EFI_NOT_FOUND,
+    L"Logger.GetEntry when empty = NOT_FOUND"
+    );
+
+  PostLoggerClear ();
+  TestResult (PostLoggerGetCount () == 0, L"Logger.Empty after clear");
+}
+
+/**
+  Test: Event type names.
+**/
+STATIC
+VOID
+TestEventNames (
+  VOID
+  )
+{
+  TestResult (
+    StrCmp (PostEventTypeName (PostEventStarted), L"POST_STARTED") == 0,
+    L"EventName(Started)"
+    );
+  TestResult (
+    StrCmp (PostEventTypeName (PostEventStageCompleted), L"STAGE_COMPLETED") == 0,
+    L"EventName(StageCompleted)"
+    );
+  TestResult (
+    StrCmp (PostEventTypeName (PostEventError), L"ERROR") == 0,
+    L"EventName(Error)"
+    );
+  TestResult (
+    StrCmp (PostEventTypeName ((WS_POST_EVENT_TYPE)0xFF), L"UNKNOWN") == 0,
+    L"EventName(Invalid)"
+    );
+}
+
+/**
   Entry point for the POST Manager test application.
 
   @param[in] ImageHandle  The firmware allocated handle for the UEFI image.
@@ -410,7 +597,7 @@ PostTestAppEntry (
 
   Print (L"\n");
   Print (L"  ========================================\n");
-  Print (L"  WS.firmware POST Manager Test v0.2\n");
+  Print (L"  WS.firmware POST Manager Test v1.0\n");
   Print (L"  ========================================\n\n");
 
   Print (L"[SUITE] Stage Names\n");
@@ -439,6 +626,26 @@ PostTestAppEntry (
 
   Print (L"[SUITE] Timing\n");
   TestTiming ();
+  Print (L"\n");
+
+  Print (L"[SUITE] Mode\n");
+  TestMode ();
+  Print (L"\n");
+
+  Print (L"[SUITE] Stage Descriptor\n");
+  TestStageDescriptor ();
+  Print (L"\n");
+
+  Print (L"[SUITE] Category Names\n");
+  TestCategoryNames ();
+  Print (L"\n");
+
+  Print (L"[SUITE] Logger\n");
+  TestLogger ();
+  Print (L"\n");
+
+  Print (L"[SUITE] Event Names\n");
+  TestEventNames ();
   Print (L"\n");
 
   Print (L"[SUITE] History\n");

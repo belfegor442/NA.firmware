@@ -22,6 +22,7 @@
 #include <Protocol/BlockIo.h>
 #include <Protocol/SimplePointer.h>
 #include <Protocol/AbsolutePointer.h>
+#include <Protocol/SimpleTextIn.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/PciRootBridgeIo.h>
 #include <Guid/GlobalVariable.h>
@@ -33,6 +34,8 @@
 /// ACPI Table GUID (RSDP).
 ///
 STATIC EFI_GUID  mAcpiTableGuid = { 0x8868E874, 0xE3F5, 0x11D3, { 0xBF, 0x21, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81 } };
+
+STATIC EFI_GUID  mEfiSimpleTextInputProtocolGuid = EFI_SIMPLE_TEXT_INPUT_PROTOCOL_GUID;
 
 /**
   Extract the Nth SMBIOS string from the string area.
@@ -56,6 +59,7 @@ PostSmbiosGetString (
 {
   UINT8  *Current;
   UINT8  Num;
+  UINTN  Len;
 
   if (StringArea == NULL || StringNum == 0 || Buffer == NULL || BufSize == 0) {
     return FALSE;
@@ -64,45 +68,64 @@ PostSmbiosGetString (
   Current = StringArea;
   Num = 1;
 
-  //
-  // Skip to the requested string. Strings are NUL-terminated, double-NUL ends.
-  //
   while (Num < StringNum) {
-    //
-    // If we hit the double-NUL terminator, string doesn't exist.
-    //
     if (*Current == 0 && *(Current + 1) == 0) {
       return FALSE;
     }
-
-    //
-    // Skip past this NUL-terminated string.
-    //
     while (*Current != 0) {
       Current++;
     }
-    Current++; // skip the NUL
+    Current++;
     Num++;
   }
 
-  //
-  // Check if the string exists (not at double-NUL).
-  //
   if (*Current == 0 && *(Current + 1) == 0) {
     return FALSE;
   }
 
   //
-  // Convert ASCII to Unicode.
+  // Bounded ASCII to Unicode conversion.
   //
-  AsciiStrToUnicodeStr ((CONST CHAR8 *)Current, Buffer);
+  Len = AsciiStrLen ((CONST CHAR8 *)Current);
+  if (Len >= BufSize) {
+    Len = BufSize - 1;
+  }
+  for (Num = 0; Num < Len; Num++) {
+    Buffer[Num] = (CHAR16)Current[Num];
+  }
+  Buffer[Num] = L'\0';
   return TRUE;
 }
 
 /**
-  Execute the POST ENTRY stage.
+  Convert a CHAR8 vendor string to CHAR16.
 
-  Records that POST has started. Trivially passes.
+  @param[in]  Source  ASCII source string.
+  @param[out] Dest    Unicode destination buffer.
+  @param[in]  MaxLen  Maximum characters to convert.
+**/
+STATIC
+VOID
+PostAsciiToUnicode (
+  IN  CONST CHAR8 *Source,
+  OUT CHAR16      *Dest,
+  IN  UINTN       MaxLen
+  )
+{
+  UINTN  Index;
+
+  if (Source == NULL || Dest == NULL || MaxLen == 0) {
+    return;
+  }
+
+  for (Index = 0; Index < MaxLen && Source[Index] != '\0'; Index++) {
+    Dest[Index] = (CHAR16)Source[Index];
+  }
+  Dest[Index] = L'\0';
+}
+
+/**
+  Execute the POST ENTRY stage.
 
   @param[out] Record  Stage record to fill.
 
@@ -118,14 +141,15 @@ PostExecEntry (
   Record->Result     = PostResultPass;
   Record->StatusCode = EFI_SUCCESS;
   Record->DurationUs = 0;
+  Record->PostCode   = WS_POST_CODE_ENTRY;
+  CopyMem (Record->Detail, L"POST initialized", sizeof (L"POST initialized"));
   return EFI_SUCCESS;
 }
 
 /**
   Execute the FIRMWARE stage.
 
-  Validates the UEFI environment: System Table, Boot Services,
-  Runtime Services, and Configuration Tables.
+  Validates the UEFI environment and reports firmware information.
 
   @param[out] Record  Stage record to fill.
 
@@ -140,6 +164,7 @@ PostExecFirmware (
   UINT64       StartUs;
   WS_POST_RESULT Result;
   EFI_STATUS   Status;
+  STATIC CHAR16       Buf[32];
 
   StartUs = PostGetTimeUs ();
   Result  = PostResultPass;
@@ -153,8 +178,20 @@ PostExecFirmware (
   if (gST == NULL) {
     PostDisplayDetail (L"System Table", L"NULL");
     Result = PostResultError;
+    Status = EFI_UNSUPPORTED;
   } else {
     PostDisplayDetail (L"System Table", L"OK");
+
+    //
+    // Firmware vendor and revision.
+    //
+    if (gST->FirmwareVendor != NULL) {
+      PostAsciiToUnicode ((CONST CHAR8 *)gST->FirmwareVendor, Buf, 32);
+      PostDisplayDetail (L"UEFI Vendor", Buf);
+    }
+
+    PostDisplayDetailInt (L"UEFI Revision",
+      (gST->Hdr.Revision >> 16) * 100 + (gST->Hdr.Revision & 0xFFFF));
   }
 
   //
@@ -199,8 +236,8 @@ PostExecFirmware (
 /**
   Execute the CPU stage.
 
-  Uses CPUID to detect processor vendor, family, model, and
-  logical processor count.
+  Detects processor vendor, brand string, family, model, stepping,
+  logical processors, and feature flags.
 
   @param[out] Record  Stage record to fill.
 
@@ -212,19 +249,33 @@ PostExecCpu (
   OUT WS_POST_STAGE_RECORD *Record
   )
 {
+  STATIC CHAR16  BrandW[48];
+  STATIC CHAR16  VendorW[16];
+  STATIC CHAR8   Brand[48];
+  STATIC CHAR16  Detail[WS_POST_DETAIL_MAX];
   UINT64  StartUs;
   UINT32  Eax;
   UINT32  Ebx;
   UINT32  Ecx;
   UINT32  Edx;
   CHAR8   Vendor[13];
-  CHAR16  VendorW[13];
-  UINT32  Index;
   UINT32  Family;
   UINT32  Model;
   UINT32  Stepping;
   UINT32  MaxLeaf;
   UINT32  LogicalCpus;
+  UINT32  BrandIndex;
+  BOOLEAN HasLongMode;
+  BOOLEAN HasNx;
+  BOOLEAN HasSse;
+  BOOLEAN HasSse2;
+  BOOLEAN HasSse3;
+  BOOLEAN HasSsse3;
+  BOOLEAN HasSse41;
+  BOOLEAN HasSse42;
+  BOOLEAN HasAvx;
+  BOOLEAN HasAvx2;
+  BOOLEAN HasApic;
 
   StartUs = PostGetTimeUs ();
 
@@ -239,14 +290,24 @@ PostExecCpu (
   CopyMem (&Vendor[8], &Ecx, 4);
   Vendor[12] = '\0';
 
-  for (Index = 0; Vendor[Index] != '\0'; Index++) {
-    VendorW[Index] = (CHAR16)Vendor[Index];
-  }
-  VendorW[Index] = L'\0';
+  PostAsciiToUnicode (Vendor, VendorW, 13);
   PostDisplayDetail (L"Vendor", VendorW);
 
   //
-  // CPUID leaf 1: Family, Model, Stepping, Logical CPUs
+  // CPUID leaf 0x80000002-0x80000004: Brand string (if supported)
+  //
+  ZeroMem (Brand, sizeof (Brand));
+  if (MaxLeaf >= 0x80000004) {
+    AsmCpuid (0x80000002, (UINT32 *)&Brand[0],  (UINT32 *)&Brand[4],  (UINT32 *)&Brand[8],  (UINT32 *)&Brand[12]);
+    AsmCpuid (0x80000003, (UINT32 *)&Brand[16], (UINT32 *)&Brand[20], (UINT32 *)&Brand[24], (UINT32 *)&Brand[28]);
+    AsmCpuid (0x80000004, (UINT32 *)&Brand[32], (UINT32 *)&Brand[36], (UINT32 *)&Brand[40], (UINT32 *)&Brand[44]);
+    Brand[47] = '\0';
+    PostAsciiToUnicode (Brand, BrandW, 48);
+    PostDisplayDetail (L"Brand", BrandW);
+  }
+
+  //
+  // CPUID leaf 1: Family, Model, Stepping, Logical CPUs, Features
   //
   AsmCpuid (1, &Eax, &Ebx, &Ecx, &Edx);
 
@@ -273,8 +334,69 @@ PostExecCpu (
   if (LogicalCpus == 0) {
     LogicalCpus = 1;
   }
-
   PostDisplayDetailInt (L"Logical CPUs", LogicalCpus);
+
+  //
+  // Brand index from EAX[31:24] (leaf 1)
+  //
+  BrandIndex = (Eax >> 24) & 0xFF;
+  if (BrandIndex > 0) {
+    PostDisplayDetailInt (L"Brand Index", BrandIndex);
+  }
+
+  //
+  // Feature detection from ECX and EDX of leaf 1.
+  //
+  HasApic   = (Edx >> 9) & 1;
+  HasSse    = (Edx >> 25) & 1;
+  HasSse2   = (Edx >> 26) & 1;
+  HasSse3   = (Ecx >> 0) & 1;
+  HasSsse3  = (Ecx >> 9) & 1;
+  HasSse41  = (Ecx >> 19) & 1;
+  HasSse42  = (Ecx >> 20) & 1;
+  HasAvx    = (Ecx >> 28) & 1;
+  HasNx     = (Edx >> 11) & 1;
+
+  PostDisplayDetail (L"APIC",         HasApic   ? L"YES" : L"NO");
+  PostDisplayDetail (L"SSE",          HasSse    ? L"YES" : L"NO");
+  PostDisplayDetail (L"SSE2",         HasSse2   ? L"YES" : L"NO");
+  PostDisplayDetail (L"SSE3",         HasSse3   ? L"YES" : L"NO");
+  PostDisplayDetail (L"SSSE3",        HasSsse3  ? L"YES" : L"NO");
+  PostDisplayDetail (L"SSE4.1",       HasSse41  ? L"YES" : L"NO");
+  PostDisplayDetail (L"SSE4.2",       HasSse42  ? L"YES" : L"NO");
+  PostDisplayDetail (L"AVX",          HasAvx    ? L"YES" : L"NO");
+  PostDisplayDetail (L"NX (Execute Disable)", HasNx ? L"YES" : L"NO");
+
+  //
+  // CPUID leaf 0x80000001: Long mode support
+  //
+  HasLongMode = FALSE;
+  if (MaxLeaf >= 0x80000001) {
+    AsmCpuid (0x80000001, NULL, NULL, NULL, &Edx);
+    HasLongMode = (Edx >> 29) & 1;
+    PostDisplayDetail (L"Long Mode (64-bit)", HasLongMode ? L"YES" : L"NO");
+  }
+
+  //
+  // CPUID leaf 7: AVX2 support
+  //
+  HasAvx2 = FALSE;
+  if (MaxLeaf >= 7) {
+    AsmCpuidEx (7, 0, NULL, &Ebx, NULL, NULL);
+    HasAvx2 = (Ebx >> 5) & 1;
+    PostDisplayDetail (L"AVX2", HasAvx2 ? L"YES" : L"NO");
+  }
+
+  //
+  // Build summary detail string.
+  //
+  UnicodeSPrint (
+    Detail, sizeof (Detail),
+    L"%a, Family %u Model %u Stepping %u, %u logical CPUs",
+    Vendor, Family, Model, Stepping, LogicalCpus
+    );
+  CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
+  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
 
   Record->Stage      = PostStageCpu;
   Record->Result     = PostResultPass;
@@ -286,7 +408,7 @@ PostExecCpu (
 /**
   Execute the MEMORY stage.
 
-  Uses GetMemoryMap() to inspect installed and available memory.
+  Analyzes the EFI memory map with typed breakdown.
 
   @param[out] Record  Stage record to fill.
 
@@ -306,25 +428,31 @@ PostExecMemory (
   UINT32                  DescriptorVersion;
   EFI_MEMORY_DESCRIPTOR   *Map;
   UINTN                   TotalPages;
+  UINTN                   UsablePages;
+  UINTN                   ReservedPages;
+  UINTN                   AcpiReclaimPages;
+  UINTN                   AcpiNvsPages;
+  UINTN                   RuntimePages;
+  UINTN                   MmioPages;
+  UINTN                   LoaderPages;
+  UINTN                   BspPages;
   UINTN                   DescriptorCount;
   UINTN                   Index;
+  CHAR16                  Buf[32];
 
   StartUs = PostGetTimeUs ();
 
   PostDisplayDetail (L"Inspecting memory map", L"...");
 
   //
-  // First call to determine buffer size
+  // First call to determine buffer size.
   //
   MapSize  = 0;
   Map      = NULL;
   Status   = gBS->GetMemoryMap (&MapSize, Map, &MapKey, &DescriptorSize, &DescriptorVersion);
 
   if (Status == EFI_BUFFER_TOO_SMALL) {
-    //
-    // Allocate buffer and retry
-    //
-    MapSize += EFI_SIZE_TO_PAGES (DescriptorSize) * DescriptorSize;
+    MapSize += EFI_SIZE_TO_PAGES (DescriptorSize) * DescriptorSize + 16;
     Status = gBS->AllocatePool (EfiBootServicesData, MapSize, (VOID **)&Map);
     if (EFI_ERROR (Status)) {
       PostDisplayDetail (L"Memory Map", L"ALLOC FAILED");
@@ -351,20 +479,82 @@ PostExecMemory (
   }
 
   //
-  // Walk the memory map to sum installed pages
+  // Walk the memory map with typed breakdown.
   //
   TotalPages      = 0;
+  UsablePages     = 0;
+  ReservedPages   = 0;
+  AcpiReclaimPages= 0;
+  AcpiNvsPages    = 0;
+  RuntimePages    = 0;
+  MmioPages       = 0;
+  LoaderPages     = 0;
+  BspPages        = 0;
   DescriptorCount = 0;
-  if (Map != NULL) {
+
+  if (Map != NULL && DescriptorSize >= sizeof (EFI_MEMORY_DESCRIPTOR)) {
     for (Index = 0; Index < (MapSize / DescriptorSize); Index++) {
       EFI_MEMORY_DESCRIPTOR *Desc = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + (Index * DescriptorSize));
       TotalPages += Desc->NumberOfPages;
       DescriptorCount++;
+
+      switch (Desc->Type) {
+        case EfiConventionalMemory:
+          UsablePages += Desc->NumberOfPages;
+          break;
+        case EfiReservedMemoryType:
+        case EfiMemoryMappedIO:
+        case EfiMemoryMappedIOPortSpace:
+          ReservedPages += Desc->NumberOfPages;
+          break;
+        case EfiACPIReclaimMemory:
+          AcpiReclaimPages += Desc->NumberOfPages;
+          break;
+        case EfiACPIMemoryNVS:
+          AcpiNvsPages += Desc->NumberOfPages;
+          break;
+        case EfiRuntimeServicesCode:
+        case EfiRuntimeServicesData:
+          RuntimePages += Desc->NumberOfPages;
+          break;
+        case EfiLoaderCode:
+        case EfiLoaderData:
+          LoaderPages += Desc->NumberOfPages;
+          break;
+        case EfiBootServicesCode:
+        case EfiBootServicesData:
+          BspPages += Desc->NumberOfPages;
+          break;
+        case EfiPalCode:
+          MmioPages += Desc->NumberOfPages;
+          break;
+        default:
+          ReservedPages += Desc->NumberOfPages;
+          break;
+      }
     }
   }
 
   PostDisplayDetailInt (L"Total Memory (MB)", TotalPages * EFI_PAGE_SIZE / 1024 / 1024);
-  PostDisplayDetailInt (L"Memory Descriptors", DescriptorCount);
+  PostDisplayDetailInt (L"Usable Memory (MB)", UsablePages * EFI_PAGE_SIZE / 1024 / 1024);
+  PostDisplayDetailInt (L"Reserved (MB)", ReservedPages * EFI_PAGE_SIZE / 1024 / 1024);
+  PostDisplayDetailInt (L"ACPI Reclaim (KB)", AcpiReclaimPages * EFI_PAGE_SIZE / 1024);
+  PostDisplayDetailInt (L"ACPI NVS (KB)", AcpiNvsPages * EFI_PAGE_SIZE / 1024);
+  PostDisplayDetailInt (L"Runtime (KB)", RuntimePages * EFI_PAGE_SIZE / 1024);
+  PostDisplayDetailInt (L"Loader (KB)", LoaderPages * EFI_PAGE_SIZE / 1024);
+  PostDisplayDetailInt (L"Boot Services (KB)", BspPages * EFI_PAGE_SIZE / 1024);
+  PostDisplayDetailInt (L"Descriptors", DescriptorCount);
+  PostDisplayDetailInt (L"Descriptor Size", DescriptorSize);
+  PostDisplayDetailInt (L"Map Key", MapKey);
+
+  UnicodeSPrint (
+    Buf, sizeof (Buf),
+    L"%lu MB total, %lu MB usable",
+    TotalPages * EFI_PAGE_SIZE / 1024 / 1024,
+    UsablePages * EFI_PAGE_SIZE / 1024 / 1024
+    );
+  CopyMem (Record->Detail, Buf, sizeof (Record->Detail) - sizeof (CHAR16));
+  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
 
   if (Map != NULL) {
     gBS->FreePool (Map);
@@ -380,9 +570,7 @@ PostExecMemory (
 /**
   Execute the PLATFORM stage.
 
-  Checks for SMBIOS and ACPI tables, then extracts key SMBIOS data:
-  BIOS info (Type 0), System info (Type 1), Processor info (Type 4),
-  and Memory info (Type 17).
+  Checks for SMBIOS and ACPI tables, extracts system information.
 
   @param[out] Record  Stage record to fill.
 
@@ -400,10 +588,10 @@ PostExecPlatform (
   BOOLEAN      FoundSmbios;
   BOOLEAN      FoundAcpi;
   VOID         *SmbiosTable;
-  SMBIOS_TABLE *Smbios;
+  SMBIOS_TABLE_ENTRY_POINT *Smbios;
   SMBIOS_STRUCTURE *Hdr;
   UINT8        *StrPtr;
-  CHAR16       Buf[64];
+  CHAR16       Buf[32];
 
   StartUs     = PostGetTimeUs ();
   Result      = PostResultPass;
@@ -428,27 +616,16 @@ PostExecPlatform (
       FoundSmbios = TRUE;
       SmbiosTable = gST->ConfigurationTable[Index].VendorTable;
     }
-
     if (CompareGuid (&gST->ConfigurationTable[Index].VendorGuid, &mAcpiTableGuid)) {
       FoundAcpi = TRUE;
     }
   }
 
-  if (FoundSmbios) {
-    PostDisplayDetail (L"SMBIOS", L"FOUND");
-    Smbios = (SMBIOS_TABLE *)SmbiosTable;
-  } else {
-    PostDisplayDetail (L"SMBIOS", L"NOT FOUND");
-    Result = PostResultWarning;
-  }
+  PostDisplayDetail (L"SMBIOS", FoundSmbios ? L"PRESENT" : L"NOT FOUND");
+  PostDisplayDetail (L"ACPI", FoundAcpi ? L"PRESENT" : L"NOT FOUND");
 
-  if (FoundAcpi) {
-    PostDisplayDetail (L"ACPI", L"FOUND");
-  } else {
-    PostDisplayDetail (L"ACPI", L"NOT FOUND");
-    if (Result == PostResultPass) {
-      Result = PostResultWarning;
-    }
+  if (!FoundSmbios || !FoundAcpi) {
+    Result = PostResultWarning;
   }
 
   //
@@ -456,47 +633,42 @@ PostExecPlatform (
   //
   if (Smbios != NULL && Smbios->EntryPointLength > 0 &&
       Smbios->TableAddress != 0 && Smbios->TableLength > 0) {
-    //
-    // Walk SMBIOS structures to find Type 0 (BIOS), Type 1 (System),
-    // Type 4 (Processor), Type 17 (Memory Device).
-    //
     Hdr = (SMBIOS_STRUCTURE *)(UINTN)(Smbios->TableAddress);
     if (Hdr != NULL) {
       BOOLEAN FoundBios = FALSE;
       BOOLEAN FoundSys  = FALSE;
-      BOOLEAN FoundCpu  = FALSE;
-      BOOLEAN FoundMem  = FALSE;
       UINT8   *TableEnd;
 
       TableEnd = (UINT8 *)(UINTN)(Smbios->TableAddress) + Smbios->TableLength;
 
       while (Hdr->Type != 127 && (UINT8 *)Hdr < TableEnd) {
-        //
-        // Get pointer to string area (immediately after formatted portion).
-        //
         StrPtr = (UINT8 *)Hdr + Hdr->Length;
+
+        //
+        // Validate structure fits within the table.
+        //
+        if ((UINT8 *)Hdr + Hdr->Length > TableEnd) {
+          break;
+        }
 
         switch (Hdr->Type) {
           case 0: {
-            //
-            // BIOS Information (Type 0)
-            //
             SMBIOS_TABLE_TYPE0 *Bios = (SMBIOS_TABLE_TYPE0 *)Hdr;
             PostDisplayDetailInt (L"BIOS Size", (Bios->BiosSize + 1) * 64);
             if (PostSmbiosGetString (StrPtr, Bios->Vendor, Buf, ARRAY_SIZE (Buf))) {
               PostDisplayDetail (L"BIOS Vendor", Buf);
             }
-            if (PostSmbiosGetString (StrPtr, Bios->Version, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Bios->BiosVersion, Buf, ARRAY_SIZE (Buf))) {
               PostDisplayDetail (L"BIOS Version", Buf);
+            }
+            if (PostSmbiosGetString (StrPtr, Bios->BiosReleaseDate, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"BIOS Release", Buf);
             }
             FoundBios = TRUE;
             break;
           }
 
           case 1: {
-            //
-            // System Information (Type 1)
-            //
             SMBIOS_TABLE_TYPE1 *Sys = (SMBIOS_TABLE_TYPE1 *)Hdr;
             if (PostSmbiosGetString (StrPtr, Sys->Manufacturer, Buf, ARRAY_SIZE (Buf))) {
               PostDisplayDetail (L"Manufacturer", Buf);
@@ -504,30 +676,54 @@ PostExecPlatform (
             if (PostSmbiosGetString (StrPtr, Sys->ProductName, Buf, ARRAY_SIZE (Buf))) {
               PostDisplayDetail (L"Product Name", Buf);
             }
+            if (PostSmbiosGetString (StrPtr, Sys->Version, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"System Version", Buf);
+            }
+            if (PostSmbiosGetString (StrPtr, Sys->SerialNumber, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"Serial Number", Buf);
+            }
+            //
+            // UUID display.
+            //
+            {
+              UINT32 *Uuid32 = (UINT32 *)&Sys->Uuid;
+              UnicodeSPrint (
+                Buf, sizeof (Buf),
+                L"%08X-%04X-%04X-%04X-%04X%08X",
+                Uuid32[0], Uuid32[1], Uuid32[2],
+                (Uuid32[3] >> 16) & 0xFFFF, Uuid32[3] & 0xFFFF,
+                Uuid32[4]
+                );
+              PostDisplayDetail (L"UUID", Buf);
+            }
             FoundSys = TRUE;
             break;
           }
 
+          case 2: {
+            SMBIOS_TABLE_TYPE2 *Board = (SMBIOS_TABLE_TYPE2 *)Hdr;
+            if (PostSmbiosGetString (StrPtr, Board->Manufacturer, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"Board Manufacturer", Buf);
+            }
+            if (PostSmbiosGetString (StrPtr, Board->ProductName, Buf, ARRAY_SIZE (Buf))) {
+              PostDisplayDetail (L"Board Product", Buf);
+            }
+            break;
+          }
+
           case 4: {
-            //
-            // Processor Information (Type 4)
-            //
             SMBIOS_TABLE_TYPE4 *Proc = (SMBIOS_TABLE_TYPE4 *)Hdr;
             if (PostSmbiosGetString (StrPtr, Proc->ProcessorVersion, Buf, ARRAY_SIZE (Buf))) {
-              PostDisplayDetail (L"CPU Model", Buf);
+              PostDisplayDetail (L"SMBIOS CPU", Buf);
             }
             if (Proc->CurrentSpeed > 0) {
               PostDisplayDetailInt (L"CPU Speed (MHz)", Proc->CurrentSpeed);
             }
             PostDisplayDetailInt (L"CPU Cores", Proc->CoreCount);
-            FoundCpu = TRUE;
             break;
           }
 
           case 17: {
-            //
-            // Memory Device (Type 17)
-            //
             SMBIOS_TABLE_TYPE17 *Mem = (SMBIOS_TABLE_TYPE17 *)Hdr;
             if (Mem->Size > 0 && Mem->Size != 0x7FFF) {
               if (Mem->Size == 0xFFFF) {
@@ -542,7 +738,6 @@ PostExecPlatform (
             if (PostSmbiosGetString (StrPtr, Mem->DeviceLocator, Buf, ARRAY_SIZE (Buf))) {
               PostDisplayDetail (L"Memory Locator", Buf);
             }
-            FoundMem = TRUE;
             break;
           }
 
@@ -553,22 +748,15 @@ PostExecPlatform (
         //
         // Advance to next structure (skip strings).
         //
-        while (*StrPtr != 0 || *(StrPtr + 1) != 0) {
+        while (StrPtr < TableEnd && (*StrPtr != 0 || *(StrPtr + 1) != 0)) {
           StrPtr++;
         }
-        StrPtr += 2;
-        Hdr = (SMBIOS_STRUCTURE *)StrPtr;
-
-        //
-        // Sanity check: don't walk past the table.
-        //
-        if ((UINT8 *)Hdr >= TableEnd) {
+        if (StrPtr + 2 < TableEnd) {
+          StrPtr += 2;
+        } else {
           break;
         }
-      }
-
-      if (!FoundSys && !FoundBios) {
-        PostDisplayDetail (L"SMBIOS Data", L"Empty");
+        Hdr = (SMBIOS_STRUCTURE *)StrPtr;
       }
     }
   }
@@ -583,7 +771,7 @@ PostExecPlatform (
 /**
   Execute the PCI stage.
 
-  Attempts to locate PCI Root Bridge IO and enumerate devices.
+  Enumerates PCI devices with class code, subclass, prog IF detection.
 
   @param[out] Record  Stage record to fill.
 
@@ -604,15 +792,18 @@ PostExecPci (
   UINTN                     Function;
   UINT16                    VendorId;
   UINT16                    DeviceId;
+  UINT8                     ClassCode;
+  UINT8                     SubClass;
+  UINT8                     ProgIf;
+  UINT8                     HeaderType;
   UINTN                     DeviceCount;
+  UINTN                     BridgeCount;
+  CHAR16                    Detail[80];
 
   StartUs = PostGetTimeUs ();
 
   PostDisplayDetail (L"Enumerating PCI devices", L"...");
 
-  //
-  // Locate PCI Root Bridge IO protocol
-  //
   Status = gBS->LocateProtocol (
                   &gEfiPciRootBridgeIoProtocolGuid,
                   NULL,
@@ -630,10 +821,8 @@ PostExecPci (
 
   PostDisplayDetail (L"PCI Root Bridge", L"FOUND");
 
-  //
-  // Enumerate PCI devices using configuration space access
-  //
-  DeviceCount = 0;
+  DeviceCount  = 0;
+  BridgeCount  = 0;
 
   for (Segment = 0; Segment < 1; Segment++) {
     for (Bus = 0; Bus < 256; Bus++) {
@@ -655,6 +844,9 @@ PostExecPci (
             continue;
           }
 
+          //
+          // Read Device ID.
+          //
           DeviceId = 0xFFFF;
           PciRootBridge->Pci.Read (
                               PciRootBridge,
@@ -664,28 +856,55 @@ PostExecPci (
                               &DeviceId
                               );
 
-          if (DeviceCount < 4) {
-            CHAR16  Detail[64];
+          //
+          // Read Class Code, Subclass, Prog IF.
+          //
+          ClassCode = 0;
+          SubClass  = 0;
+          ProgIf    = 0;
+          PciRootBridge->Pci.Read (
+                              PciRootBridge,
+                              EfiPciWidthUint8,
+                              (Bus << 20) | (Device << 15) | (Function << 12) | 0x0A,
+                              1,
+                              &ClassCode
+                              );
+          PciRootBridge->Pci.Read (
+                              PciRootBridge,
+                              EfiPciWidthUint8,
+                              (Bus << 20) | (Device << 15) | (Function << 12) | 0x0B,
+                              1,
+                              &SubClass
+                              );
+          PciRootBridge->Pci.Read (
+                              PciRootBridge,
+                              EfiPciWidthUint8,
+                              (Bus << 20) | (Device << 15) | (Function << 12) | 0x0C,
+                              1,
+                              &ProgIf
+                              );
+
+          //
+          // Display device info.
+          //
+          if (DeviceCount < 12) {
             UnicodeSPrint (
-              Detail,
-              sizeof (Detail),
-              L"B%02x D%02x F%02x: %04x:%04x",
-              Bus,
-              Device,
-              Function,
-              VendorId,
-              DeviceId
+              Detail, sizeof (Detail),
+              L"%02X:%02X.%X %02X:%02X [%02X%02X%02X]",
+              Bus, Device, Function,
+              VendorId, DeviceId,
+              ClassCode, SubClass, ProgIf
               );
             PostDisplayDetail (L"  Device", Detail);
           }
 
           DeviceCount++;
 
+          //
+          // Check header type for multi-function and bridge detection.
+          //
+          HeaderType = 0;
           if (Function == 0) {
-            //
-            // Check header type to determine if multi-function
-            //
-            UINT8  HeaderType;
             PciRootBridge->Pci.Read (
                                 PciRootBridge,
                                 EfiPciWidthUint8,
@@ -697,12 +916,28 @@ PostExecPci (
               break;
             }
           }
+
+          //
+          // Detect PCI-to-PCI bridge (Class 0x04, SubClass 0x00 or 0x01).
+          //
+          if (ClassCode == 0x06 && SubClass == 0x04) {
+            BridgeCount++;
+          }
         }
       }
     }
   }
 
-  PostDisplayDetailInt (L"PCI Devices Found", DeviceCount);
+  PostDisplayDetailInt (L"PCI Devices", DeviceCount);
+  PostDisplayDetailInt (L"PCI Bridges", BridgeCount);
+
+  UnicodeSPrint (
+    Detail, sizeof (Detail),
+    L"%lu devices, %lu bridges",
+    DeviceCount, BridgeCount
+    );
+  CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
+  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
 
   Record->Stage      = PostStagePci;
   Record->Result     = (DeviceCount > 0) ? PostResultPass : PostResultWarning;
@@ -714,7 +949,7 @@ PostExecPci (
 /**
   Execute the STORAGE stage.
 
-  Locates Block I/O protocols and counts storage devices.
+  Detects block I/O devices with media information.
 
   @param[out] Record  Stage record to fill.
 
@@ -733,14 +968,14 @@ PostExecStorage (
   EFI_HANDLE            *HandleBuffer;
   UINTN                 Index;
   UINTN                 DeviceCount;
+  UINTN                 PresentCount;
+  CHAR16                    Detail[80];
+  CHAR16                    SizeStr[32];
 
   StartUs = PostGetTimeUs ();
 
   PostDisplayDetail (L"Detecting storage devices", L"...");
 
-  //
-  // Find all handles that support Block I/O
-  //
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
                   &gEfiBlockIoProtocolGuid,
@@ -761,7 +996,9 @@ PostExecStorage (
     return EFI_SUCCESS;
   }
 
-  DeviceCount = 0;
+  DeviceCount  = 0;
+  PresentCount = 0;
+
   for (Index = 0; Index < HandleCount; Index++) {
     Status = gBS->HandleProtocol (
                     HandleBuffer[Index],
@@ -769,19 +1006,49 @@ PostExecStorage (
                     (VOID **)&BlockIo
                     );
 
-    if (!EFI_ERROR (Status) && BlockIo != NULL) {
-      if (BlockIo->Media != NULL && BlockIo->Media->MediaPresent) {
-        DeviceCount++;
+    if (!EFI_ERROR (Status) && BlockIo != NULL && BlockIo->Media != NULL) {
+      DeviceCount++;
+
+      if (BlockIo->Media->MediaPresent) {
+        PresentCount++;
+
+        if (DeviceCount <= 4) {
+          UINT64 MediaSize = 0;
+          if (BlockIo->Media->LastBlock > 0 && BlockIo->Media->BlockSize > 0) {
+            MediaSize = (BlockIo->Media->LastBlock + 1) * BlockIo->Media->BlockSize;
+          }
+
+          if (MediaSize >= 1073741824ULL) {
+            UnicodeSPrint (SizeStr, sizeof (SizeStr), L"%lu GB", MediaSize / 1073741824ULL);
+          } else if (MediaSize >= 1048576ULL) {
+            UnicodeSPrint (SizeStr, sizeof (SizeStr), L"%lu MB", MediaSize / 1048576ULL);
+          } else {
+            UnicodeSPrint (SizeStr, sizeof (SizeStr), L"%lu bytes", MediaSize);
+          }
+
+          UnicodeSPrint (
+            Detail, sizeof (Detail),
+            L"%lu: %s, %s bytes/block, %s, %s%s",
+            DeviceCount,
+            SizeStr,
+            BlockIo->Media->BlockSize,
+            BlockIo->Media->RemovableMedia ? L"Removable" : L"Fixed",
+            BlockIo->Media->ReadOnly ? L"RO" : L"RW",
+            BlockIo->Media->LogicalPartition ? L", Partition" : L""
+            );
+          PostDisplayDetail (L"  Device", Detail);
+        }
       }
     }
   }
 
   PostDisplayDetailInt (L"Block I/O Devices", DeviceCount);
+  PostDisplayDetailInt (L"Media Present", PresentCount);
 
   gBS->FreePool (HandleBuffer);
 
   Record->Stage      = PostStageStorage;
-  Record->Result     = (DeviceCount > 0) ? PostResultPass : PostResultUnavailable;
+  Record->Result     = (PresentCount > 0) ? PostResultPass : PostResultUnavailable;
   Record->StatusCode = EFI_SUCCESS;
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
@@ -790,7 +1057,7 @@ PostExecStorage (
 /**
   Execute the DISPLAY stage.
 
-  Locates Graphics Output Protocol and reports display information.
+  Detects GOP with resolution, pixel format, mode information.
 
   @param[out] Record  Stage record to fill.
 
@@ -806,6 +1073,7 @@ PostExecDisplay (
   EFI_STATUS                  Status;
   EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop;
   CHAR16                      ResStr[32];
+  CHAR16                      Detail[80];
 
   StartUs = PostGetTimeUs ();
 
@@ -830,14 +1098,46 @@ PostExecDisplay (
 
   if (Gop->Mode != NULL) {
     UnicodeSPrint (
-      ResStr,
-      sizeof (ResStr),
+      ResStr, sizeof (ResStr),
       L"%ux%u",
       Gop->Mode->Info->HorizontalResolution,
       Gop->Mode->Info->VerticalResolution
       );
     PostDisplayDetail (L"Resolution", ResStr);
-    PostDisplayDetailInt (L"Frame Buffer", Gop->Mode->FrameBufferBase);
+    PostDisplayDetailInt (L"Current Mode", Gop->Mode->Mode);
+    PostDisplayDetailInt (L"Max Mode", Gop->Mode->MaxMode);
+    PostDisplayDetailInt (L"Frame Buffer Base", Gop->Mode->FrameBufferBase);
+
+    //
+    // Pixel format.
+    //
+    switch (Gop->Mode->Info->PixelFormat) {
+      case PixelRedGreenBlueReserved8BitPerColor:
+        PostDisplayDetail (L"Pixel Format", L"RGB888");
+        break;
+      case PixelBlueGreenRedReserved8BitPerColor:
+        PostDisplayDetail (L"Pixel Format", L"BGRx8888");
+        break;
+      case PixelBitMask:
+        PostDisplayDetail (L"Pixel Format", L"BitMask");
+        break;
+      case PixelBltOnly:
+        PostDisplayDetail (L"Pixel Format", L"BltOnly");
+        break;
+      default:
+        PostDisplayDetail (L"Pixel Format", L"Unknown");
+        break;
+    }
+
+    UnicodeSPrint (
+      Detail, sizeof (Detail),
+      L"%ux%u, %u modes",
+      Gop->Mode->Info->HorizontalResolution,
+      Gop->Mode->Info->VerticalResolution,
+      Gop->Mode->MaxMode
+      );
+    CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
+    Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
   }
 
   Record->Stage      = PostStageDisplay;
@@ -850,7 +1150,7 @@ PostExecDisplay (
 /**
   Execute the INPUT stage.
 
-  Detects Simple Pointer and Absolute Pointer protocols.
+  Detects keyboard, simple pointer, and absolute pointer.
 
   @param[out] Record  Stage record to fill.
 
@@ -864,50 +1164,72 @@ PostExecInput (
 {
   UINT64  StartUs;
   EFI_STATUS  Status;
+  EFI_SIMPLE_TEXT_INPUT_PROTOCOL *TextIn;
   EFI_SIMPLE_POINTER_PROTOCOL *SimplePtr;
   EFI_ABSOLUTE_POINTER_PROTOCOL *AbsPtr;
+  UINTN   DeviceCount;
+  CHAR16  Detail[64];
 
   StartUs = PostGetTimeUs ();
 
   PostDisplayDetail (L"Detecting input devices", L"...");
 
+  TextIn   = NULL;
   SimplePtr = NULL;
   AbsPtr    = NULL;
+  DeviceCount = 0;
 
+  //
+  // Keyboard (Simple Text Input)
+  //
+  Status = gBS->LocateProtocol (
+                  &mEfiSimpleTextInputProtocolGuid,
+                  NULL,
+                  (VOID **)&TextIn
+                  );
+  if (!EFI_ERROR (Status) && TextIn != NULL) {
+    PostDisplayDetail (L"Keyboard", L"PRESENT");
+    DeviceCount++;
+  } else {
+    PostDisplayDetail (L"Keyboard", L"NOT FOUND");
+  }
+
+  //
+  // Simple Pointer
+  //
   Status = gBS->LocateProtocol (
                   &gEfiSimplePointerProtocolGuid,
                   NULL,
                   (VOID **)&SimplePtr
                   );
-
   if (!EFI_ERROR (Status) && SimplePtr != NULL) {
-    PostDisplayDetail (L"Simple Pointer", L"FOUND");
+    PostDisplayDetail (L"Simple Pointer", L"PRESENT");
+    DeviceCount++;
   } else {
     PostDisplayDetail (L"Simple Pointer", L"NOT FOUND");
   }
 
+  //
+  // Absolute Pointer
+  //
   Status = gBS->LocateProtocol (
                   &gEfiAbsolutePointerProtocolGuid,
                   NULL,
                   (VOID **)&AbsPtr
                   );
-
   if (!EFI_ERROR (Status) && AbsPtr != NULL) {
-    PostDisplayDetail (L"Absolute Pointer", L"FOUND");
+    PostDisplayDetail (L"Absolute Pointer", L"PRESENT");
+    DeviceCount++;
   } else {
     PostDisplayDetail (L"Absolute Pointer", L"NOT FOUND");
   }
 
-  if (SimplePtr == NULL && AbsPtr == NULL) {
-    Record->Stage      = PostStageInput;
-    Record->Result     = PostResultUnavailable;
-    Record->StatusCode = EFI_NOT_FOUND;
-    Record->DurationUs = PostGetTimeUs () - StartUs;
-    return EFI_SUCCESS;
-  }
+  UnicodeSPrint (Detail, sizeof (Detail), L"%lu input devices found", DeviceCount);
+  CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
+  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
 
   Record->Stage      = PostStageInput;
-  Record->Result     = PostResultPass;
+  Record->Result     = (DeviceCount > 0) ? PostResultPass : PostResultUnavailable;
   Record->StatusCode = EFI_SUCCESS;
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
@@ -917,7 +1239,6 @@ PostExecInput (
   Execute the BOOT stage.
 
   Inspects BootOrder and Boot#### variables for diagnostic purposes.
-  Does not modify any boot variables.
 
   @param[out] Record  Stage record to fill.
 
@@ -935,11 +1256,14 @@ PostExecBoot (
   UINT16              *BootOrder;
   UINTN               BootCount;
   UINTN               Index;
+  UINTN               ValidCount;
+  UINTN               InvalidCount;
   CHAR16              VarName[16];
   EFI_GUID            EfiGlobalVariable = EFI_GLOBAL_VARIABLE;
   UINT8               *BootOption;
   UINTN               OptionSize;
-  CHAR16              Detail[64];
+  CHAR16              Detail[80];
+  CHAR16              DescBuf[64];
 
   StartUs = PostGetTimeUs ();
 
@@ -948,7 +1272,7 @@ PostExecBoot (
   //
   // Read BootOrder
   //
-  VarSize  = 0;
+  VarSize   = 0;
   BootOrder = NULL;
   Status = gRT->GetVariable (
                   L"BootOrder",
@@ -987,13 +1311,29 @@ PostExecBoot (
     return EFI_SUCCESS;
   }
 
-  BootCount = VarSize / sizeof (UINT16);
+  BootCount  = VarSize / sizeof (UINT16);
+  ValidCount = 0;
+  InvalidCount = 0;
+
+  //
+  // Display BootOrder.
+  //
+  {
+    CHAR16  OrderStr[64];
+    UINTN   Pos = 0;
+    for (Index = 0; Index < BootCount && Pos < 60; Index++) {
+      Pos += UnicodeSPrint (OrderStr + Pos, sizeof (OrderStr) - Pos * sizeof (CHAR16),
+        L"%s%04X", Index > 0 ? L"," : L"", BootOrder[Index]);
+    }
+    PostDisplayDetail (L"Boot Order", OrderStr);
+  }
+
   PostDisplayDetailInt (L"Boot Options", BootCount);
 
   //
-  // List first few boot options (read-only, diagnostic only)
+  // List and validate boot options (read-only).
   //
-  for (Index = 0; Index < BootCount && Index < 4; Index++) {
+  for (Index = 0; Index < BootCount && Index < 8; Index++) {
     UnicodeSPrint (VarName, sizeof (VarName), L"Boot%04X", BootOrder[Index]);
 
     OptionSize = 0;
@@ -1019,24 +1359,63 @@ PostExecBoot (
       }
     }
 
-    if (!EFI_ERROR (Status) && BootOption != NULL) {
+    if (!EFI_ERROR (Status) && BootOption != NULL && OptionSize >= 8) {
       //
-      // Boot option attribute is at offset 0, description starts at offset 8
+      // Extract description from BOOT#### variable.
+      // Format: UINT32 Attributes, UINT16 FilePathSize, ..., CHAR16 Description[]
       //
-      UINT32 Attributes;
-      CopyMem (&Attributes, BootOption, sizeof (UINT32));
+      UINT16  FilePathSize;
+      CopyMem (&FilePathSize, BootOption + 4, sizeof (UINT16));
 
-      UnicodeSPrint (
-        Detail,
-        sizeof (Detail),
-        L"%s: attr=%08x",
-        VarName,
-        Attributes
-        );
-      PostDisplayDetail (L"  Option", Detail);
+      if (8 + FilePathSize < OptionSize) {
+        //
+        // Description starts after attributes + filepathsize + filepath.
+        //
+        CHAR16 *Desc = (CHAR16 *)(BootOption + 8 + FilePathSize);
+        UINTN   DescMax = (OptionSize - 8 - FilePathSize) / sizeof (CHAR16);
+        UINTN   DescLen = 0;
+
+        while (DescLen < DescMax && Desc[DescLen] != L'\0') {
+          DescLen++;
+        }
+
+        if (DescLen > 0 && DescLen < 64) {
+          CopyMem (DescBuf, Desc, DescLen * sizeof (CHAR16));
+          DescBuf[DescLen] = L'\0';
+          UnicodeSPrint (Detail, sizeof (Detail), L"%s: %s", VarName, DescBuf);
+          PostDisplayDetail (L"  Option", Detail);
+          ValidCount++;
+        } else {
+          UnicodeSPrint (Detail, sizeof (Detail), L"%s: (empty)", VarName);
+          PostDisplayDetail (L"  Option", Detail);
+          InvalidCount++;
+        }
+      } else {
+        UnicodeSPrint (Detail, sizeof (Detail), L"%s: (corrupt)", VarName);
+        PostDisplayDetail (L"  Option", Detail);
+        InvalidCount++;
+      }
       gBS->FreePool (BootOption);
+    } else {
+      UnicodeSPrint (Detail, sizeof (Detail), L"%s: (invalid)", VarName);
+      PostDisplayDetail (L"  Option", Detail);
+      InvalidCount++;
+      if (BootOption != NULL) {
+        gBS->FreePool (BootOption);
+      }
     }
   }
+
+  PostDisplayDetailInt (L"Valid Entries", ValidCount);
+  PostDisplayDetailInt (L"Invalid Entries", InvalidCount);
+
+  UnicodeSPrint (
+    Detail, sizeof (Detail),
+    L"%lu valid, %lu invalid",
+    ValidCount, InvalidCount
+    );
+  CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
+  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
 
   gBS->FreePool (BootOrder);
 
@@ -1049,8 +1428,6 @@ PostExecBoot (
 
 /**
   Execute the POST COMPLETE stage.
-
-  Trivially completes the POST sequence.
 
   @param[out] Record  Stage record to fill.
 
@@ -1066,5 +1443,7 @@ PostExecComplete (
   Record->Result     = PostResultPass;
   Record->StatusCode = EFI_SUCCESS;
   Record->DurationUs = 0;
+  Record->PostCode   = WS_POST_CODE_COMPLETE;
+  CopyMem (Record->Detail, L"POST complete", sizeof (L"POST complete"));
   return EFI_SUCCESS;
 }
