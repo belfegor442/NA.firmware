@@ -72,8 +72,9 @@ typedef struct {
   @param[in] Context  The POST manager context to save.
 
   @retval EFI_SUCCESS            History saved successfully.
-  @retval EFI_INVALID_PARAMETER  Context is NULL.
-  @retval EFI_OUT_OF_RESOURCES   Failed to set NV variable.
+  @retval EFI_INVALID_PARAMETER  Context is NULL or contains invalid data.
+  @retval EFI_NOT_READY          Runtime services are unavailable.
+  @retval EFI_DEVICE_ERROR       NV variable write failed.
 **/
 EFI_STATUS
 EFIAPI
@@ -86,10 +87,12 @@ PostHistorySave (
 
   @param[out] Log  Pointer to receive the history log.
 
-  @retval EFI_SUCCESS          History loaded successfully.
+  @retval EFI_SUCCESS            History loaded successfully.
   @retval EFI_INVALID_PARAMETER  Log is NULL.
-  @retval EFI_NOT_FOUND        No history variable exists yet.
-  @retval EFI_OUT_OF_RESOURCES  Variable too large.
+  @retval EFI_NOT_FOUND          No history variable exists yet.
+  @retval EFI_BAD_BUFFER_SIZE    Variable size is invalid.
+  @retval EFI_COMPROMISED_DATA  Variable contents failed validation.
+  @retval EFI_NOT_READY          Runtime services are unavailable.
 **/
 EFI_STATUS
 EFIAPI
@@ -132,7 +135,9 @@ PostHistoryGetCount (
 /**
   Clear all history entries and delete the NV variable.
 
-  @retval EFI_SUCCESS  History cleared.
+  @retval EFI_SUCCESS       History cleared.
+  @retval EFI_NOT_READY     Runtime services are unavailable.
+  @retval EFI_DEVICE_ERROR  NV variable deletion failed.
 **/
 EFI_STATUS
 EFIAPI
