@@ -1,8 +1,7 @@
 /** @file
  *  POST Event System Implementation
  *
- *  Generates events during POST execution. Events decouple stages
- *  from presentation and logging systems.
+ *  Provides a small bounded event bus for POST consumers.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -10,18 +9,14 @@
  */
 
 #include <Uefi.h>
+#include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
-#include <Library/PrintLib.h>
 
 #include "PostEvents.h"
 
-/**
-  Convert an event type to a human-readable string.
+STATIC WS_POST_EVENT_HANDLER  mHandlers[WS_POST_EVENT_MAX_HANDLERS];
+STATIC UINTN                  mHandlerCount;
 
-  @param[in] Type  The event type.
-
-  @retval CONST CHAR16*  Name of the event type.
-**/
 CONST CHAR16 *
 PostEventTypeName (
   IN WS_POST_EVENT_TYPE Type
@@ -40,4 +35,94 @@ PostEventTypeName (
     case PostEventModeChanged:     return L"MODE_CHANGED";
     default:                       return L"UNKNOWN";
   }
+}
+
+EFI_STATUS
+EFIAPI
+PostEventRegisterHandler (
+  IN WS_POST_EVENT_HANDLER Handler
+  )
+{
+  UINTN Index;
+
+  if (Handler == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  for (Index = 0; Index < mHandlerCount; Index++) {
+    if (mHandlers[Index] == Handler) {
+      return EFI_ALREADY_STARTED;
+    }
+  }
+
+  if (mHandlerCount >= WS_POST_EVENT_MAX_HANDLERS) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  mHandlers[mHandlerCount++] = Handler;
+  return EFI_SUCCESS;
+}
+
+EFI_STATUS
+EFIAPI
+PostEventUnregisterHandler (
+  IN WS_POST_EVENT_HANDLER Handler
+  )
+{
+  UINTN Index;
+
+  if (Handler == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  for (Index = 0; Index < mHandlerCount; Index++) {
+    if (mHandlers[Index] == Handler) {
+      if (Index + 1 < mHandlerCount) {
+        CopyMem (
+          &mHandlers[Index],
+          &mHandlers[Index + 1],
+          (mHandlerCount - Index - 1) * sizeof (mHandlers[0])
+          );
+      }
+      mHandlerCount--;
+      mHandlers[mHandlerCount] = NULL;
+      return EFI_SUCCESS;
+    }
+  }
+
+  return EFI_NOT_FOUND;
+}
+
+EFI_STATUS
+EFIAPI
+PostEventEmit (
+  IN CONST WS_POST_EVENT *Event
+  )
+{
+  UINTN Index;
+  UINTN Count;
+
+  if (Event == NULL || Event->Type >= PostEventCount) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  // Snapshot the count so handlers may safely unregister themselves.
+  Count = mHandlerCount;
+  for (Index = 0; Index < Count; Index++) {
+    if (mHandlers[Index] != NULL) {
+      mHandlers[Index] (Event);
+    }
+  }
+
+  return EFI_SUCCESS;
+}
+
+VOID
+EFIAPI
+PostEventResetHandlers (
+  VOID
+  )
+{
+  ZeroMem (mHandlers, sizeof (mHandlers));
+  mHandlerCount = 0;
 }
