@@ -153,6 +153,8 @@ PostExecCpu (
   UINT32  Ecx;
   UINT32  Edx;
   CHAR8   Vendor[13];
+  CHAR16  VendorW[13];
+  UINT32  Index;
   UINT32  Family;
   UINT32  Model;
   UINT32  Stepping;
@@ -172,7 +174,11 @@ PostExecCpu (
   CopyMem (&Vendor[8], &Ecx, 4);
   Vendor[12] = '\0';
 
-  PostDisplayDetail (L"Vendor", (CONST CHAR16 *)Vendor);
+  for (Index = 0; Vendor[Index] != '\0'; Index++) {
+    VendorW[Index] = (CHAR16)Vendor[Index];
+  }
+  VendorW[Index] = L'\0';
+  PostDisplayDetail (L"Vendor", VendorW);
 
   //
   // CPUID leaf 1: Family, Model, Stepping, Logical CPUs

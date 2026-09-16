@@ -1205,7 +1205,11 @@
   # WS.firmware Custom Module
   #
   ../Firmware/Core/WSFirmwareCore.inf
-  ../Firmware/Core/WsPostTestApp.inf
+  ../Firmware/Core/WsmTimerLib.inf
+  ../Firmware/Core/WsPostTestApp.inf {
+    <LibraryClasses>
+      TimerLib|../Firmware/Core/WsmTimerLib.inf
+  }
   ../Tests/Unit/WsPostManagerTest.inf
 
   MdeModulePkg/Bus/Isa/Ps2MouseDxe/Ps2MouseDxe.inf

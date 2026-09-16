@@ -46,5 +46,8 @@
   gEfiSimplePointerProtocolGuid
   gEfiAbsolutePointerProtocolGuid
 
+[Guids]
+  gEfiSmbiosTableGuid
+
 [Depex]
   TRUE
