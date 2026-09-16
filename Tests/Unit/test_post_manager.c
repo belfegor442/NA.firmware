@@ -24,6 +24,7 @@
 #include "../../Firmware/POST/PostStages.c"
 #include "../../Firmware/POST/PostDisplay.c"
 #include "../../Firmware/POST/PostBootPolicy.c"
+#include "../../Firmware/POST/PostHistory.c"
 
 STATIC UINTN  mTestPass = 0;
 STATIC UINTN  mTestFail = 0;

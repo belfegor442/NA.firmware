@@ -16,6 +16,7 @@
 #include <Library/BaseMemoryLib.h>
 
 #include "../POST/WsPostManager.h"
+#include "../POST/PostHistory.h"
 
 ///
 /// Test counters.
@@ -267,6 +268,90 @@ TestTiming (
 }
 
 /**
+  Test: POST History log operations.
+**/
+STATIC
+VOID
+TestHistory (
+  VOID
+  )
+{
+  EFI_STATUS              Status;
+  WS_POST_MANAGER_CONTEXT Context;
+  WS_POST_HISTORY_LOG     Log;
+  WS_POST_HISTORY_ENTRY   Entry;
+  UINT32                  Count;
+
+  //
+  // Load existing history (may or may not exist).
+  //
+  Status = PostHistoryLoad (&Log);
+  TestResult (
+    !EFI_ERROR (Status) || Status == EFI_NOT_FOUND,
+    L"History: Load returns SUCCESS or NOT_FOUND"
+    );
+
+  //
+  // Get count (may be 0 if no history yet).
+  //
+  Status = PostHistoryGetCount (&Count);
+  TestResult (
+    !EFI_ERROR (Status) || Status == EFI_NOT_FOUND,
+    L"History: GetCount returns SUCCESS or NOT_FOUND"
+    );
+
+  //
+  // Save current POST context to history.
+  //
+  Status = WsPostManagerGetContext (&Context);
+  if (!EFI_ERROR (Status)) {
+    Status = PostHistorySave (&Context);
+    TestResult (!EFI_ERROR (Status), L"History: Save succeeds");
+
+    //
+    // After save, count should be >= 1.
+    //
+    Status = PostHistoryGetCount (&Count);
+    TestResult (!EFI_ERROR (Status), L"History: GetCount after save succeeds");
+    TestResult (Count >= 1, L"History: Count >= 1 after save");
+
+    //
+    // Retrieve most recent entry (index 0).
+    //
+    Status = PostHistoryGetEntry (0, &Entry);
+    TestResult (!EFI_ERROR (Status), L"History: GetEntry(0) succeeds");
+    TestResult (
+      Entry.StageCount == 11,
+      L"History: Entry StageCount = 11"
+      );
+    TestResult (
+      Entry.OverallResult == PostResultPass || Entry.OverallResult == PostResultWarning,
+      L"History: Entry OverallResult is valid"
+      );
+
+    //
+    // Verify timestamp is not all zeros (RTC should be running).
+    //
+    TestResult (
+      Entry.Timestamp.Year > 2020,
+      L"History: Timestamp Year > 2020"
+      );
+  }
+
+  //
+  // NULL parameter checks.
+  //
+  Status = PostHistorySave (NULL);
+  TestResult (Status == EFI_INVALID_PARAMETER, L"History: Save(NULL) = INVALID_PARAMETER");
+
+  Status = PostHistoryGetEntry (0, NULL);
+  TestResult (Status == EFI_INVALID_PARAMETER, L"History: GetEntry(0, NULL) = INVALID_PARAMETER");
+
+  Status = PostHistoryGetCount (NULL);
+  TestResult (Status == EFI_INVALID_PARAMETER, L"History: GetCount(NULL) = INVALID_PARAMETER");
+}
+
+/**
   Entry point for the POST Manager test application.
 
   @param[in] ImageHandle  The firmware allocated handle for the UEFI image.
@@ -315,6 +400,10 @@ PostTestAppEntry (
 
   Print (L"[SUITE] Timing\n");
   TestTiming ();
+  Print (L"\n");
+
+  Print (L"[SUITE] History\n");
+  TestHistory ();
   Print (L"\n");
 
   Print (L"  ========================================\n");

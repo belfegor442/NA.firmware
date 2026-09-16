@@ -1211,6 +1211,10 @@
       TimerLib|../Firmware/Core/WsmTimerLib.inf
   }
   ../Tests/Unit/WsPostManagerTest.inf
+  ../Firmware/Core/WsPostLogViewer.inf {
+    <LibraryClasses>
+      TimerLib|../Firmware/Core/WsmTimerLib.inf
+  }
 
   MdeModulePkg/Bus/Isa/Ps2MouseDxe/Ps2MouseDxe.inf
 

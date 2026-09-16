@@ -217,4 +217,78 @@ PostGetTimeUs (
   VOID
   );
 
+//
+// POST History Log API (see PostHistory.h for full declarations).
+//
+
+/**
+  Save the current POST context to the history log.
+
+  @param[in] Context  The POST manager context to save.
+
+  @retval EFI_SUCCESS            History saved successfully.
+  @retval EFI_INVALID_PARAMETER  Context is NULL.
+**/
+EFI_STATUS
+EFIAPI
+PostHistorySave (
+  IN WS_POST_MANAGER_CONTEXT *Context
+  );
+
+/**
+  Load the history log from the NV variable into memory.
+
+  @param[out] Log  Pointer to receive the history log.
+
+  @retval EFI_SUCCESS          History loaded successfully.
+  @retval EFI_NOT_FOUND        No history variable exists yet.
+**/
+EFI_STATUS
+EFIAPI
+PostHistoryLoad (
+  OUT VOID *Log
+  );
+
+/**
+  Get a specific history entry by index (0 = most recent).
+
+  @param[in]  Index   Entry index.
+  @param[out] Entry   Pointer to receive the entry.
+
+  @retval EFI_SUCCESS            Entry retrieved.
+  @retval EFI_NOT_FOUND          No history available.
+  @retval EFI_INVALID_PARAMETER  Index out of range or Entry NULL.
+**/
+EFI_STATUS
+EFIAPI
+PostHistoryGetEntry (
+  IN  UINTN  Index,
+  OUT VOID   *Entry
+  );
+
+/**
+  Get the number of history entries available.
+
+  @param[out] Count  Pointer to receive the count.
+
+  @retval EFI_SUCCESS            Count retrieved.
+  @retval EFI_NOT_FOUND          No history available.
+**/
+EFI_STATUS
+EFIAPI
+PostHistoryGetCount (
+  OUT UINT32 *Count
+  );
+
+/**
+  Clear all history entries and delete the NV variable.
+
+  @retval EFI_SUCCESS  History cleared.
+**/
+EFI_STATUS
+EFIAPI
+PostHistoryClear (
+  VOID
+  );
+
 #endif /* WS_POST_MANAGER_H_ */

@@ -21,6 +21,7 @@
 
 [LibraryClasses]
   UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
   UefiApplicationEntryPoint
   UefiLib
   DebugLib

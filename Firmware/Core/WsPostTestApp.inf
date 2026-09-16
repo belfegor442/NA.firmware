@@ -19,6 +19,7 @@
 
 [LibraryClasses]
   UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
   UefiApplicationEntryPoint
   UefiLib
   DebugLib
@@ -38,6 +39,7 @@
   ../POST/PostStages.c
   ../POST/PostDisplay.c
   ../POST/PostBootPolicy.c
+  ../POST/PostHistory.c
 
 [Protocols]
   gEfiPciRootBridgeIoProtocolGuid

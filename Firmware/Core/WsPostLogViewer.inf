@@ -1,0 +1,50 @@
+## @file
+#  POST History Log Viewer - UEFI Shell Application
+#
+#  Reads the POST history from the NV variable and displays
+#  previous boot POST results in a table format.
+#
+#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  BASE_NAME       = WsPostLogViewer
+  FILE_GUID       = 5A6B7C8D-9E0F-1A2B-3C4D-5E6F708192AB
+  MODULE_TYPE     = UEFI_APPLICATION
+  VERSION_STRING  = 1.0
+  ENTRY_POINT     = WsPostLogViewerEntry
+
+[Sources]
+  WsPostLogViewer.c
+  ../POST/PostHistory.c
+  ../POST/WsPostManager.c
+  ../POST/PostStages.c
+  ../POST/PostDisplay.c
+  ../POST/PostBootPolicy.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  UefiCpuPkg/UefiCpuPkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiLib
+  PrintLib
+  BaseMemoryLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  TimerLib
+  BaseLib
+
+[Protocols]
+  gEfiSmbiosTableGuid
+
+[Guids]
+  gEfiSmbiosTableGuid
+
+[BuildOptions]
+  MSFT:*_*_X64_CC_FLAGS = /W4 /WX

@@ -315,7 +315,9 @@ PostExecMemory (
 /**
   Execute the PLATFORM stage.
 
-  Checks for SMBIOS and ACPI tables in the UEFI configuration tables.
+  Checks for SMBIOS and ACPI tables, then extracts key SMBIOS data:
+  BIOS info (Type 0), System info (Type 1), Processor info (Type 4),
+  and Memory info (Type 17).
 
   @param[out] Record  Stage record to fill.
 
@@ -332,11 +334,20 @@ PostExecPlatform (
   UINTN        Index;
   BOOLEAN      FoundSmbios;
   BOOLEAN      FoundAcpi;
+  VOID         *SmbiosTable;
+  SMBIOS_TABLE *Smbios;
+  SMBIOS_STRUCTURE *Hdr;
+  UINT8        *StrPtr;
+  UINT8        StrIndex;
+  CHAR16       Buf[64];
+  BOOLEAN      Done;
 
-  StartUs    = PostGetTimeUs ();
-  Result     = PostResultPass;
+  StartUs     = PostGetTimeUs ();
+  Result      = PostResultPass;
   FoundSmbios = FALSE;
   FoundAcpi   = FALSE;
+  SmbiosTable = NULL;
+  Smbios      = NULL;
 
   PostDisplayDetail (L"Checking platform data", L"...");
 
@@ -352,6 +363,7 @@ PostExecPlatform (
   for (Index = 0; Index < gST->NumberOfTableEntries; Index++) {
     if (CompareGuid (&gST->ConfigurationTable[Index].VendorGuid, &gEfiSmbiosTableGuid)) {
       FoundSmbios = TRUE;
+      SmbiosTable = gST->ConfigurationTable[Index].VendorTable;
     }
 
     if (CompareGuid (&gST->ConfigurationTable[Index].VendorGuid, &mAcpiTableGuid)) {
@@ -361,6 +373,7 @@ PostExecPlatform (
 
   if (FoundSmbios) {
     PostDisplayDetail (L"SMBIOS", L"FOUND");
+    Smbios = (SMBIOS_TABLE *)SmbiosTable;
   } else {
     PostDisplayDetail (L"SMBIOS", L"NOT FOUND");
     Result = PostResultWarning;
@@ -370,7 +383,183 @@ PostExecPlatform (
     PostDisplayDetail (L"ACPI", L"FOUND");
   } else {
     PostDisplayDetail (L"ACPI", L"NOT FOUND");
-    Result = PostResultWarning;
+    if (Result == PostResultPass) {
+      Result = PostResultWarning;
+    }
+  }
+
+  //
+  // Extract SMBIOS data if available.
+  //
+  if (Smbios != NULL && Smbios->EntryPointLength > 0) {
+    //
+    // Walk SMBIOS structures to find Type 0 (BIOS), Type 1 (System),
+    // Type 4 (Processor), Type 17 (Memory Device).
+    //
+    Hdr = (SMBIOS_STRUCTURE *)(UINTN)(Smbios->TableAddress);
+    if (Hdr != NULL) {
+      BOOLEAN FoundBios = FALSE;
+      BOOLEAN FoundSys  = FALSE;
+      BOOLEAN FoundCpu  = FALSE;
+      BOOLEAN FoundMem  = FALSE;
+
+      while (Hdr->Type != 127) {
+        //
+        // Get pointer to string area (immediately after formatted portion).
+        //
+        StrPtr = (UINT8 *)Hdr + Hdr->Length;
+
+        switch (Hdr->Type) {
+          case 0: {
+            //
+            // BIOS Information (Type 0)
+            //
+            SMBIOS_TABLE_TYPE0 *Bios = (SMBIOS_TABLE_TYPE0 *)Hdr;
+            PostDisplayDetailInt (L"BIOS Size", (Bios->BiosSize + 1) * 64);
+            StrIndex = Bios->Vendor;
+            if (StrIndex > 0) {
+              // Skip to the Nth string
+              UINT8 *p = StrPtr;
+              while (StrIndex > 1 && *p != 0) {
+                if (*(p + 1) == 0) { StrIndex--; p++; }
+                p++;
+              }
+              if (StrIndex == 1) {
+                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
+                PostDisplayDetail (L"BIOS Vendor", Buf);
+              }
+            }
+            StrIndex = Bios->Version;
+            if (StrIndex > 0) {
+              UINT8 *p = StrPtr;
+              while (StrIndex > 1 && *p != 0) {
+                if (*(p + 1) == 0) { StrIndex--; p++; }
+                p++;
+              }
+              if (StrIndex == 1) {
+                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
+                PostDisplayDetail (L"BIOS Version", Buf);
+              }
+            }
+            FoundBios = TRUE;
+            break;
+          }
+
+          case 1: {
+            //
+            // System Information (Type 1)
+            //
+            SMBIOS_TABLE_TYPE1 *Sys = (SMBIOS_TABLE_TYPE1 *)Hdr;
+            StrIndex = Sys->Manufacturer;
+            if (StrIndex > 0) {
+              UINT8 *p = StrPtr;
+              while (StrIndex > 1 && *p != 0) {
+                if (*(p + 1) == 0) { StrIndex--; p++; }
+                p++;
+              }
+              if (StrIndex == 1) {
+                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
+                PostDisplayDetail (L"Manufacturer", Buf);
+              }
+            }
+            StrIndex = Sys->ProductName;
+            if (StrIndex > 0) {
+              UINT8 *p = StrPtr;
+              while (StrIndex > 1 && *p != 0) {
+                if (*(p + 1) == 0) { StrIndex--; p++; }
+                p++;
+              }
+              if (StrIndex == 1) {
+                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
+                PostDisplayDetail (L"Product Name", Buf);
+              }
+            }
+            FoundSys = TRUE;
+            break;
+          }
+
+          case 4: {
+            //
+            // Processor Information (Type 4)
+            //
+            SMBIOS_TABLE_TYPE4 *Proc = (SMBIOS_TABLE_TYPE4 *)Hdr;
+            StrIndex = Proc->ProcessorVersion;
+            if (StrIndex > 0) {
+              UINT8 *p = StrPtr;
+              while (StrIndex > 1 && *p != 0) {
+                if (*(p + 1) == 0) { StrIndex--; p++; }
+                p++;
+              }
+              if (StrIndex == 1) {
+                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
+                PostDisplayDetail (L"CPU Model", Buf);
+              }
+            }
+            if (Proc->CurrentSpeed > 0) {
+              PostDisplayDetailInt (L"CPU Speed (MHz)", Proc->CurrentSpeed);
+            }
+            PostDisplayDetailInt (L"CPU Cores", Proc->CoreCount);
+            FoundCpu = TRUE;
+            break;
+          }
+
+          case 17: {
+            //
+            // Memory Device (Type 17)
+            //
+            SMBIOS_TABLE_TYPE17 *Mem = (SMBIOS_TABLE_TYPE17 *)Hdr;
+            if (Mem->Size > 0 && Mem->Size != 0x7FFF) {
+              UINT64 SizeMB = Mem->Size;
+              if (Mem->Size == 0xFFFF) {
+                PostDisplayDetail (L"Memory", L"Extended");
+              } else if (Mem->Size == 0x7FFE) {
+                PostDisplayDetail (L"Memory", L"Unknown (Assembled)");
+              } else {
+                UnicodeSPrint (Buf, sizeof (Buf), L"%lu MB", SizeMB);
+                PostDisplayDetail (L"Memory Slot", Buf);
+              }
+            }
+            StrIndex = Mem->DeviceLocator;
+            if (StrIndex > 0) {
+              UINT8 *p = StrPtr;
+              while (StrIndex > 1 && *p != 0) {
+                if (*(p + 1) == 0) { StrIndex--; p++; }
+                p++;
+              }
+              if (StrIndex == 1) {
+                AsciiStrToUnicodeStr ((CONST CHAR8 *)p, Buf);
+                PostDisplayDetail (L"Memory Locator", Buf);
+              }
+            }
+            FoundMem = TRUE;
+            break;
+          }
+
+          default:
+            break;
+        }
+
+        //
+        // Advance to next structure (skip strings).
+        //
+        while (*StrPtr != 0 || *(StrPtr + 1) != 0) {
+          StrPtr++;
+        }
+        StrPtr += 2;
+        Hdr = (SMBIOS_STRUCTURE *)StrPtr;
+
+        //
+        // Sanity check: don't walk past the table.
+        //
+        if ((UINTN)Hdr >= ((UINTN)Smbios->TableAddress + Smbios->TableLength)) {
+          break;
+        }
+      }
+
+      if (!FoundSys && !FoundBios) {
+        PostDisplayDetail (L"SMBIOS Data", L"Empty");
+      }
+    }
   }
 
   Record->Stage      = PostStagePlatform;

@@ -17,6 +17,7 @@
 
 #include "WsPostManager.h"
 #include "PostStages.h"
+#include "PostHistory.h"
 
 ///
 /// Global POST Manager context.
@@ -304,6 +305,14 @@ WsPostManagerInitialize (
                                 WS_POST_MANAGER_VERSION_MINOR;
   mPostContext.OverallResult = PostResultNotPerformed;
 
+  //
+  // Load previous POST history from NV variable (best-effort).
+  //
+  {
+    WS_POST_HISTORY_LOG PrevLog;
+    PostHistoryLoad (&PrevLog);
+  }
+
   PostDisplayBanner ();
   PostDisplayStageHeader (0, WS_POST_STAGE_NAME_ENTRY);
 
@@ -350,6 +359,11 @@ WsPostManagerInitialize (
   // Print summary
   //
   PostDisplaySummary (&mPostContext);
+
+  //
+  // Save POST results to history log (persistent across reboots).
+  //
+  PostHistorySave (&mPostContext);
 
   return EFI_SUCCESS;
 }
