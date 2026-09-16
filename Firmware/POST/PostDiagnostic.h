@@ -13,10 +13,11 @@
 #include "PostLogger.h"
 #include "WsPostManager.h"
 
-/**
-  Offer a short pre-POST mode selector. If no key is pressed before timeout,
-  DefaultMode is returned.
-**/
+CONST CHAR16 *
+PostDiagnosticModeName (
+  IN WS_POST_MODE Mode
+  );
+
 EFI_STATUS
 EFIAPI
 PostDiagnosticSelectMode (
@@ -24,10 +25,6 @@ PostDiagnosticSelectMode (
   OUT WS_POST_MODE *SelectedMode
   );
 
-/**
-  Run the interactive diagnostic console against a completed POST context.
-  Returns when the operator selects Continue/Exit.
-**/
 EFI_STATUS
 EFIAPI
 PostDiagnosticConsole (
