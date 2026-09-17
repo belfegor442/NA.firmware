@@ -18,7 +18,6 @@
 #include "WSFirmwareCore.h"
 #include "../POST/WsPostManager.h"
 #include "../POST/PostDiagnostic.h"
-#include "../POST/PostDiagnosticEngine.h"
 
 STATIC
 VOID
@@ -48,8 +47,6 @@ WSFirmwareCoreEntryPoint (
   WS_POST_MANAGER_CONTEXT  PostContext;
   WS_POST_BOOT_POLICY      Policy;
   WS_POST_MODE             PostMode;
-  UINTN                    BurnInPassed;
-  UINTN                    BurnInFailed;
 
   if (SystemTable == NULL) {
     return EFI_INVALID_PARAMETER;
@@ -76,31 +73,15 @@ WSFirmwareCoreEntryPoint (
   }
 
   if (PostMode == PostModeDiagnostic) {
-    Print (L"\n[DIAG] Starting 3-pass burn-in verification...\n");
-    BurnInPassed = 0;
-    BurnInFailed = 0;
-    Status = PostDiagnosticBurnIn (
-               PostModeDiagnostic,
-               3,
-               &BurnInPassed,
-               &BurnInFailed
-               );
-    Print (L"[DIAG] Burn-in result: %u passed, %u failed\n",
-      BurnInPassed,
-      BurnInFailed);
+    Status = PostDiagnosticConsole (&PostContext);
     if (EFI_ERROR (Status)) {
-      Print (L"[DIAG] Burn-in execution returned: %r\n", Status);
+      Print (L"[CORE] Diagnostic console exited with: %r\n", Status);
     }
 
     Status = WsPostManagerGetContext (&PostContext);
     if (EFI_ERROR (Status)) {
-      Print (L"[CORE] ERROR: Failed to retrieve burn-in context: %r\n", Status);
+      Print (L"[CORE] ERROR: Failed to retrieve final POST context: %r\n", Status);
       return Status;
-    }
-
-    Status = PostDiagnosticConsole (&PostContext);
-    if (EFI_ERROR (Status)) {
-      Print (L"[CORE] Diagnostic console exited with: %r\n", Status);
     }
   }
 
