@@ -18,10 +18,8 @@
 #include "WSFirmwareCore.h"
 #include "../POST/WsPostManager.h"
 #include "../POST/PostDiagnostic.h"
+#include "../POST/PostDiagnosticEngine.h"
 
-/**
-  Print the WS.firmware startup banner.
-**/
 STATIC
 VOID
 CorePrintBanner (
@@ -39,12 +37,6 @@ CorePrintBanner (
   Print (L"  ========================================\n\n");
 }
 
-/**
-  The entry point for the WSFirmware Core DXE driver.
-
-  Executes POST, retrieves results, applies boot policy,
-  and optionally enters the diagnostic console.
-**/
 EFI_STATUS
 EFIAPI
 WSFirmwareCoreEntryPoint (
@@ -56,6 +48,8 @@ WSFirmwareCoreEntryPoint (
   WS_POST_MANAGER_CONTEXT  PostContext;
   WS_POST_BOOT_POLICY      Policy;
   WS_POST_MODE             PostMode;
+  UINTN                    BurnInPassed;
+  UINTN                    BurnInFailed;
 
   if (SystemTable == NULL) {
     return EFI_INVALID_PARAMETER;
@@ -82,6 +76,28 @@ WSFirmwareCoreEntryPoint (
   }
 
   if (PostMode == PostModeDiagnostic) {
+    Print (L"\n[DIAG] Starting 3-pass burn-in verification...\n");
+    BurnInPassed = 0;
+    BurnInFailed = 0;
+    Status = PostDiagnosticBurnIn (
+               PostModeDiagnostic,
+               3,
+               &BurnInPassed,
+               &BurnInFailed
+               );
+    Print (L"[DIAG] Burn-in result: %u passed, %u failed\n",
+      BurnInPassed,
+      BurnInFailed);
+    if (EFI_ERROR (Status)) {
+      Print (L"[DIAG] Burn-in execution returned: %r\n", Status);
+    }
+
+    Status = WsPostManagerGetContext (&PostContext);
+    if (EFI_ERROR (Status)) {
+      Print (L"[CORE] ERROR: Failed to retrieve burn-in context: %r\n", Status);
+      return Status;
+    }
+
     Status = PostDiagnosticConsole (&PostContext);
     if (EFI_ERROR (Status)) {
       Print (L"[CORE] Diagnostic console exited with: %r\n", Status);
