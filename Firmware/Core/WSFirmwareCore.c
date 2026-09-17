@@ -80,7 +80,7 @@ WSFirmwareCoreEntryPoint (
 
     Status = WsPostManagerGetContext (&PostContext);
     if (EFI_ERROR (Status)) {
-      Print (L"[CORE] ERROR: Failed to retrieve final POST context: %r\n", Status);
+      Print (L"[CORE] ERROR: Failed to refresh POST context: %r\n", Status);
       return Status;
     }
   }
