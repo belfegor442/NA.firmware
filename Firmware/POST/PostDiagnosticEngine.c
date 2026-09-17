@@ -6,8 +6,31 @@
 
 #include <Uefi.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiLib.h>
 
 #include "PostDiagnosticEngine.h"
+
+STATIC
+BOOLEAN
+PostDiagnosticBurnInEscapeRequested (
+  VOID
+  )
+{
+  EFI_INPUT_KEY Key;
+
+  if (gST == NULL || gST->ConIn == NULL) {
+    return FALSE;
+  }
+
+  while (!EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
+    if (Key.UnicodeChar == CHAR_ESC || Key.ScanCode == SCAN_ESC) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
 
 EFI_STATUS
 EFIAPI
@@ -29,10 +52,14 @@ PostDiagnosticBurnInDetailed (
 
   ZeroMem (Result, sizeof (*Result));
   Result->RequestedRuns = RunCount;
-  Result->FirstFailureRun = 0;
   TotalDuration = 0;
 
   for (Run = 0; Run < RunCount; Run++) {
+    if (PostDiagnosticBurnInEscapeRequested ()) {
+      Result->Aborted = TRUE;
+      return EFI_ABORTED;
+    }
+
     WsPostManagerReset ();
     Status = WsPostManagerInitializeMode (Mode);
     if (EFI_ERROR (Status)) {
@@ -48,7 +75,9 @@ PostDiagnosticBurnInDetailed (
 
     Result->CompletedRuns++;
     TotalDuration += Context.TotalDurationUs;
-    if (Result->CompletedRuns == 1 || Context.TotalDurationUs < Result->MinDurationUs) {
+
+    if (Result->CompletedRuns == 1 ||
+        Context.TotalDurationUs < Result->MinDurationUs) {
       Result->MinDurationUs = Context.TotalDurationUs;
     }
     if (Context.TotalDurationUs > Result->MaxDurationUs) {
@@ -59,23 +88,31 @@ PostDiagnosticBurnInDetailed (
       Result->FailedRuns++;
       if (Result->FirstFailureRun == 0) {
         UINTN StageIndex;
+
         Result->FirstFailureRun = Run + 1;
         for (StageIndex = 0; StageIndex < Context.StageCount; StageIndex++) {
           if (Context.Stages[StageIndex].Result == PostResultError) {
-            Result->FirstFailureStage = (UINT8)Context.Stages[StageIndex].Stage;
+            Result->FirstFailureStage =
+              (UINT8)Context.Stages[StageIndex].Stage;
             Result->FirstFailurePostCode = Context.Stages[StageIndex].PostCode;
             break;
           }
         }
       }
+
+      Print (L"[BURN-IN] PASS %02u/%02u  RESULT=FAIL  TIME=%luus\n",
+        Run + 1, RunCount, Context.TotalDurationUs);
     } else {
       Result->PassedRuns++;
+      Print (L"[BURN-IN] PASS %02u/%02u  RESULT=PASS  TIME=%luus\n",
+        Run + 1, RunCount, Context.TotalDurationUs);
     }
   }
 
   if (Result->CompletedRuns != 0) {
     Result->AverageDurationUs = TotalDuration / Result->CompletedRuns;
   }
+
   return EFI_SUCCESS;
 }
 
