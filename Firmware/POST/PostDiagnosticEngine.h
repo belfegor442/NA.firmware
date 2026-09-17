@@ -12,28 +12,35 @@
 
 #define WS_POST_DIAGNOSTIC_BURNIN_MAX_RUNS  16
 
-/**
-  Execute a complete POST run repeatedly for diagnostic/burn-in testing.
+typedef struct {
+  UINTN RequestedRuns;
+  UINTN CompletedRuns;
+  UINTN PassedRuns;
+  UINTN FailedRuns;
+  BOOLEAN Aborted;
+  UINT64 MinDurationUs;
+  UINT64 MaxDurationUs;
+  UINT64 AverageDurationUs;
+  UINTN FirstFailureRun;
+  UINT8 FirstFailureStage;
+  UINT8 FirstFailurePostCode;
+} WS_POST_BURNIN_RESULT;
 
-  The manager is reset between runs. The final run remains available through
-  WsPostManagerGetContext().
+EFI_STATUS
+EFIAPI
+PostDiagnosticBurnInDetailed (
+  IN  WS_POST_MODE Mode,
+  IN  UINTN RunCount,
+  OUT WS_POST_BURNIN_RESULT *Result
+  );
 
-  @param[in]  Mode       POST mode to use for each run.
-  @param[in]  RunCount   Number of complete POST runs (1..16).
-  @param[out] PassedRuns Number of runs that completed without an ERROR.
-  @param[out] FailedRuns Number of runs containing an ERROR result.
-
-  @retval EFI_SUCCESS            All requested runs completed.
-  @retval EFI_INVALID_PARAMETER  Invalid arguments.
-  @retval EFI_ABORTED            A POST run could not be initialized.
-**/
 EFI_STATUS
 EFIAPI
 PostDiagnosticBurnIn (
   IN  WS_POST_MODE Mode,
-  IN  UINTN        RunCount,
-  OUT UINTN        *PassedRuns,
-  OUT UINTN        *FailedRuns
+  IN  UINTN RunCount,
+  OUT UINTN *PassedRuns,
+  OUT UINTN *FailedRuns
   );
 
 #endif /* WS_POST_DIAGNOSTIC_ENGINE_H_ */
