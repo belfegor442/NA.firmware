@@ -18,6 +18,7 @@
 #include "PostHistory.h"
 
 #define WS_DIAG_MODE_TIMEOUT_100NS  15000000ULL
+#define CHAR_ESC 0x1B
 
 STATIC
 VOID
@@ -102,7 +103,7 @@ PostDiagnosticSelectMode (
   Events[0] = KeyEvent;
   Events[1] = TimerEvent;
 
-  Print (L"POST mode: [D]iagnostic [N]ormal [E]xtended [Q]uick (default in 1.5s) ");
+  PostDisplayModeSelection (DefaultMode);
 
   Status = gBS->WaitForEvent (2, Events, &EventIndex);
   if (!EFI_ERROR (Status) && EventIndex == 0) {
@@ -356,14 +357,16 @@ PostDiagnosticRunBurnIn (
       return EFI_INVALID_PARAMETER;
   }
 
-  Print (L"\n[BURN-IN] Starting %u-pass verification. Press ESC to abort.\n", RunCount);
+  Print (L"\n");
+  PostDisplayBurnInHeader ((UINT8)RunCount, 0, L"INITIALIZING");
+  Print (L"\n");
   Status = PostDiagnosticBurnInDetailed (PostModeDiagnostic, RunCount, &Result);
 
   if (EFI_ERROR (WsPostManagerGetContext (Context))) {
     return Status;
   }
 
-  PostDiagnosticShowBurnInResult (&Result);
+  PostDisplayBurnInSummary (&Result);
   Print (L"\n  Press any key...");
   DiagWaitForKey ();
   return Status;

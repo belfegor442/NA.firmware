@@ -43,4 +43,44 @@ PostDiagnosticBurnIn (
   OUT UINTN *FailedRuns
   );
 
+/**
+  Print the burn-in engine header with styled frame.
+
+  @param[in] CurrentRun  Current run number.
+  @param[in] TotalRuns   Total number of runs.
+  @param[in] StageName   Name of current stage being tested.
+**/
+VOID
+PostDisplayBurnInHeader (
+  IN UINT8        CurrentRun,
+  IN UINT8        TotalRuns,
+  IN CONST CHAR16 *StageName
+  );
+
+/**
+  Print a single burn-in run result with styled formatting.
+
+  @param[in] Run        Current run number.
+  @param[in] Total      Total number of runs.
+  @param[in] Result     Result of this run.
+  @param[in] DurationUs Duration in microseconds.
+**/
+VOID
+PostDisplayBurnInRunResult (
+  IN UINT8          Run,
+  IN UINT8          Total,
+  IN WS_POST_RESULT Result,
+  IN UINT64         DurationUs
+  );
+
+/**
+  Print burn-in summary with styled frame and statistics.
+
+  @param[in] Result  The burn-in result structure.
+**/
+VOID
+PostDisplayBurnInSummary (
+  IN CONST WS_POST_BURNIN_RESULT *Result
+  );
+
 #endif /* WS_POST_DIAGNOSTIC_ENGINE_H_ */

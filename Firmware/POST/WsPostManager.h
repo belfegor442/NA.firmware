@@ -20,6 +20,10 @@
 #define WS_POST_MANAGER_VERSION_MAJOR  1
 #define WS_POST_MANAGER_VERSION_MINOR  0
 
+#ifndef WS_FIRMWARE_PLATFORM
+#define WS_FIRMWARE_PLATFORM           "Unknown Platform"
+#endif
+
 ///
 /// Maximum number of POST stages tracked.
 ///
@@ -355,8 +359,99 @@ PostGetTimeUs (
   VOID
   );
 
+/**
+  Set the current POST display mode for visual styling.
+
+  @param[in] Mode  The POST mode to display.
+**/
+VOID
+PostDisplaySetMode (
+  IN WS_POST_MODE Mode
+  );
+
+/**
+  Print the mode selection prompt with styled formatting.
+
+  @param[in] CurrentMode  The current mode (for default display).
+**/
+VOID
+PostDisplayModeSelection (
+  IN WS_POST_MODE CurrentMode
+  );
+
+/**
+  Print the diagnostic console header with styled frame.
+
+  @param[in] Context  The POST manager context.
+**/
+VOID
+PostDisplayDiagnosticHeader (
+  IN CONST WS_POST_MANAGER_CONTEXT *Context
+  );
+
+/**
+  Print the burn-in engine header with styled frame.
+
+  @param[in] CurrentRun  Current run number.
+  @param[in] TotalRuns   Total number of runs.
+  @param[in] StageName   Name of current stage being tested.
+**/
+VOID
+PostDisplayBurnInHeader (
+  IN UINT8        CurrentRun,
+  IN UINT8        TotalRuns,
+  IN CONST CHAR16 *StageName
+  );
+
+/**
+  Print a single burn-in run result with styled formatting.
+
+  @param[in] Run        Current run number.
+  @param[in] Total      Total number of runs.
+  @param[in] Result     Result of this run.
+  @param[in] DurationUs Duration in microseconds.
+**/
+VOID
+PostDisplayBurnInRunResult (
+  IN UINT8          Run,
+  IN UINT8          Total,
+  IN WS_POST_RESULT Result,
+  IN UINT64         DurationUs
+  );
+
+/**
+  Display a styled error screen with alarm borders and failure details.
+
+  @param[in] PostCode    The failing POST code.
+  @param[in] DeviceName  Name of the failing device/stage.
+  @param[in] Result      The error result.
+  @param[in] Message     Additional error message (may be NULL).
+**/
+VOID
+PostDisplayErrorScreen (
+  IN UINT8          PostCode,
+  IN CONST CHAR16   *DeviceName,
+  IN WS_POST_RESULT Result,
+  IN CONST CHAR16   *Message
+  );
+
 //
 // POST History Log API declarations are in PostHistory.h.
+// Burn-in display API declarations are in PostDiagnosticEngine.h.
 //
+
+/**
+  Add a line to the technical noise display buffer.
+
+  Called by stage executors to emit raw hardware telemetry data
+  (CPUID registers, memory addresses, etc.) for the rotating
+  noise display on row 5 of the live POST screen.
+
+  @param[in] Line  Null-terminated wide string (max 77 chars).
+**/
+VOID
+PostDisplayNoiseUpdate (
+  IN CONST CHAR16 *Line
+  );
 
 #endif /* WS_POST_MANAGER_H_ */

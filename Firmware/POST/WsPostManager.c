@@ -10,6 +10,7 @@
  */
 
 #include <Uefi.h>
+#include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -558,6 +559,11 @@ WsPostManagerInitializeMode (
     }
 
     PostDisplayResult (Record.Result, Record.DurationUs);
+
+    //
+    // Allow time to read each stage output on screen.
+    //
+    gBS->Stall (500000);
 
     Status = PostRecordStage (&Record);
     if (EFI_ERROR (Status)) {

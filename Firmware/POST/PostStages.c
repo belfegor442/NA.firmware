@@ -231,6 +231,19 @@ PostExecFirmware (
     }
   }
 
+  //
+  // Technical noise: UEFI environment
+  //
+  {
+    CHAR16 Noise[80];
+    UINT32 Rev = gST != NULL ? gST->Hdr.Revision : 0;
+    UINTN  CfgCount = gST != NULL ? gST->NumberOfTableEntries : 0;
+    UnicodeSPrint (Noise, sizeof (Noise),
+      L"UEFI REV 0x%04X  CFG=%lu  ST=0x%lX",
+      Rev, CfgCount, (UINT64)(UINTN)gST);
+    PostDisplayNoiseUpdate (Noise);
+  }
+
   Record->Stage      = PostStageFirmware;
   Record->Result     = Result;
   Record->StatusCode = Status;
@@ -403,6 +416,19 @@ PostExecCpu (
   CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
   Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
 
+  //
+  // Technical noise: CPUID registers
+  //
+  {
+    CHAR16 Noise[80];
+    UINT32 MLeaf = 0;
+    AsmCpuid (0, &MLeaf, NULL, NULL, NULL);
+    UnicodeSPrint (Noise, sizeof (Noise),
+      L"CPUID MAX=0x%04X  V=%a  F=%u M=%u S=%u",
+      MLeaf, Vendor, Family, Model, Stepping);
+    PostDisplayNoiseUpdate (Noise);
+  }
+
   Record->Stage      = PostStageCpu;
   Record->Result     = PostResultPass;
   Record->StatusCode = EFI_SUCCESS;
@@ -551,6 +577,18 @@ PostExecMemory (
   PostDisplayDetailInt (L"Descriptors", DescriptorCount);
   PostDisplayDetailInt (L"Descriptor Size", DescriptorSize);
   PostDisplayDetailInt (L"Map Key", MapKey);
+
+  //
+  // Technical noise: memory map raw data
+  //
+  {
+    CHAR16 Noise[80];
+    UnicodeSPrint (Noise, sizeof (Noise),
+      L"MEMMAP DESC=%lu SZ=%lu KEY=%lu  TOT=%luMB",
+      DescriptorCount, DescriptorSize, MapKey,
+      TotalPages * EFI_PAGE_SIZE / 1024 / 1024);
+    PostDisplayNoiseUpdate (Noise);
+  }
 
   UnicodeSPrint (
     Buf, sizeof (Buf),
@@ -766,6 +804,19 @@ PostExecPlatform (
     }
   }
 
+  //
+  // Technical noise: platform configuration tables
+  //
+  {
+    CHAR16 Noise[80];
+    UnicodeSPrint (Noise, sizeof (Noise),
+      L"SMBIOS=%s ACPI=%s  CFG=%lu",
+      FoundSmbios ? L"OK" : L"NO",
+      FoundAcpi ? L"OK" : L"NO",
+      gST != NULL ? gST->NumberOfTableEntries : 0);
+    PostDisplayNoiseUpdate (Noise);
+  }
+
   Record->Stage      = PostStagePlatform;
   Record->Result     = Result;
   Record->StatusCode = EFI_SUCCESS;
@@ -936,6 +987,17 @@ PostExecPci (
   PostDisplayDetailInt (L"PCI Devices", DeviceCount);
   PostDisplayDetailInt (L"PCI Bridges", BridgeCount);
 
+  //
+  // Technical noise: PCI enumeration
+  //
+  {
+    CHAR16 Noise[80];
+    UnicodeSPrint (Noise, sizeof (Noise),
+      L"PCI DEV=%lu BRG=%lu  SEG=0",
+      DeviceCount, BridgeCount);
+    PostDisplayNoiseUpdate (Noise);
+  }
+
   UnicodeSPrint (
     Detail, sizeof (Detail),
     L"%lu devices, %lu bridges",
@@ -1050,6 +1112,17 @@ PostExecStorage (
   PostDisplayDetailInt (L"Block I/O Devices", DeviceCount);
   PostDisplayDetailInt (L"Media Present", PresentCount);
 
+  //
+  // Technical noise: block I/O geometry
+  //
+  {
+    CHAR16 Noise[80];
+    UnicodeSPrint (Noise, sizeof (Noise),
+      L"BLOCKIO DEV=%lu MEDIA=%lu",
+      DeviceCount, PresentCount);
+    PostDisplayNoiseUpdate (Noise);
+  }
+
   gBS->FreePool (HandleBuffer);
 
   Record->Stage      = PostStageStorage;
@@ -1143,6 +1216,20 @@ PostExecDisplay (
       );
     CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
     Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
+
+    //
+    // Technical noise: GOP framebuffer
+    //
+    {
+      CHAR16 Noise[80];
+      UnicodeSPrint (Noise, sizeof (Noise),
+        L"GOP %ux%u  FB=0x%lX  MODE=%lu/%lu",
+        Gop->Mode->Info->HorizontalResolution,
+        Gop->Mode->Info->VerticalResolution,
+        Gop->Mode->FrameBufferBase,
+        Gop->Mode->Mode, Gop->Mode->MaxMode);
+      PostDisplayNoiseUpdate (Noise);
+    }
   }
 
   Record->Stage      = PostStageDisplay;
@@ -1233,6 +1320,19 @@ PostExecInput (
   CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
   Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
 
+  //
+  // Technical noise: HID enumeration
+  //
+  {
+    CHAR16 Noise[80];
+    UnicodeSPrint (Noise, sizeof (Noise),
+      L"HID KEY=%s PTR=%s ABS=%s",
+      TextIn != NULL ? L"1" : L"0",
+      SimplePtr != NULL ? L"1" : L"0",
+      AbsPtr != NULL ? L"1" : L"0");
+    PostDisplayNoiseUpdate (Noise);
+  }
+
   Record->Stage      = PostStageInput;
   Record->Result     = (DeviceCount > 0) ? PostResultPass : PostResultUnavailable;
   Record->StatusCode = EFI_SUCCESS;
@@ -1304,6 +1404,16 @@ PostExecUsb (
   Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
 
   PostDisplayDetail (L"USB Host Controllers", Detail);
+
+  //
+  // Technical noise: USB enumeration
+  //
+  {
+    CHAR16 Noise[80];
+    UnicodeSPrint (Noise, sizeof (Noise),
+      L"USB HC=%lu DEV=%lu", HcCount, DevCount);
+    PostDisplayNoiseUpdate (Noise);
+  }
 
   Record->Stage      = PostStageUsb;
   Record->Result     = (HcCount > 0 || DevCount > 0) ? PostResultPass : PostResultUnavailable;
@@ -1394,6 +1504,17 @@ PostExecNetwork (
   UnicodeSPrint (Detail, sizeof (Detail), L"%lu NICs found", NicCount);
   CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
   Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
+
+  //
+  // Technical noise: network interface
+  //
+  {
+    CHAR16 Noise[80];
+    UnicodeSPrint (Noise, sizeof (Noise),
+      L"NET NIC=%lu",
+      NicCount);
+    PostDisplayNoiseUpdate (Noise);
+  }
 
   Record->Stage      = PostStageNetwork;
   Record->Result     = (NicCount > 0) ? PostResultPass : PostResultUnavailable;
@@ -1575,6 +1696,17 @@ PostExecBoot (
 
   PostDisplayDetailInt (L"Valid Entries", ValidCount);
   PostDisplayDetailInt (L"Invalid Entries", InvalidCount);
+
+  //
+  // Technical noise: boot manager
+  //
+  {
+    CHAR16 Noise[80];
+    UnicodeSPrint (Noise, sizeof (Noise),
+      L"BOOT ORDER=%lu  VALID=%lu INV=%lu",
+      BootCount, ValidCount, InvalidCount);
+    PostDisplayNoiseUpdate (Noise);
+  }
 
   UnicodeSPrint (
     Detail, sizeof (Detail),

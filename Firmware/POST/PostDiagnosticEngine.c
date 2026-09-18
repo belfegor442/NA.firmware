@@ -11,6 +11,8 @@
 
 #include "PostDiagnosticEngine.h"
 
+#define CHAR_ESC 0x1B
+
 STATIC
 BOOLEAN
 PostDiagnosticBurnInEscapeRequested (
@@ -100,12 +102,14 @@ PostDiagnosticBurnInDetailed (
         }
       }
 
-      Print (L"[BURN-IN] PASS %02u/%02u  RESULT=FAIL  TIME=%luus\n",
-        Run + 1, RunCount, Context.TotalDurationUs);
+      PostDisplayBurnInRunResult (
+        (UINT8)(Run + 1), (UINT8)RunCount,
+        PostResultError, Context.TotalDurationUs);
     } else {
       Result->PassedRuns++;
-      Print (L"[BURN-IN] PASS %02u/%02u  RESULT=PASS  TIME=%luus\n",
-        Run + 1, RunCount, Context.TotalDurationUs);
+      PostDisplayBurnInRunResult (
+        (UINT8)(Run + 1), (UINT8)RunCount,
+        PostResultPass, Context.TotalDurationUs);
     }
   }
 
