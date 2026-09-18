@@ -1,0 +1,14 @@
+## @file
+#  WSFirmware Package Declaration File
+#
+#  Declares the WSFirmwarePkg package for EDK II build integration.
+#
+#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  PACKAGE_NAME                  = WSFirmwarePkg
+  PACKAGE_GUID                  = 5A6C7D8E-9F0A-1B2C-3D4E-5F6A7B8C9D0E
+  PACKAGE_VERSION               = 0.1

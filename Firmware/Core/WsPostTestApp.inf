@@ -60,5 +60,10 @@
   gEfiSmbiosTableGuid
   gEfiAcpiTableGuid
 
+[BuildOptions]
+  GCC:*_GCC_*_CC_FLAGS = -Wno-unused-function -Wno-unused-but-set-variable
+  GCC:*_GCC_*_DLINK_FLAGS = -Wl,--image-base,0x100000
+  GCC:*_GCC_*_DLINK2_FLAGS =
+
 [Depex]
   TRUE

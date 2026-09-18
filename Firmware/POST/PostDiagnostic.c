@@ -290,34 +290,6 @@ PostDiagnosticShowHardwareSummary (
 }
 
 STATIC
-VOID
-PostDiagnosticShowBurnInResult (
-  IN CONST WS_POST_BURNIN_RESULT *Result
-  )
-{
-  DiagPrintLine (L"+------------------------------------------------------------------------------+");
-  DiagPrintLine (L"| BURN-IN RESULT                                                              |");
-  DiagPrintLine (L"+------------------------------------------------------------------------------+");
-  Print (L"  Requested        : %u\n", Result->RequestedRuns);
-  Print (L"  Completed        : %u\n", Result->CompletedRuns);
-  Print (L"  Passed           : %u\n", Result->PassedRuns);
-  Print (L"  Failed           : %u\n", Result->FailedRuns);
-  Print (L"  Aborted          : %s\n", Result->Aborted ? L"YES" : L"NO");
-  Print (L"  Min duration     : %lu us\n", Result->MinDurationUs);
-  Print (L"  Max duration     : %lu us\n", Result->MaxDurationUs);
-  Print (L"  Average duration : %lu us\n", Result->AverageDurationUs);
-
-  if (Result->FirstFailureRun != 0) {
-    Print (L"  First failure    : pass %u, stage %02X, POST %02X\n",
-      Result->FirstFailureRun,
-      Result->FirstFailureStage,
-      Result->FirstFailurePostCode);
-  } else {
-    Print (L"  First failure    : none\n");
-  }
-}
-
-STATIC
 EFI_STATUS
 PostDiagnosticRunBurnIn (
   IN OUT WS_POST_MANAGER_CONTEXT *Context

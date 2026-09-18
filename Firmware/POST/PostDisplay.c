@@ -84,7 +84,7 @@ STATIC WS_POST_MODE mPostDisplayMode = PostModeNormal;
 
 #define WS_NOISE_MAX_LINES  8
 #define WS_NOISE_ROW        5
-#define WS_NOISE_LABEL      L"\x25B6 "
+#define WS_NOISE_LABEL      L"> "
 #define WS_NOISE_LABEL_LEN  1
 
 typedef struct {
@@ -273,7 +273,7 @@ PostDisplayDrawSeparator (
   }
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  ");
-  PostDisplayRepeatChar (L'\x2500', mScreenCols - 4);
+  PostDisplayRepeatChar (L'-', mScreenCols - 4);
   Print (L"  ");
   PostDisplayResetColor ();
 }
@@ -289,7 +289,7 @@ PostDisplayDrawDoubleSeparator (
   }
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  ");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
   Print (L"  ");
   PostDisplayResetColor ();
 }
@@ -309,7 +309,7 @@ PostDisplayDrawBoxTop (
   }
 
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x250C");
+  Print (L"  +");
   TitleLen = 0;
   if (Title != NULL) {
     while (Title[TitleLen] != L'\0') {
@@ -318,22 +318,22 @@ PostDisplayDrawBoxTop (
   }
 
   if (TitleLen > 0) {
-    Print (L"\x2500\x2500 ");
+    Print (L"-- ");
     PostDisplayColor (WS_COLOR_ACCENT);
     Print (L"%s", Title);
     PostDisplayColor (WS_COLOR_DIM);
     TitleLen += 4;
     Pad = mScreenCols - 4 - TitleLen - 1;
     if (Pad > 0) {
-      PostDisplayRepeatChar (L'\x2500', Pad);
+      PostDisplayRepeatChar (L'-', Pad);
     }
   } else {
     Pad = mScreenCols - 4 - 1;
     if (Pad > 0) {
-      PostDisplayRepeatChar (L'\x2500', Pad);
+      PostDisplayRepeatChar (L'-', Pad);
     }
   }
-  Print (L"\x2510");
+  Print (L"+");
   PostDisplayResetColor ();
 }
 
@@ -347,9 +347,9 @@ PostDisplayDrawBoxBottom (
     return;
   }
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2514");
-  PostDisplayRepeatChar (L'\x2500', mScreenCols - 4 - 1);
-  Print (L"\x2518");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'-', mScreenCols - 4 - 1);
+  Print (L"+");
   PostDisplayResetColor ();
 }
 
@@ -469,11 +469,11 @@ PostDisplayHudLeft (
     return;
   }
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L" \x2502 ");
+  Print (L" | ");
   PostDisplayColor (WS_COLOR_ACCENT);
   Print (L"WS.FW");
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L" \x2502 ");
+  Print (L" | ");
   PostDisplayResetColor ();
 }
 
@@ -493,11 +493,11 @@ PostDisplayHudRight (
     return;
   }
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"\x2502 ");
+  Print (L"| ");
   PostDisplayColor (WS_COLOR_BRIGHT);
   Print (L"POST %02X", PostCode);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L" \x2502");
+  Print (L" |");
   PostDisplayResetColor ();
 }
 
@@ -518,23 +518,23 @@ PostDisplaySystemIndicator (
   switch (State) {
     case 0:
       PostDisplayColor (WS_COLOR_DIM);
-      Print (L"\x25CF");
+      Print (L"*");
       break;
     case 1:
       PostDisplayColor (WS_COLOR_PASS);
-      Print (L"\x25CF");
+      Print (L"*");
       break;
     case 2:
       PostDisplayColor (WS_COLOR_WARN);
-      Print (L"\x25CB");
+      Print (L"o");
       break;
     case 3:
       PostDisplayColor (WS_COLOR_ERROR);
-      Print (L"\x25CB");
+      Print (L"o");
       break;
     default:
       PostDisplayColor (WS_COLOR_DIM);
-      Print (L"\x25CB");
+      Print (L"o");
       break;
   }
   PostDisplayResetColor ();
@@ -580,7 +580,7 @@ PostDisplayProgressTimeline (
       Col += 3;
       if (Col < mScreenCols) {
         PostDisplaySetCursor (Col, Row);
-        Print (L"\x2500\x2500");
+        Print (L"--");
       }
     }
   }
@@ -652,12 +652,12 @@ PostDisplayResultSymbol (
   )
 {
   switch (Result) {
-    case PostResultPass:        return L"\x221A";
+    case PostResultPass:        return L"+";
     case PostResultWarning:     return L"!";
-    case PostResultError:       return L"\x2717";
-    case PostResultSkipped:     return L"\x2500";
-    case PostResultUnavailable: return L"\x25CB";
-    case PostResultNotPerformed: return L"\x2500";
+    case PostResultError:       return L"x";
+    case PostResultSkipped:     return L"-";
+    case PostResultUnavailable: return L"o";
+    case PostResultNotPerformed: return L"-";
     default:                    return L"?";
   }
 }
@@ -741,17 +741,17 @@ PostDisplayLiveFrame (
   /* --- Row 0: Top border --- */
   PostDisplaySetCursor (0, 0);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2554");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
-  Print (L"\x2557");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
+  Print (L"+");
   PostDisplayResetColor ();
 
   /* --- Row 1: Title --- */
   PostDisplaySetCursor (0, 1);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2502");
+  Print (L"  |");
   PostDisplayColor (WS_COLOR_HEADER);
-  Print (L" WS.FIRMWARE \x2502 ");
+  Print (L" WS.FIRMWARE | ");
   PostDisplayResetColor ();
   PostDisplayColor (WS_COLOR_HEADER);
   Print (L"POST DIAGNOSTIC ENVIRONMENT");
@@ -762,16 +762,16 @@ PostDisplayLiveFrame (
     INT32 Pad;
     Pad = mScreenCols - 4 - 30 - 3 - 6 - 1;
     if (Pad > 0) {
-      PostDisplayRepeatChar (L'\x2500', Pad);
+      PostDisplayRepeatChar (L'-', Pad);
     }
   }
-  Print (L"\x2502");
+  Print (L"|");
   PostDisplayResetColor ();
 
   /* --- Row 2: Firmware version and platform --- */
   PostDisplaySetCursor (0, 2);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2502  v%d.%d.%d \x2502 %a \x2502 ",
+  Print (L"  |  v%d.%d.%d | %a | ",
     WS_POST_MANAGER_VERSION_MAJOR,
     WS_POST_MANAGER_VERSION_MINOR,
     0,
@@ -785,20 +785,20 @@ PostDisplayLiveFrame (
       Used = 14;
       PostDisplayColor (WS_COLOR_DIM);
       while (Used < mScreenCols - 4) {
-        Print (L"\x2500");
+        Print (L"-");
         Used++;
       }
     }
   }
-  Print (L"\x2502");
+  Print (L"|");
   PostDisplayResetColor ();
 
   /* --- Row 3: Bottom border of header --- */
   PostDisplaySetCursor (0, 3);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x255A");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
-  Print (L"\x255D");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
+  Print (L"+");
   PostDisplayResetColor ();
 
   /* --- Row 4: System indicators (compact) --- */
@@ -841,7 +841,7 @@ PostDisplayLiveFrame (
   PostDisplayClearRow (mStatusRow);
   PostDisplaySetCursor (0, mStatusRow);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2500\x2500\x2500 ");
+  Print (L"  --- ");
   PostDisplayColor (WS_COLOR_MUTED);
   Print (L"INITIALIZING");
   PostDisplayResetColor ();
@@ -923,7 +923,7 @@ PostDisplayStageHeader (
   Print (L"  ");
   PostDisplayResetColor ();
   PostDisplayColor (WS_COLOR_ACCENT);
-  Print (L"\x25B6 RUNNING");
+  Print (L"> RUNNING");
   PostDisplayResetColor ();
 
   /* Update system indicators for active stage */
@@ -949,7 +949,7 @@ PostDisplayStageHeader (
   PostDisplayClearRow (mStatusRow);
   PostDisplaySetCursor (0, mStatusRow);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2500\x2500\x2500 ");
+  Print (L"  --- ");
   PostDisplayColor (WS_COLOR_ACCENT);
   Print (L"POST %02X  /  STAGE %02u  /  %s", PostCode, StageNumber,
     Name != NULL ? Name : L"???");
@@ -1050,7 +1050,7 @@ PostDisplayStageResult (
     PostDisplayClearRow (mStatusRow);
     PostDisplaySetCursor (0, mStatusRow);
     PostDisplayColor (PostDisplayResultColor (Result));
-    Print (L"  \x2500\x2500\x2500 ");
+    Print (L"  --- ");
     Print (L"POST %02X  /  %-14s  /  [%s]  %s", PostCode,
       Name != NULL ? Name : L"Unknown",
       PostDisplayResultLabel (Result), DurationStr);
@@ -1180,14 +1180,14 @@ PostDisplaySummary (
 
   PostDisplaySetCursor (0, 0);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2554");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
-  Print (L"\x2557\n");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
+  Print (L"+\n");
 
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2502");
+  Print (L"  |");
   PostDisplayColor (WS_COLOR_HEADER);
-  Print (L" WS.FIRMWARE POST \x2502 POST SEQUENCE SUMMARY");
+  Print (L" WS.FIRMWARE POST | POST SEQUENCE SUMMARY");
   PostDisplayResetColor ();
   {
     INT32 Pad;
@@ -1198,10 +1198,10 @@ PostDisplaySummary (
     }
   }
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"\x2502\n");
-  Print (L"  \x255A");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
-  Print (L"\x255D\n");
+  Print (L"|\n");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
+  Print (L"+\n");
   PostDisplayResetColor ();
 
   PostDisplayColor (WS_COLOR_DIM);
@@ -1238,7 +1238,7 @@ PostDisplaySummary (
   /* Footer */
   PostDisplaySetCursor (0, mScreenRows - 2);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2500\x2500\x2500 WS.FIRMWARE v%d.%d.%d  //  %a",
+  Print (L"  --- WS.FIRMWARE v%d.%d.%d  //  %a",
     WS_POST_MANAGER_VERSION_MAJOR,
     WS_POST_MANAGER_VERSION_MINOR,
     0,
@@ -1247,7 +1247,7 @@ PostDisplaySummary (
 
   PostDisplaySetCursor (0, mScreenRows - 1);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2500\x2500\x2500 END OF POST SEQUENCE");
+  Print (L"  --- END OF POST SEQUENCE");
   PostDisplayResetColor ();
   Print (L"\n");
 }
@@ -1272,11 +1272,11 @@ PostDisplayCompactSummary (
   PostDisplayResetColor ();
   Print (L"\n");
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2554");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
-  Print (L"\x2557\n");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
+  Print (L"+\n");
   PostDisplayColor (WS_COLOR_HEADER);
-  Print (L"  \x2502 WS.FIRMWARE POST \x2502 COMPACT DIAGNOSTICS");
+  Print (L"  | WS.FIRMWARE POST | COMPACT DIAGNOSTICS");
   {
     INT32 Pad;
     Pad = mScreenCols - 4 - 35;
@@ -1286,10 +1286,10 @@ PostDisplayCompactSummary (
     }
   }
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"\x2502\n");
-  Print (L"  \x255A");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
-  Print (L"\x255D\n");
+  Print (L"|\n");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
+  Print (L"+\n");
   PostDisplayResetColor ();
 
   for (Index = 0; Index < Context->StageCount; Index++) {
@@ -1364,11 +1364,11 @@ PostDisplayDiagnosticHeader (
   )
 {
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2554");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
-  Print (L"\x2557\n");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
+  Print (L"+\n");
   PostDisplayColor (WS_COLOR_HEADER);
-  Print (L"  \x2502 WS.FIRMWARE POST \x2502 DIAGNOSTIC CONSOLE");
+  Print (L"  | WS.FIRMWARE POST | DIAGNOSTIC CONSOLE");
   {
     INT32 Pad;
     Pad = mScreenCols - 4 - 36;
@@ -1378,10 +1378,10 @@ PostDisplayDiagnosticHeader (
     }
   }
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"\x2502\n");
-  Print (L"  \x255A");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
-  Print (L"\x255D\n");
+  Print (L"|\n");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
+  Print (L"+\n");
   PostDisplayResetColor ();
 
   if (Context != NULL) {
@@ -1405,11 +1405,11 @@ PostDisplayBurnInHeader (
   )
 {
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  \x2554");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
-  Print (L"\x2557\n");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
+  Print (L"+\n");
   PostDisplayColor (WS_COLOR_ERROR);
-  Print (L"  \x2502 WS.FIRMWARE POST \x2502 BURN-IN ENGINE");
+  Print (L"  | WS.FIRMWARE POST | BURN-IN ENGINE");
   {
     INT32 Pad;
     Pad = mScreenCols - 4 - 33;
@@ -1419,10 +1419,10 @@ PostDisplayBurnInHeader (
     }
   }
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"\x2502\n");
-  Print (L"  \x255A");
-  PostDisplayRepeatChar (L'\x2550', mScreenCols - 4);
-  Print (L"\x255D\n");
+  Print (L"|\n");
+  Print (L"  +");
+  PostDisplayRepeatChar (L'=', mScreenCols - 4);
+  Print (L"+\n");
   PostDisplayResetColor ();
 
   PostDisplayColor (WS_COLOR_BRIGHT);
@@ -1672,7 +1672,7 @@ PostDisplayErrorScreen (
   PostDisplayClearRow (Row);
   PostDisplaySetCursor (2, Row);
   PostDisplayColor (WS_COLOR_ERROR);
-  Print (L"  HALT — Critical POST error.");
+  Print (L"  HALT -- Critical POST error.");
   PostDisplayResetColor ();
   Row++;
 

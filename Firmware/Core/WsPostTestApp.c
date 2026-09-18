@@ -632,6 +632,15 @@ PostTestAppEntry (
   TestInitializeAndReset ();
   Print (L"\n");
 
+  Print (L"  --- Press any key to continue ---\n");
+  {
+    EFI_INPUT_KEY  Key;
+    UINTN          WaitIndex;
+    gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &WaitIndex);
+    gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
+  }
+  gST->ConOut->ClearScreen (gST->ConOut);
+
   Print (L"[SUITE] NULL Parameters\n");
   TestNullParameters ();
   Print (L"\n");

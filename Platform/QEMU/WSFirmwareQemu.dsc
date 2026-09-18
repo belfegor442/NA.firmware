@@ -23,7 +23,7 @@
   SUPPORTED_ARCHITECTURES        = X64
   BUILD_TARGETS                  = NOOPT|DEBUG|RELEASE
   SKUID_IDENTIFIER               = DEFAULT
-  FLASH_DEFINITION               = ../Platform/QEMU/WSFirmwareQemu.fdf
+  FLASH_DEFINITION               = Platform/QEMU/WSFirmwareQemu.fdf
 
   #
   # Defines for default states.  These can be changed on the command line.
@@ -121,15 +121,13 @@
 !include NetworkPkg/NetworkBuildOptions.dsc.inc
 
 [BuildOptions.common.EDKII.DXE_RUNTIME_DRIVER, BuildOptions.common.EDKII.DXE_DRIVER, BuildOptions.common.EDKII.UEFI_DRIVER, BuildOptions.common.EDKII.DXE_CORE, BuildOptions.common.EDKII.UEFI_APPLICATION]
-  GCC:*_*_*_DLINK_FLAGS = -z common-page-size=0x1000
   XCODE:*_*_*_DLINK_FLAGS = -seg1addr 0x1000 -segalign 0x1000
   XCODE:*_*_*_MTOC_FLAGS = -align 0x1000
   CLANGPDB:*_*_*_DLINK_FLAGS = /ALIGN:4096
 
 # Force PE/COFF sections to be aligned at 4KB boundaries to support page level
 # protection of MM/MM_CORE modules
-[BuildOptions.common.EDKII.DXE_SMM_DRIVER, BuildOptions.common.EDKII.SMM_CORE, BuildOptions.common.EDKII.MM_CORE_STANDALONE, BuildOptions.common.EDKII.MM_STANDALONE]
-  GCC:*_*_*_DLINK_FLAGS = -z common-page-size=0x1000
+[BuildOptions.common.EDKII.DXE_SMM_DRIVER, BuildOptions.common.EDKII.DXE_SMM_CORE, BuildOptions.common.EDKII.DXE_MM_CORE_STANDALONE, BuildOptions.common.EDKII.DXE_MM_STANDALONE]
   XCODE:*_*_*_DLINK_FLAGS = -seg1addr 0x1000 -segalign 0x1000
   XCODE:*_*_*_MTOC_FLAGS = -align 0x1000
   CLANGPDB:*_*_*_DLINK_FLAGS = /ALIGN:4096
@@ -1204,16 +1202,16 @@
   #
   # WS.firmware Custom Module
   #
-  ../Firmware/Core/WSFirmwareCore.inf
-  ../Firmware/Core/WsmTimerLib.inf
-  ../Firmware/Core/WsPostTestApp.inf {
+  Firmware/Core/WSFirmwareCore.inf
+  Firmware/Core/WsmTimerLib.inf
+  Firmware/Core/WsPostTestApp.inf {
     <LibraryClasses>
-      TimerLib|../Firmware/Core/WsmTimerLib.inf
+      TimerLib|Firmware/Core/WsmTimerLib.inf
   }
-  ../Tests/Unit/WsPostManagerTest.inf
-  ../Firmware/Core/WsPostLogViewer.inf {
+  Tests/Unit/WsPostManagerTest.inf
+  Firmware/Core/WsPostLogViewer.inf {
     <LibraryClasses>
-      TimerLib|../Firmware/Core/WsmTimerLib.inf
+      TimerLib|Firmware/Core/WsmTimerLib.inf
   }
 
   MdeModulePkg/Bus/Isa/Ps2MouseDxe/Ps2MouseDxe.inf
