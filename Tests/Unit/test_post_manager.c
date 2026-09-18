@@ -15,6 +15,13 @@
 #include <Library/BaseMemoryLib.h>
 
 //
+// MSVC x64 __chkstk stub - no-op for UEFI environment.
+//
+#ifdef _MSC_VER
+void __chkstk(void) { }
+#endif
+
+//
 // Redefine STATIC to expose internal functions for testing.
 //
 #undef STATIC
@@ -26,6 +33,7 @@
 #include "../../Firmware/POST/PostBootPolicy.c"
 #include "../../Firmware/POST/PostHistory.c"
 #include "../../Firmware/POST/PostEvents.c"
+#include "../../Firmware/POST/PostDisplayEvents.c"
 #include "../../Firmware/POST/PostLogger.c"
 
 STATIC UINTN  mTestPass = 0;

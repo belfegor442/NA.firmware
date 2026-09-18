@@ -22,9 +22,15 @@ $WsFirmwareRoot = Split-Path -Parent $ScriptDir
 $Edk2Root = Join-Path (Split-Path -Parent $WsFirmwareRoot) "edk2"
 
 # Find QEMU
-$msys2Path = "C:\msys64"
-$qemuPath = Join-Path $msys2Path "mingw64\bin\qemu-system-x86_64.exe"
-if (-not (Test-Path $qemuPath)) {
+$qemuSearchPaths = @(
+    "C:\Program Files\qemu\qemu-system-x86_64.exe",
+    "C:\msys64\mingw64\bin\qemu-system-x86_64.exe"
+)
+$qemuPath = $null
+foreach ($p in $qemuSearchPaths) {
+    if (Test-Path $p) { $qemuPath = $p; break }
+}
+if (-not $qemuPath) {
     $qemuPath = "qemu-system-x86_64"
 }
 

@@ -1,19 +1,10 @@
-/** @file
- *  POST Display Implementation — WS.firmware Industrial Visual System
+﻿/** @file
+ *  POST Display Implementation - WS.firmware Two-Column Industrial Layout
  *
- *  Complete visual redesign providing a professional, industrial firmware
- *  aesthetic with adaptive layout, watermark system, HUD borders, timeline,
- *  technical noise area, and mode-specific presentations.
- *
- *  Architecture:
- *    - Adaptive layout detects console dimensions via ConOut->QueryMode
- *    - All screen writes are bounds-checked against actual console size
- *    - Public API signatures preserved for backward compatibility
- *    - Static helpers handle individual visual components
- *    - Color palette communicates system state consistently
+ *  Two-column layout with multiple titled panels, adaptive sizing,
+ *  technical noise/system trace, and mode-specific presentations.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
- *
  *  SPDX-License-Identifier: BSD-2-Clause-Patent
  */
 
@@ -41,54 +32,76 @@
 #define WS_COLOR_MUTED    EFI_TEXT_ATTR (EFI_DARKGRAY,   EFI_BLACK)
 #define WS_COLOR_DIM      EFI_TEXT_ATTR (EFI_DARKGRAY,   EFI_BLACK)
 #define WS_COLOR_BRIGHT   EFI_TEXT_ATTR (EFI_WHITE,      EFI_BLACK)
+#define WS_COLOR_CYAN     EFI_TEXT_ATTR (EFI_LIGHTCYAN,  EFI_BLACK)
+#define WS_COLOR_HIGHLIGHT EFI_TEXT_ATTR (EFI_BLACK,     EFI_CYAN)
+#define WS_COLOR_BADGE    EFI_TEXT_ATTR (EFI_BLACK,      EFI_CYAN)
 
 /* ===========================================================================
- *  ADAPTIVE LAYOUT
- *
- *  Row layout (for 25+ row consoles):
- *    Row  0-3  : Header frame
- *    Row  4    : HUD left | mode/status | HUD right
- *    Row  5    : Blank
- *    Row  6    : Column labels
- *    Row  7-18 : Stage rows (up to 12 stages)
- *    Row 19    : Separator
- *    Row 20-23 : Detail area
- *    Row 24    : Status bar
+ *  LAYOUT CONSTANTS
  * =========================================================================== */
 
 #define WS_MIN_COLUMNS      60
 #define WS_MIN_ROWS         20
 #define WS_MAX_STAGES       12
-#define WS_DETAIL_ROWS      4
-#define WS_HEADER_ROWS      4
+#define WS_HEADER_ROWS      2
+#define WS_STATUS_ROWS      1
 #define WS_FRAME_TOP        0
+#define WS_COL_DIV_GAP      1
+
+/* ===========================================================================
+ *  LAYOUT VARIABLES
+ * =========================================================================== */
 
 STATIC INT32  mScreenCols   = 80;
 STATIC INT32  mScreenRows   = 25;
-STATIC INT32  mStageFirstRow;
-STATIC INT32  mDetailFirstRow;
+
+STATIC INT32  mLeftColEnd;
+STATIC INT32  mRightColStart;
+STATIC INT32  mContentStartRow;
+STATIC INT32  mContentEndRow;
 STATIC INT32  mStatusRow;
-STATIC INT32  mStageCount   = WS_MAX_STAGES;
+
+STATIC INT32  mSeqTableTitleRow;
+STATIC INT32  mSeqTableHeaderRow;
+STATIC INT32  mSeqTableFirstRow;
+STATIC INT32  mSeqTableRowCount;
+STATIC INT32  mCurrentOpTitleRow;
+STATIC INT32  mCurrentOpStartRow;
+STATIC INT32  mCurrentOpEndRow;
+STATIC INT32  mTraceTitleRow;
+STATIC INT32  mTraceFirstRow;
+STATIC INT32  mTraceEndRow;
+STATIC INT32  mTraceRowCount;
+
+STATIC INT32  mHwStatusTitleRow;
+STATIC INT32  mHwStatusFirstRow;
+STATIC INT32  mSysInfoFirstRow;
+STATIC INT32  mMetricsTitleRow;
+STATIC INT32  mMetricsFirstRow;
+STATIC INT32  mModeTitleRow;
+STATIC INT32  mModeFirstRow;
+STATIC INT32  mQuickInfoTitleRow;
+STATIC INT32  mQuickInfoFirstRow;
 
 STATIC INT32  mPostDisplayCurrentStageRow = -1;
 STATIC INT32  mPostDisplayCurrentDetailRow;
 STATIC BOOLEAN mPostDisplayLive = FALSE;
 STATIC WS_POST_MODE mPostDisplayMode = PostModeNormal;
 
+STATIC UINT8  mCurrentPostCode;
+STATIC UINT8  mCurrentStageNum;
+STATIC UINT8  mTotalStages;
+STATIC INT32  mDetailWriteRow;
+
 /* ===========================================================================
- *  TECHNICAL NOISE SYSTEM
- *
- *  Circular buffer of hardware telemetry lines displayed on row 5.
- *  Each stage pushes raw hex/addr data; the renderer rotates through them.
+ *  TECHNICAL NOISE / SYSTEM TRACE BUFFER
  * =========================================================================== */
 
 #define WS_NOISE_MAX_LINES  8
-#define WS_NOISE_ROW        5
-#define WS_NOISE_LABEL      L"> "
-#define WS_NOISE_LABEL_LEN  1
 
 typedef struct {
   CHAR16  Lines[WS_NOISE_MAX_LINES][80];
+  UINT64  Timestamps[WS_NOISE_MAX_LINES];
   UINT8   Count;
   UINT8   Index;
 } WS_NOISE_BUFFER;
@@ -168,6 +181,26 @@ PostDisplayClearRow (
 
 STATIC
 VOID
+PostDisplayClearRowRegion (
+  IN INT32 Row,
+  IN INT32 StartCol,
+  IN INT32 EndCol
+  )
+{
+  INT32 Index;
+
+  if (!PostDisplaySetCursor (StartCol, Row)) {
+    return;
+  }
+
+  for (Index = StartCol; Index < EndCol && Index < mScreenCols; Index++) {
+    Print (L" ");
+  }
+  PostDisplaySetCursor (StartCol, Row);
+}
+
+STATIC
+VOID
 PostDisplayRepeatChar (
   IN CHAR16  Char,
   IN INT32   Count
@@ -182,427 +215,36 @@ PostDisplayRepeatChar (
 
 STATIC
 VOID
-PostDisplayPadLine (
-  IN INT32 StartCol,
-  IN INT32 TotalWidth
+PostDisplayPadTo (
+  IN INT32 Col
   )
 {
-  INT32 Pad;
-  INT32 Used;
-
-  Used = StartCol;
-  Pad = TotalWidth - StartCol;
-  while (Pad > 0 && Used < mScreenCols) {
+  INT32 Current;
+  Current = Col;
+  while (Current < mScreenCols) {
     Print (L" ");
-    Used++;
-    Pad--;
-  }
-}
-
-VOID
-PostDisplayNoiseUpdate (
-  IN CONST CHAR16 *Line
-  )
-{
-  UINTN Len;
-  UINTN Src;
-
-  if (Line == NULL) {
-    return;
-  }
-
-  Len = 0;
-  while (Line[Len] != L'\0' && Len < 77) {
-    Len++;
-  }
-
-  for (Src = 0; Src < Len; Src++) {
-    mNoiseBuffer.Lines[mNoiseBuffer.Index][Src] = Line[Src];
-  }
-  mNoiseBuffer.Lines[mNoiseBuffer.Index][Len] = L'\0';
-
-  mNoiseBuffer.Index = (mNoiseBuffer.Index + 1) % WS_NOISE_MAX_LINES;
-  if (mNoiseBuffer.Count < WS_NOISE_MAX_LINES) {
-    mNoiseBuffer.Count++;
+    Current++;
   }
 }
 
 STATIC
-VOID
-PostDisplayInitLayout (
-  VOID
+INT32
+PostDisplayStrLen (
+  IN CONST CHAR16 *Str
   )
 {
-  if (gST != NULL && gST->ConOut != NULL && gST->ConOut->Mode != NULL) {
-    UINTN Cols = 0;
-    UINTN Rows = 0;
-    gST->ConOut->QueryMode (gST->ConOut, gST->ConOut->Mode->Mode, &Cols, &Rows);
-    if (Cols >= WS_MIN_COLUMNS && Rows >= WS_MIN_ROWS) {
-      mScreenCols = (INT32)Cols;
-      mScreenRows = (INT32)Rows;
-    } else if (Cols > 0 && Rows > 0) {
-      mScreenCols = (INT32)Cols;
-      mScreenRows = (INT32)Rows;
+  INT32 Len = 0;
+  if (Str != NULL) {
+    while (Str[Len] != L'\0') {
+      Len++;
     }
   }
-
-  mStageFirstRow  = WS_HEADER_ROWS + 3;
-  mStageCount     = mScreenRows - WS_HEADER_ROWS - WS_DETAIL_ROWS - 5;
-  if (mStageCount > WS_MAX_STAGES) {
-    mStageCount = WS_MAX_STAGES;
-  }
-  if (mStageCount < 4) {
-    mStageCount = 4;
-  }
-  mDetailFirstRow = mStageFirstRow + mStageCount + 1;
-  mStatusRow      = mScreenRows - 1;
+  return Len;
 }
 
 /* ===========================================================================
- *  FRAME ELEMENTS
+ *  FORMATTING HELPERS
  * =========================================================================== */
-
-STATIC
-VOID
-PostDisplayDrawSeparator (
-  IN INT32 Row
-  )
-{
-  if (!PostDisplaySetCursor (0, Row)) {
-    return;
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  ");
-  PostDisplayRepeatChar (L'-', mScreenCols - 4);
-  Print (L"  ");
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayDrawDoubleSeparator (
-  IN INT32 Row
-  )
-{
-  if (!PostDisplaySetCursor (0, Row)) {
-    return;
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  ");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"  ");
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayDrawBoxTop (
-  IN INT32 Row,
-  IN CONST CHAR16 *Title
-  )
-{
-  INT32 TitleLen;
-  INT32 Pad;
-
-  if (!PostDisplaySetCursor (0, Row)) {
-    return;
-  }
-
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  +");
-  TitleLen = 0;
-  if (Title != NULL) {
-    while (Title[TitleLen] != L'\0') {
-      TitleLen++;
-    }
-  }
-
-  if (TitleLen > 0) {
-    Print (L"-- ");
-    PostDisplayColor (WS_COLOR_ACCENT);
-    Print (L"%s", Title);
-    PostDisplayColor (WS_COLOR_DIM);
-    TitleLen += 4;
-    Pad = mScreenCols - 4 - TitleLen - 1;
-    if (Pad > 0) {
-      PostDisplayRepeatChar (L'-', Pad);
-    }
-  } else {
-    Pad = mScreenCols - 4 - 1;
-    if (Pad > 0) {
-      PostDisplayRepeatChar (L'-', Pad);
-    }
-  }
-  Print (L"+");
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayDrawBoxBottom (
-  IN INT32 Row
-  )
-{
-  if (!PostDisplaySetCursor (0, Row)) {
-    return;
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  +");
-  PostDisplayRepeatChar (L'-', mScreenCols - 4 - 1);
-  Print (L"+");
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayWatermark (
-  IN WS_POST_MODE Mode
-  )
-{
-  INT32 Row;
-  INT32 Col;
-  INT32 Width;
-  CONST CHAR16 *Text;
-
-  switch (Mode) {
-    case PostModeDiagnostic:
-      Text = L"WS.FW // DIAGNOSTIC";
-      break;
-    case PostModeExtended:
-      Text = L"WS.FW // EXTENDED";
-      break;
-    case PostModeQuick:
-      Text = L"WS.FW // QUICK";
-      break;
-    case PostModeNormal:
-    default:
-      Text = L"WS.FIRMWARE";
-      break;
-  }
-
-  Width = 0;
-  while (Text[Width] != L'\0') {
-    Width++;
-  }
-
-  PostDisplayColor (WS_COLOR_DIM);
-  for (Row = WS_HEADER_ROWS + 1; Row < mStageFirstRow - 1; Row++) {
-    if (Row % 3 == 0) {
-      Col = (mScreenCols - Width) / 2;
-      if (Col >= 0 && Row >= 0 && Row < mScreenRows) {
-        PostDisplaySetCursor (Col, Row);
-        Print (L"%s", Text);
-      }
-    }
-  }
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayNoiseRender (
-  VOID
-  )
-{
-  UINT8 LinesToShow;
-  UINT8 I;
-  UINT8 BufIdx;
-  INT32 Col;
-  INT32 Width;
-  INT32 LabelWidth;
-
-  if (mNoiseBuffer.Count == 0) {
-    return;
-  }
-
-  switch (mPostDisplayMode) {
-    case PostModeQuick:      return;
-    case PostModeNormal:     LinesToShow = 1; break;
-    case PostModeExtended:   LinesToShow = 2; break;
-    case PostModeDiagnostic: LinesToShow = 3; break;
-    default:                 LinesToShow = 1; break;
-  }
-
-  if (LinesToShow > mNoiseBuffer.Count) {
-    LinesToShow = mNoiseBuffer.Count;
-  }
-
-  LabelWidth = 2;
-  BufIdx = (mNoiseBuffer.Index + WS_NOISE_MAX_LINES - LinesToShow) %
-           WS_NOISE_MAX_LINES;
-
-  for (I = 0; I < LinesToShow; I++) {
-    if (BufIdx >= WS_NOISE_MAX_LINES) {
-      BufIdx = 0;
-    }
-    Width = 0;
-    while (mNoiseBuffer.Lines[BufIdx][Width] != L'\0' && Width < 77) {
-      Width++;
-    }
-
-    Col = 2;
-    if (Col + LabelWidth + Width > mScreenCols - 2) {
-      Width = mScreenCols - 2 - Col - LabelWidth;
-    }
-
-    if (Col >= 0 && WS_NOISE_ROW >= 0 && WS_NOISE_ROW < mScreenRows) {
-      PostDisplaySetCursor (Col, WS_NOISE_ROW);
-      PostDisplayColor (WS_COLOR_ACCENT);
-      Print (L"%s", WS_NOISE_LABEL);
-      PostDisplayColor (WS_COLOR_DIM);
-      Print (L"%s", mNoiseBuffer.Lines[BufIdx]);
-    }
-
-    BufIdx++;
-  }
-
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayHudLeft (
-  IN UINT8  PostCode
-  )
-{
-  if (!PostDisplaySetCursor (0, WS_HEADER_ROWS)) {
-    return;
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L" | ");
-  PostDisplayColor (WS_COLOR_ACCENT);
-  Print (L"WS.FW");
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L" | ");
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayHudRight (
-  IN UINT8  PostCode
-  )
-{
-  INT32 Pos;
-
-  Pos = mScreenCols - 16;
-  if (Pos < 0) {
-    return;
-  }
-  if (!PostDisplaySetCursor (Pos, WS_HEADER_ROWS)) {
-    return;
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"| ");
-  PostDisplayColor (WS_COLOR_BRIGHT);
-  Print (L"POST %02X", PostCode);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L" |");
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplaySystemIndicator (
-  IN INT32   Col,
-  IN INT32   Row,
-  IN CONST CHAR16 *Label,
-  IN UINTN   State
-  )
-{
-  if (!PostDisplaySetCursor (Col, Row)) {
-    return;
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"%s ", Label);
-  switch (State) {
-    case 0:
-      PostDisplayColor (WS_COLOR_DIM);
-      Print (L"*");
-      break;
-    case 1:
-      PostDisplayColor (WS_COLOR_PASS);
-      Print (L"*");
-      break;
-    case 2:
-      PostDisplayColor (WS_COLOR_WARN);
-      Print (L"o");
-      break;
-    case 3:
-      PostDisplayColor (WS_COLOR_ERROR);
-      Print (L"o");
-      break;
-    default:
-      PostDisplayColor (WS_COLOR_DIM);
-      Print (L"o");
-      break;
-  }
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayProgressTimeline (
-  IN INT32 Row
-  )
-{
-  INT32 Index;
-  INT32 Width;
-  INT32 SlotWidth;
-  INT32 Col;
-  CONST CHAR16 *Names[] = {
-    L"FW", L"CPU", L"MEM", L"PLT", L"PCI",
-    L"STO", L"DSP", L"INP", L"USB", L"NET", L"BOOT"
-  };
-  INT32 NameCount;
-
-  NameCount = 11;
-  Width = mScreenCols - 4;
-  SlotWidth = Width / NameCount;
-  if (SlotWidth < 4) {
-    SlotWidth = 4;
-  }
-
-  if (!PostDisplaySetCursor (2, Row)) {
-    return;
-  }
-
-  PostDisplayColor (WS_COLOR_DIM);
-  for (Index = 0; Index < NameCount && Index < mStageCount; Index++) {
-    Col = 2 + Index * SlotWidth;
-    if (Col + 4 > mScreenCols) {
-      break;
-    }
-    PostDisplaySetCursor (Col, Row);
-    PostDisplayColor (WS_COLOR_DIM);
-    Print (L"%s", Names[Index]);
-    if (Index < NameCount - 1 && Index < mStageCount - 1) {
-      Col += 3;
-      if (Col < mScreenCols) {
-        PostDisplaySetCursor (Col, Row);
-        Print (L"--");
-      }
-    }
-  }
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayModeString (
-  IN  WS_POST_MODE Mode,
-  OUT CHAR16       *Buf,
-  IN  UINTN         BufSize
-  )
-{
-  switch (Mode) {
-    case PostModeQuick:      UnicodeSPrint (Buf, BufSize, L"QUICK");      break;
-    case PostModeNormal:     UnicodeSPrint (Buf, BufSize, L"NORMAL");     break;
-    case PostModeExtended:   UnicodeSPrint (Buf, BufSize, L"EXTENDED");   break;
-    case PostModeDiagnostic: UnicodeSPrint (Buf, BufSize, L"DIAGNOSTIC"); break;
-    default:                 UnicodeSPrint (Buf, BufSize, L"UNKNOWN");    break;
-  }
-}
 
 STATIC
 VOID
@@ -630,6 +272,47 @@ PostDisplayFormatDuration (
 }
 
 STATIC
+VOID
+PostDisplayFormatElapsed (
+  IN  UINT64 ElapsedUs,
+  OUT CHAR16 *Buf,
+  IN  UINTN   BufSize
+  )
+{
+  UINT32 TotalSec;
+  UINT32 Hour;
+  UINT32 Min;
+  UINT32 Sec;
+
+  if (Buf == NULL || BufSize == 0) {
+    return;
+  }
+
+  TotalSec = (UINT32)(ElapsedUs / 1000000);
+  Hour = TotalSec / 3600;
+  Min = (TotalSec % 3600) / 60;
+  Sec = TotalSec % 60;
+  UnicodeSPrint (Buf, BufSize, L"%02u:%02u:%02u", Hour, Min, Sec);
+}
+
+STATIC
+VOID
+PostDisplayModeString (
+  IN  WS_POST_MODE Mode,
+  OUT CHAR16       *Buf,
+  IN  UINTN         BufSize
+  )
+{
+  switch (Mode) {
+    case PostModeQuick:      UnicodeSPrint (Buf, BufSize, L"QUICK");      break;
+    case PostModeNormal:     UnicodeSPrint (Buf, BufSize, L"NORMAL");     break;
+    case PostModeExtended:   UnicodeSPrint (Buf, BufSize, L"EXTENDED");   break;
+    case PostModeDiagnostic: UnicodeSPrint (Buf, BufSize, L"DIAGNOSTIC"); break;
+    default:                 UnicodeSPrint (Buf, BufSize, L"UNKNOWN");    break;
+  }
+}
+
+STATIC
 UINTN
 PostDisplayResultColor (
   IN WS_POST_RESULT Result
@@ -652,13 +335,13 @@ PostDisplayResultSymbol (
   )
 {
   switch (Result) {
-    case PostResultPass:        return L"+";
-    case PostResultWarning:     return L"!";
-    case PostResultError:       return L"x";
-    case PostResultSkipped:     return L"-";
-    case PostResultUnavailable: return L"o";
+    case PostResultPass:         return L"+";
+    case PostResultWarning:      return L"!";
+    case PostResultError:        return L"x";
+    case PostResultSkipped:      return L"-";
+    case PostResultUnavailable:  return L"o";
     case PostResultNotPerformed: return L"-";
-    default:                    return L"?";
+    default:                     return L"?";
   }
 }
 
@@ -669,53 +352,1027 @@ PostDisplayResultLabel (
   )
 {
   switch (Result) {
-    case PostResultPass:         return L"PASS";
+    case PostResultPass:         return L"OK";
     case PostResultWarning:      return L"WARN";
     case PostResultError:        return L"FAIL";
     case PostResultSkipped:      return L"SKIP";
-    case PostResultUnavailable:  return L"N/A";
-    case PostResultNotPerformed: return L"----";
-    default:                     return L"????";
+    case PostResultUnavailable:  return L" N/A";
+    case PostResultNotPerformed: return L" -- ";
+    default:                     return L" ?? ";
   }
 }
 
 STATIC
 CONST CHAR16 *
+PostDisplayResultBracket (
+  IN WS_POST_RESULT Result
+  )
+{
+  switch (Result) {
+    case PostResultPass:         return L"[  OK  ]";
+    case PostResultWarning:      return L"[ WARN ]";
+    case PostResultError:        return L"[ FAIL ]";
+    case PostResultSkipped:      return L"[ SKIP ]";
+    case PostResultUnavailable:  return L"[  N/A ]";
+    case PostResultNotPerformed: return L"[  --  ]";
+    default:                     return L"[  ??  ]";
+  }
+}
+
+STATIC
+VOID
 PostDisplayModeTag (
   IN WS_POST_MODE Mode
   )
 {
   switch (Mode) {
-    case PostModeQuick:      return L"Q";
-    case PostModeNormal:     return L"N";
-    case PostModeExtended:   return L"E";
-    case PostModeDiagnostic: return L"D";
-    default:                 return L"?";
+    case PostModeQuick:      Print (L"Q"); break;
+    case PostModeNormal:     Print (L"N"); break;
+    case PostModeExtended:   Print (L"E"); break;
+    case PostModeDiagnostic: Print (L"D"); break;
+    default:                 Print (L"?"); break;
   }
 }
 
 /* ===========================================================================
- *  POST CODE DISPLAY
+ *  BOX DRAWING HELPERS
  * =========================================================================== */
 
 STATIC
 VOID
-PostDisplayPostCode (
-  IN INT32   Col,
-  IN INT32   Row,
-  IN UINT8   PostCode
+PostDisplayDrawHLine (
+  IN INT32 Row,
+  IN INT32 StartCol,
+  IN INT32 EndCol,
+  IN CHAR16 LeftChar,
+  IN CHAR16 FillChar,
+  IN CHAR16 RightChar
   )
 {
+  if (!PostDisplaySetCursor (StartCol, Row)) {
+    return;
+  }
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"%c", LeftChar);
+  PostDisplayRepeatChar (FillChar, EndCol - StartCol - 2);
+  Print (L"%c", RightChar);
+  PostDisplayResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayDrawBoxTitle (
+  IN INT32 Row,
+  IN INT32 StartCol,
+  IN INT32 EndCol,
+  IN CONST CHAR16 *Title
+  )
+{
+  INT32 TitleLen;
+  INT32 Pad;
+
+  if (!PostDisplaySetCursor (StartCol, Row)) {
+    return;
+  }
+
+  TitleLen = PostDisplayStrLen (Title);
+
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"+");
+  if (TitleLen > 0) {
+    Print (L" ");
+    PostDisplayColor (WS_COLOR_CYAN);
+    Print (L"%s", Title);
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L" ");
+    TitleLen += 4;
+  }
+  Pad = EndCol - StartCol - TitleLen - 2;
+  if (Pad > 0) {
+    PostDisplayRepeatChar (L'-', Pad);
+  }
+  Print (L"+");
+  PostDisplayResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayDrawBoxEnd (
+  IN INT32 Row,
+  IN INT32 StartCol,
+  IN INT32 EndCol
+  )
+{
+  PostDisplayDrawHLine (Row, StartCol, EndCol, L'+', L'-', L'+');
+}
+
+STATIC
+VOID
+PostDisplayDrawVLine (
+  IN INT32 Row
+  )
+{
+  if (Row >= 0 && Row < mScreenRows) {
+    PostDisplaySetCursor (mLeftColEnd + 1, Row);
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L"|");
+    PostDisplayResetColor ();
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawVLineRange (
+  IN INT32 StartRow,
+  IN INT32 EndRow
+  )
+{
+  INT32 Row;
+  for (Row = StartRow; Row <= EndRow; Row++) {
+    PostDisplayDrawVLine (Row);
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawProgressBar (
+  IN INT32 Row,
+  IN INT32 Col,
+  IN INT32 Width,
+  IN UINT8 Percent
+  )
+{
+  INT32 FillWidth;
+  INT32 I;
+  INT32 BarWidth;
+
   if (!PostDisplaySetCursor (Col, Row)) {
     return;
   }
-  PostDisplayColor (WS_COLOR_BRIGHT);
-  Print (L" %02X ", PostCode);
+
+  BarWidth = Width - 6;
+  if (BarWidth < 4) {
+    BarWidth = 4;
+  }
+
+  FillWidth = (BarWidth * (UINT32)Percent) / 100;
+
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"[");
+  PostDisplayColor (WS_COLOR_CYAN);
+  for (I = 0; I < FillWidth; I++) {
+    Print (L"=");
+  }
+  if (Percent < 100 && FillWidth < BarWidth) {
+    Print (L">");
+    FillWidth++;
+  }
+  PostDisplayColor (WS_COLOR_DIM);
+  for (I = FillWidth; I < BarWidth; I++) {
+    Print (L" ");
+  }
+  Print (L"]");
+  PostDisplayColor (WS_COLOR_CYAN);
+  Print (L" %3u%%", Percent);
+  PostDisplayResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayDrawBarGraph (
+  IN INT32 Row,
+  IN INT32 Col,
+  IN INT32 Width,
+  IN UINT8 Percent
+  )
+{
+  INT32 FillWidth;
+  INT32 I;
+
+  if (!PostDisplaySetCursor (Col, Row)) {
+    return;
+  }
+
+  FillWidth = (Width * (UINT32)Percent) / 100;
+
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"[");
+  PostDisplayColor (WS_COLOR_CYAN);
+  for (I = 0; I < FillWidth; I++) {
+    Print (L"=");
+  }
+  PostDisplayColor (WS_COLOR_DIM);
+  for (I = FillWidth; I < Width; I++) {
+    Print (L" ");
+  }
+  Print (L"]");
   PostDisplayResetColor ();
 }
 
 /* ===========================================================================
- *  FRAME RENDERING
+ *  NOISE / TRACE BUFFER
+ * =========================================================================== */
+
+STATIC
+VOID
+PostDisplayNoiseRender (
+  VOID
+  );
+
+VOID
+PostDisplayNoiseUpdate (
+  IN CONST CHAR16 *Line
+  )
+{
+  UINTN Len;
+  UINTN Src;
+  UINT64 Now;
+
+  if (Line == NULL) {
+    return;
+  }
+
+  Now = PostGetTimeUs ();
+
+  Len = 0;
+  while (Line[Len] != L'\0' && Len < 77) {
+    Len++;
+  }
+
+  for (Src = 0; Src < Len; Src++) {
+    mNoiseBuffer.Lines[mNoiseBuffer.Index][Src] = Line[Src];
+  }
+  mNoiseBuffer.Lines[mNoiseBuffer.Index][Len] = L'\0';
+  mNoiseBuffer.Timestamps[mNoiseBuffer.Index] = Now;
+
+  mNoiseBuffer.Index = (mNoiseBuffer.Index + 1) % WS_NOISE_MAX_LINES;
+  if (mNoiseBuffer.Count < WS_NOISE_MAX_LINES) {
+    mNoiseBuffer.Count++;
+  }
+
+  if (mPostDisplayLive) {
+    PostDisplayNoiseRender ();
+  }
+}
+
+/* ===========================================================================
+ *  LAYOUT INITIALIZATION
+ * =========================================================================== */
+
+STATIC
+VOID
+PostDisplayInitLayout (
+  VOID
+  )
+{
+  if (gST != NULL && gST->ConOut != NULL && gST->ConOut->Mode != NULL) {
+    UINTN Cols = 0;
+    UINTN Rows = 0;
+    gST->ConOut->QueryMode (gST->ConOut, gST->ConOut->Mode->Mode, &Cols, &Rows);
+    if (Cols >= WS_MIN_COLUMNS && Rows >= WS_MIN_ROWS) {
+      mScreenCols = (INT32)Cols;
+      mScreenRows = (INT32)Rows;
+    } else if (Cols > 0 && Rows > 0) {
+      mScreenCols = (INT32)Cols;
+      mScreenRows = (INT32)Rows;
+    }
+  }
+
+  mLeftColEnd     = (mScreenCols * 60) / 100;
+  mRightColStart  = mLeftColEnd + WS_COL_DIV_GAP + 1;
+  mContentStartRow = WS_HEADER_ROWS + 1;
+  mContentEndRow   = mScreenRows - WS_STATUS_ROWS - 1;
+  mStatusRow       = mScreenRows - 1;
+
+  mTotalStages = WS_MAX_STAGES;
+  if (mTotalStages > 10) {
+    mTotalStages = 10;
+  }
+
+  {
+    INT32 AvailRows;
+    INT32 LeftAvail;
+    INT32 RightAvail;
+
+    AvailRows = mContentEndRow - mContentStartRow + 1;
+
+    mSeqTableTitleRow   = mContentStartRow;
+    mSeqTableHeaderRow  = mSeqTableTitleRow + 1;
+    mSeqTableFirstRow   = mSeqTableHeaderRow + 1;
+    mSeqTableRowCount   = mTotalStages;
+    if (mSeqTableRowCount > 10) {
+      mSeqTableRowCount = 10;
+    }
+
+    mCurrentOpTitleRow  = mSeqTableFirstRow + mSeqTableRowCount + 1;
+    mCurrentOpStartRow  = mCurrentOpTitleRow + 1;
+    mCurrentOpEndRow    = mCurrentOpStartRow + 3;
+
+    mTraceTitleRow      = mCurrentOpEndRow + 2;
+    mTraceFirstRow      = mTraceTitleRow + 1;
+    LeftAvail           = mContentEndRow - mTraceFirstRow + 1;
+    if (LeftAvail < 2) {
+      LeftAvail = 2;
+    }
+    mTraceEndRow        = mTraceFirstRow + LeftAvail - 1;
+    mTraceRowCount      = LeftAvail;
+
+    RightAvail = AvailRows;
+
+    mHwStatusTitleRow  = mContentStartRow;
+    mHwStatusFirstRow  = mHwStatusTitleRow + 1;
+    mSysInfoFirstRow   = mHwStatusFirstRow + 8;
+
+    mMetricsTitleRow   = mSysInfoFirstRow + 8;
+    mMetricsFirstRow   = mMetricsTitleRow + 1;
+
+    mModeTitleRow      = mMetricsFirstRow + 4;
+    mModeFirstRow      = mModeTitleRow + 1;
+
+    mQuickInfoTitleRow = mModeFirstRow + 5;
+    mQuickInfoFirstRow = mQuickInfoTitleRow + 1;
+  }
+}
+
+/* ===========================================================================
+ *  SECTION RENDERERS
+ * =========================================================================== */
+
+STATIC
+VOID
+PostDisplayDrawHeader (
+  VOID
+  )
+{
+  CHAR16 ModeStr[16];
+  CHAR16 BadgeStr[16];
+
+  PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
+  UnicodeSPrint (BadgeStr, sizeof (BadgeStr), L"POST 0x%02X", mCurrentPostCode);
+
+  PostDisplaySetCursor (0, 0);
+  PostDisplayColor (WS_COLOR_CYAN);
+  Print (L" w ");
+  PostDisplayColor (WS_COLOR_BRIGHT);
+  Print (L"WS.firmware");
+  PostDisplayResetColor ();
+
+  PostDisplaySetCursor (20, 0);
+  PostDisplayColor (WS_COLOR_CYAN);
+  Print (L"WS.FIRMWARE POST ENVIRONMENT");
+  PostDisplayResetColor ();
+
+  PostDisplaySetCursor (mScreenCols - 45, 0);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"v%d.%d.%d | %a",
+    WS_POST_MANAGER_VERSION_MAJOR,
+    WS_POST_MANAGER_VERSION_MINOR,
+    0,
+    WS_FIRMWARE_PLATFORM);
+  PostDisplayResetColor ();
+
+  PostDisplaySetCursor (mScreenCols - 14, 0);
+  PostDisplayColor (WS_COLOR_BADGE);
+  Print (L" %s ", BadgeStr);
+  PostDisplayResetColor ();
+
+  PostDisplaySetCursor (0, 1);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"BOOT MODE: ");
+  PostDisplayColor (WS_COLOR_CYAN);
+  PostDisplayModeTag (mPostDisplayMode);
+  PostDisplayResetColor ();
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"   |   BUILD: %d.%d.%d   |   PLATFORM: %a",
+    WS_POST_MANAGER_VERSION_MAJOR,
+    WS_POST_MANAGER_VERSION_MINOR,
+    0,
+    WS_FIRMWARE_PLATFORM);
+
+  {
+    CHAR16 ElapsedStr[16];
+    PostDisplayFormatElapsed (PostGetTimeUs (), ElapsedStr, sizeof (ElapsedStr));
+    PostDisplaySetCursor (mScreenCols - 16, 1);
+    PostDisplayColor (WS_COLOR_CYAN);
+    Print (L"%s", ElapsedStr);
+    PostDisplayResetColor ();
+  }
+
+  PostDisplayDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
+}
+
+STATIC
+VOID
+PostDisplayDrawVerticalDividers (
+  VOID
+  )
+{
+  INT32 Row;
+  for (Row = mContentStartRow; Row <= mContentEndRow; Row++) {
+    PostDisplayDrawVLine (Row);
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawSequenceFrame (
+  VOID
+  )
+{
+  PostDisplayDrawBoxTitle (mSeqTableTitleRow, 0, mLeftColEnd, L"POST SEQUENCE");
+
+  if (mSeqTableHeaderRow < mCurrentOpTitleRow) {
+    PostDisplayClearRowRegion (mSeqTableHeaderRow, 1, mLeftColEnd);
+    PostDisplaySetCursor (1, mSeqTableHeaderRow);
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L" #  STAGE               POST    TIME       STATUS");
+    PostDisplayResetColor ();
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawSequenceRow (
+  IN INT32   Row,
+  IN UINT8   Index,
+  IN UINT8   PostCode,
+  IN CONST CHAR16 *Name,
+  IN UINT64  DurationUs,
+  IN WS_POST_RESULT Result,
+  IN BOOLEAN IsRunning
+  )
+{
+  CHAR16 DurationStr[16];
+  INT32 Col;
+
+  if (Row < mSeqTableFirstRow || Row >= mSeqTableFirstRow + mSeqTableRowCount) {
+    return;
+  }
+
+  PostDisplayClearRowRegion (Row, 1, mLeftColEnd);
+  Col = 1;
+
+  PostDisplaySetCursor (Col, Row);
+  if (IsRunning) {
+    PostDisplayColor (WS_COLOR_BADGE);
+    Print (L" ");
+    PostDisplayResetColor ();
+    PostDisplaySetCursor (Col, Row);
+    PostDisplayColor (WS_COLOR_HIGHLIGHT);
+    {
+      INT32 C;
+      for (C = 0; C < mLeftColEnd - 1; C++) {
+        Print (L" ");
+      }
+    }
+    PostDisplayResetColor ();
+    PostDisplaySetCursor (Col, Row);
+    PostDisplayColor (WS_COLOR_BRIGHT);
+    Print (L">%02X ", Index + 1);
+  } else {
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L" %02X ", Index + 1);
+  }
+
+  PostDisplaySetCursor (6, Row);
+  if (IsRunning) {
+    PostDisplayColor (WS_COLOR_BADGE);
+  } else {
+    PostDisplayColor (WS_COLOR_CYAN);
+  }
+  {
+    INT32 NameLen;
+    INT32 Pad;
+    NameLen = PostDisplayStrLen (Name);
+    Print (L"%s", Name);
+    Pad = 20 - NameLen;
+    while (Pad > 0) {
+      Print (L" ");
+      Pad--;
+    }
+  }
+
+  PostDisplaySetCursor (27, Row);
+  if (IsRunning) {
+    PostDisplayColor (WS_COLOR_BADGE);
+  } else {
+    PostDisplayColor (WS_COLOR_DIM);
+  }
+  Print (L"  0x%02X  ", PostCode);
+
+  PostDisplaySetCursor (37, Row);
+  if (DurationUs > 0) {
+    PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
+    if (IsRunning) {
+      PostDisplayColor (WS_COLOR_BADGE);
+    } else {
+      PostDisplayColor (WS_COLOR_DIM);
+    }
+    Print (L"%-10s", DurationStr);
+  } else {
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L"  --:--   ");
+  }
+
+  PostDisplaySetCursor (48, Row);
+  if (IsRunning) {
+    PostDisplayColor (WS_COLOR_BADGE);
+    Print (L"[ RUNNING ]");
+  } else {
+    PostDisplayColor (PostDisplayResultColor (Result));
+    Print (L"%s", PostDisplayResultBracket (Result));
+  }
+
+  PostDisplayResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayDrawCurrentOpFrame (
+  VOID
+  )
+{
+  PostDisplayDrawBoxTitle (mCurrentOpTitleRow, 0, mLeftColEnd, L"CURRENT OPERATION");
+
+  PostDisplaySetCursor (mLeftColEnd - 14, mCurrentOpTitleRow);
+  PostDisplayColor (WS_COLOR_BADGE);
+  Print (L" RUNNING ");
+  PostDisplayResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayDrawCurrentOpContent (
+  IN UINT8        PostCode,
+  IN CONST CHAR16 *Name,
+  IN UINT8        StageNum
+  )
+{
+  INT32 Row;
+  INT32 RightBadgeCol;
+
+  RightBadgeCol = mLeftColEnd - 14;
+
+  Row = mCurrentOpStartRow;
+  PostDisplayClearRowRegion (Row, 1, mLeftColEnd);
+  PostDisplaySetCursor (1, Row);
+  PostDisplayColor (WS_COLOR_BRIGHT);
+  Print (L"%s", Name != NULL ? Name : L"Unknown");
+  PostDisplayResetColor ();
+
+  PostDisplaySetCursor (RightBadgeCol, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"+----------+");
+  PostDisplaySetCursor (RightBadgeCol, Row + 1);
+  Print (L"| POST CODE|");
+  PostDisplaySetCursor (RightBadgeCol, Row + 2);
+  PostDisplayColor (WS_COLOR_CYAN);
+  Print (L"|  0x%02X    |", PostCode);
+  PostDisplayResetColor ();
+  PostDisplaySetCursor (RightBadgeCol, Row + 3);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"+----------+");
+
+  {
+    INT32 PRow;
+    PRow = mCurrentOpEndRow;
+    if (PRow < mTraceTitleRow - 1) {
+      PostDisplayClearRowRegion (PRow, 1, mLeftColEnd);
+      {
+        UINT8 Percent;
+        Percent = (StageNum * 100) / mTotalStages;
+        PostDisplayDrawProgressBar (PRow, 2, RightBadgeCol - 3, Percent);
+      }
+    }
+  }
+
+  PostDisplayResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayDrawCurrentOpDetails (
+  IN CONST CHAR16 *Label,
+  IN CONST CHAR16 *Value
+  )
+{
+  INT32 RightBadgeCol;
+
+  RightBadgeCol = mLeftColEnd - 14;
+
+  if (mDetailWriteRow < 0 || mDetailWriteRow >= mCurrentOpEndRow) {
+    return;
+  }
+
+  PostDisplayClearRowRegion (mDetailWriteRow, 1, RightBadgeCol - 1);
+  PostDisplaySetCursor (1, mDetailWriteRow);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"%s: ", Label);
+  PostDisplayResetColor ();
+  Print (L"%s", Value != NULL ? Value : L"-");
+  PostDisplayResetColor ();
+
+  mDetailWriteRow++;
+}
+
+STATIC
+VOID
+PostDisplayDrawTraceFrame (
+  VOID
+  )
+{
+  PostDisplayDrawBoxTitle (mTraceTitleRow, 0, mLeftColEnd, L"SYSTEM TRACE");
+}
+
+STATIC
+VOID
+PostDisplayNoiseRender (
+  VOID
+  )
+{
+  UINT8 LinesToShow;
+  UINT8 I;
+  UINT8 BufIdx;
+  INT32 Row;
+  CHAR16 TimeStr[16];
+
+  if (!mPostDisplayLive || mNoiseBuffer.Count == 0) {
+    return;
+  }
+
+  switch (mPostDisplayMode) {
+    case PostModeQuick:      LinesToShow = 0; break;
+    case PostModeNormal:     LinesToShow = 1; break;
+    case PostModeExtended:   LinesToShow = 2; break;
+    case PostModeDiagnostic: LinesToShow = 3; break;
+    default:                 LinesToShow = 1; break;
+  }
+
+  if ((INT32)LinesToShow > mTraceRowCount) {
+    LinesToShow = (UINT8)mTraceRowCount;
+  }
+  if (LinesToShow > mNoiseBuffer.Count) {
+    LinesToShow = mNoiseBuffer.Count;
+  }
+
+  BufIdx = (mNoiseBuffer.Index + WS_NOISE_MAX_LINES - LinesToShow) %
+           WS_NOISE_MAX_LINES;
+
+  Row = mTraceFirstRow + mTraceRowCount - LinesToShow;
+
+  for (I = 0; I < LinesToShow; I++) {
+    if (BufIdx >= WS_NOISE_MAX_LINES) {
+      BufIdx = 0;
+    }
+    PostDisplayClearRowRegion (Row, 1, mLeftColEnd);
+    PostDisplaySetCursor (1, Row);
+    PostDisplayFormatElapsed (mNoiseBuffer.Timestamps[BufIdx], TimeStr, sizeof (TimeStr));
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L"[%s]  ", TimeStr);
+    PostDisplayResetColor ();
+    Print (L"%s", mNoiseBuffer.Lines[BufIdx]);
+    Row++;
+    BufIdx++;
+  }
+
+  PostDisplayResetColor ();
+}
+
+/* Right column panel renderers */
+
+STATIC
+VOID
+PostDisplayDrawHwStatusFrame (
+  VOID
+  )
+{
+  PostDisplayDrawBoxTitle (mHwStatusTitleRow, mRightColStart, mScreenCols - 1, L"HARDWARE STATUS");
+}
+
+STATIC
+VOID
+PostDisplayDrawHwStatusDots (
+  IN WS_POST_MANAGER_CONTEXT *Context
+  )
+{
+  CONST CHAR16 *Names[] = { L"SYS", L"CPU", L"MEM", L"PCI", L"IO", L"STORAGE", L"NET" };
+  INT32 I;
+  INT32 Row;
+  INT32 DotCol;
+  UINT8 StageIndices[] = { 0, 2, 3, 5, 8, 6, 10 };
+
+  DotCol = mRightColStart + 14;
+
+  for (I = 0; I < 7; I++) {
+    Row = mHwStatusFirstRow + I;
+    if (Row >= mSysInfoFirstRow) {
+      break;
+    }
+    PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+    PostDisplaySetCursor (mRightColStart + 1, Row);
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L"[*] ");
+    PostDisplayResetColor ();
+    Print (L"%-8s", Names[I]);
+
+    if (Context != NULL && StageIndices[I] < Context->StageCount) {
+      PostDisplaySetCursor (DotCol, Row);
+      switch (Context->Stages[StageIndices[I]].Result) {
+        case PostResultPass:
+          PostDisplayColor (WS_COLOR_PASS);
+          Print (L"*");
+          break;
+        case PostResultWarning:
+          PostDisplayColor (WS_COLOR_WARN);
+          Print (L"*");
+          break;
+        case PostResultError:
+          PostDisplayColor (WS_COLOR_ERROR);
+          Print (L"*");
+          break;
+        default:
+          if (StageIndices[I] == mCurrentStageNum && mPostDisplayLive) {
+            PostDisplayColor (WS_COLOR_CYAN);
+            Print (L"*");
+          } else {
+            PostDisplayColor (WS_COLOR_DIM);
+            Print (L".");
+          }
+          break;
+      }
+    } else {
+      PostDisplaySetCursor (DotCol, Row);
+      PostDisplayColor (WS_COLOR_DIM);
+      Print (L".");
+    }
+    PostDisplayResetColor ();
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawSysInfo (
+  VOID
+  )
+{
+  INT32 Row;
+
+  Row = mSysInfoFirstRow;
+  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  PostDisplaySetCursor (mRightColStart + 1, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"CPU        ");
+  PostDisplayResetColor ();
+  Print (L"QEMU 64-bit");
+
+  Row++;
+  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  PostDisplaySetCursor (mRightColStart + 1, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"MEMORY     ");
+  PostDisplayResetColor ();
+  Print (L"256 MB");
+
+  Row++;
+  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  PostDisplaySetCursor (mRightColStart + 1, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"STORAGE    ");
+  PostDisplayResetColor ();
+  Print (L"QEMU HD");
+
+  Row++;
+  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  PostDisplaySetCursor (mRightColStart + 1, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"DISPLAY    ");
+  PostDisplayResetColor ();
+  Print (L"VGA");
+
+  Row++;
+  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  PostDisplaySetCursor (mRightColStart + 1, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"NETWORK    ");
+  PostDisplayResetColor ();
+  Print (L"e1000");
+
+  Row++;
+  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  PostDisplaySetCursor (mRightColStart + 1, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"FIRMWARE   ");
+  PostDisplayResetColor ();
+  Print (L"%d.%d.%d",
+    WS_POST_MANAGER_VERSION_MAJOR,
+    WS_POST_MANAGER_VERSION_MINOR,
+    0);
+
+  Row++;
+  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  PostDisplaySetCursor (mRightColStart + 1, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"BUILD      ");
+  PostDisplayResetColor ();
+  Print (L"DEBUG");
+}
+
+STATIC
+VOID
+PostDisplayDrawMetricsFrame (
+  VOID
+  )
+{
+  INT32 Width;
+
+  PostDisplayDrawBoxTitle (mMetricsTitleRow, mRightColStart, mScreenCols - 1, L"SYSTEM METRICS");
+
+  Width = mScreenCols - mRightColStart - 20;
+
+  PostDisplayClearRowRegion (mMetricsFirstRow, mRightColStart + 1, mScreenCols - 1);
+  PostDisplaySetCursor (mRightColStart + 1, mMetricsFirstRow);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"TEMP    ");
+  PostDisplayResetColor ();
+  Print (L" 42C  ");
+  PostDisplayDrawBarGraph (mMetricsFirstRow, mRightColStart + 16, Width, 42);
+
+  PostDisplayClearRowRegion (mMetricsFirstRow + 1, mRightColStart + 1, mScreenCols - 1);
+  PostDisplaySetCursor (mRightColStart + 1, mMetricsFirstRow + 1);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"VOLTAGE ");
+  PostDisplayResetColor ();
+  Print (L"1.21V ");
+  PostDisplayDrawBarGraph (mMetricsFirstRow + 1, mRightColStart + 16, Width, 80);
+
+  PostDisplayClearRowRegion (mMetricsFirstRow + 2, mRightColStart + 1, mScreenCols - 1);
+  PostDisplaySetCursor (mRightColStart + 1, mMetricsFirstRow + 2);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"FAN     ");
+  PostDisplayResetColor ();
+  Print (L"1240  ");
+  PostDisplayDrawBarGraph (mMetricsFirstRow + 2, mRightColStart + 16, Width, 90);
+}
+
+STATIC
+VOID
+PostDisplayDrawModeFrame (
+  VOID
+  )
+{
+  INT32 I;
+  CONST CHAR16 *Modes[] = { L"NORMAL", L"DIAGNOSTIC", L"BURN-IN", L"RECOVERY" };
+  WS_POST_MODE ModeIds[] = { PostModeNormal, PostModeDiagnostic, PostModeQuick, PostModeExtended };
+  INT32 Row;
+
+  PostDisplayDrawBoxTitle (mModeTitleRow, mRightColStart, mScreenCols - 1, L"MODE");
+
+  for (I = 0; I < 4; I++) {
+    Row = mModeFirstRow + I;
+    if (Row >= mQuickInfoTitleRow) {
+      break;
+    }
+    PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+    PostDisplaySetCursor (mRightColStart + 1, Row);
+
+    if (ModeIds[I] == mPostDisplayMode) {
+      PostDisplayColor (WS_COLOR_BADGE);
+      {
+        INT32 C;
+        for (C = 0; C < mScreenCols - mRightColStart - 3; C++) {
+          Print (L" ");
+        }
+      }
+      PostDisplaySetCursor (mRightColStart + 1, Row);
+      PostDisplayColor (WS_COLOR_BADGE);
+      Print (L" %s ", Modes[I]);
+    } else {
+      PostDisplayColor (WS_COLOR_DIM);
+      Print (L"  %s", Modes[I]);
+    }
+    PostDisplayResetColor ();
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawQuickInfoFrame (
+  VOID
+  )
+{
+  INT32 Row;
+  INT32 Col;
+
+  PostDisplayDrawBoxTitle (mQuickInfoTitleRow, mRightColStart, mScreenCols - 1, L"QUICK INFO");
+
+  Col = mRightColStart + 1;
+
+  Row = mQuickInfoFirstRow;
+  PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
+  PostDisplaySetCursor (Col, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"BOOT DEV    ");
+  PostDisplayResetColor ();
+  Print (L"--");
+
+  Row++;
+  PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
+  PostDisplaySetCursor (Col, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"BOOT ORDER  ");
+  PostDisplayResetColor ();
+  Print (L"0000");
+
+  Row++;
+  PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
+  PostDisplaySetCursor (Col, Row);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"SPEED       ");
+  PostDisplayResetColor ();
+  Print (L"100 MHz");
+
+  Row++;
+  if (Row < mContentEndRow) {
+    PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
+    PostDisplaySetCursor (Col, Row);
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L"REVISION    ");
+    PostDisplayResetColor ();
+    Print (L"03");
+  }
+
+  Row++;
+  if (Row < mContentEndRow) {
+    PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
+    PostDisplaySetCursor (Col, Row);
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L"UEFI        ");
+    PostDisplayResetColor ();
+    Print (L"2.10");
+  }
+
+  Row++;
+  if (Row < mContentEndRow) {
+    PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
+    PostDisplaySetCursor (Col, Row);
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L"CONSOLE     ");
+    PostDisplayResetColor ();
+    Print (L"%dx%d", mScreenCols, mScreenRows);
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawStatusBar (
+  IN UINT8          PostCode,
+  IN UINT8          StageNum,
+  IN WS_POST_RESULT Result,
+  IN UINT64         DurationUs
+  )
+{
+  CHAR16 DurationStr[16];
+
+  PostDisplayClearRow (mStatusRow);
+  PostDisplaySetCursor (0, mStatusRow);
+  PostDisplayColor (WS_COLOR_DIM);
+  PostDisplayRepeatChar (L'=', mScreenCols);
+  PostDisplayResetColor ();
+
+  PostDisplaySetCursor (0, mStatusRow);
+  PostDisplayColor (WS_COLOR_CYAN);
+  Print (L" POST: 0x%02X  |  STAGE: %02u/%u  |  STATUS: ", PostCode, StageNum, mTotalStages);
+  PostDisplayResetColor ();
+
+  PostDisplayColor (PostDisplayResultColor (Result));
+  Print (L"%-8s", PostDisplayResultLabel (Result));
+  PostDisplayResetColor ();
+
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"  |  MODE: ");
+  PostDisplayResetColor ();
+  {
+    CHAR16 ModeStr[16];
+    PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
+    PostDisplayColor (WS_COLOR_CYAN);
+    Print (L"%s", ModeStr);
+    PostDisplayResetColor ();
+  }
+
+  PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
+  PostDisplaySetCursor (mScreenCols - 40, mStatusRow);
+  PostDisplayColor (WS_COLOR_CYAN);
+  Print (L"%-12s", DurationStr);
+  PostDisplayResetColor ();
+
+  PostDisplaySetCursor (mScreenCols - 24, mStatusRow);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"WS.FIRMWARE");
+  PostDisplayResetColor ();
+}
+
+/* ===========================================================================
+ *  FULL FRAME RENDERING
  * =========================================================================== */
 
 STATIC
@@ -725,7 +1382,6 @@ PostDisplayLiveFrame (
   )
 {
   INT32 Row;
-  CHAR16 ModeStr[16];
 
   PostDisplayInitLayout ();
 
@@ -734,121 +1390,42 @@ PostDisplayLiveFrame (
   }
 
   mPostDisplayCurrentStageRow = -1;
-  mPostDisplayCurrentDetailRow = mDetailFirstRow;
   mPostDisplayLive = TRUE;
+  mDetailWriteRow = mCurrentOpStartRow + 1;
   ZeroMem (&mNoiseBuffer, sizeof (mNoiseBuffer));
 
-  /* --- Row 0: Top border --- */
-  PostDisplaySetCursor (0, 0);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  +");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"+");
-  PostDisplayResetColor ();
+  PostDisplayDrawHeader ();
+  PostDisplayDrawVerticalDividers ();
 
-  /* --- Row 1: Title --- */
-  PostDisplaySetCursor (0, 1);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  |");
-  PostDisplayColor (WS_COLOR_HEADER);
-  Print (L" WS.FIRMWARE | ");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_HEADER);
-  Print (L"POST DIAGNOSTIC ENVIRONMENT");
-  PostDisplayResetColor ();
-  PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
-  PostDisplayColor (WS_COLOR_DIM);
+  PostDisplayDrawSequenceFrame ();
+  PostDisplayDrawCurrentOpFrame ();
+
   {
-    INT32 Pad;
-    Pad = mScreenCols - 4 - 30 - 3 - 6 - 1;
-    if (Pad > 0) {
-      PostDisplayRepeatChar (L'-', Pad);
+    Row = mCurrentOpStartRow + 1;
+    while (Row <= mCurrentOpEndRow) {
+      PostDisplayClearRowRegion (Row, 1, mLeftColEnd);
+      Row++;
     }
   }
-  Print (L"|");
-  PostDisplayResetColor ();
 
-  /* --- Row 2: Firmware version and platform --- */
-  PostDisplaySetCursor (0, 2);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  |  v%d.%d.%d | %a | ",
-    WS_POST_MANAGER_VERSION_MAJOR,
-    WS_POST_MANAGER_VERSION_MINOR,
-    0,
-    WS_FIRMWARE_PLATFORM);
-  PostDisplayResetColor ();
-  {
-    INT32 Pad;
-    Pad = mScreenCols - 4 - 14;
-    {
-      INT32 Used;
-      Used = 14;
-      PostDisplayColor (WS_COLOR_DIM);
-      while (Used < mScreenCols - 4) {
-        Print (L"-");
-        Used++;
-      }
-    }
-  }
-  Print (L"|");
-  PostDisplayResetColor ();
-
-  /* --- Row 3: Bottom border of header --- */
-  PostDisplaySetCursor (0, 3);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  +");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"+");
-  PostDisplayResetColor ();
-
-  /* --- Row 4: System indicators (compact) --- */
-  {
-    INT32 IndCol;
-    IndCol = 2;
-    PostDisplaySystemIndicator (IndCol, WS_HEADER_ROWS, L"SYS", 1);
-    PostDisplaySystemIndicator (IndCol + 6, WS_HEADER_ROWS, L"CPU", 0);
-    PostDisplaySystemIndicator (IndCol + 12, WS_HEADER_ROWS, L"MEM", 0);
-    PostDisplaySystemIndicator (IndCol + 18, WS_HEADER_ROWS, L"PCI", 0);
-    PostDisplaySystemIndicator (IndCol + 24, WS_HEADER_ROWS, L"I/O", 0);
+  PostDisplayDrawTraceFrame ();
+  Row = mTraceFirstRow;
+  while (Row <= mTraceEndRow) {
+    PostDisplayClearRowRegion (Row, 1, mLeftColEnd);
+    Row++;
   }
 
-  /* --- Row 5: Technical noise --- */
-  PostDisplayClearRow (WS_NOISE_ROW);
-  PostDisplayNoiseRender ();
+  PostDisplayDrawHwStatusFrame ();
+  PostDisplayDrawSysInfo ();
+  PostDisplayDrawMetricsFrame ();
+  PostDisplayDrawModeFrame ();
+  PostDisplayDrawQuickInfoFrame ();
 
-  /* --- Row 6: Mode + Progress timeline --- */
-  PostDisplaySetCursor (0, 6);
-  PostDisplayColor (WS_COLOR_ACCENT);
-  Print (L"  MODE: %-12s", ModeStr);
-  PostDisplayResetColor ();
-
-  PostDisplayProgressTimeline (7);
-
-  /* --- Rows 8+: Stage rows --- */
-  for (Row = mStageFirstRow; Row < mStageFirstRow + mStageCount; Row++) {
-    PostDisplayClearRow (Row);
-  }
-
-  /* --- Separator before details --- */
-  PostDisplayDrawSeparator (mStageFirstRow + mStageCount);
-
-  /* --- Detail rows --- */
-  for (Row = 0; Row < WS_DETAIL_ROWS; Row++) {
-    PostDisplayClearRow (mDetailFirstRow + Row);
-  }
-
-  /* --- Status bar --- */
-  PostDisplayClearRow (mStatusRow);
-  PostDisplaySetCursor (0, mStatusRow);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  --- ");
-  PostDisplayColor (WS_COLOR_MUTED);
-  Print (L"INITIALIZING");
-  PostDisplayResetColor ();
+  PostDisplayDrawStatusBar (mCurrentPostCode, 0, PostResultPass, 0);
 }
 
 /* ===========================================================================
- *  PUBLIC API — BANNER
+ *  PUBLIC API - BANNER
  * =========================================================================== */
 
 VOID
@@ -857,11 +1434,13 @@ PostDisplayBanner (
   )
 {
   mPostDisplayMode = PostModeNormal;
+  mCurrentPostCode = 0x00;
+  mCurrentStageNum = 0;
   PostDisplayLiveFrame ();
 }
 
 /* ===========================================================================
- *  PUBLIC API — STAGE HEADER
+ *  PUBLIC API - STAGE HEADER
  * =========================================================================== */
 
 VOID
@@ -873,97 +1452,50 @@ PostDisplayStageHeader (
 {
   INT32 Row;
 
+  mCurrentPostCode = PostCode;
+  mCurrentStageNum = StageNumber;
+
   if (!mPostDisplayLive) {
-    PostDisplayColor (WS_COLOR_ACCENT);
+    PostDisplayColor (WS_COLOR_CYAN);
     Print (L"  POST %02X", PostCode);
     PostDisplayResetColor ();
     Print (L"  %-14s", Name != NULL ? Name : L"Unknown");
     PostDisplayColor (WS_COLOR_DIM);
     Print (L"  STAGE %02u  ", StageNumber);
-    PostDisplayColor (WS_COLOR_ACCENT);
+    PostDisplayColor (WS_COLOR_CYAN);
     Print (L"[>> RUNNING]");
     PostDisplayResetColor ();
     Print (L"\n");
     return;
   }
 
-  Row = mStageFirstRow + ((StageNumber > 0) ? StageNumber - 1 : 0);
-  if (Row >= mStageFirstRow + mStageCount) {
-    return;
-  }
-  if (!PostDisplaySetCursor (0, Row)) {
+  Row = mSeqTableFirstRow + ((StageNumber > 0) ? StageNumber - 1 : 0);
+  if (Row >= mSeqTableFirstRow + mSeqTableRowCount) {
     return;
   }
 
-  PostDisplayClearRow (Row);
-  PostDisplaySetCursor (0, Row);
-
-  PostDisplayPostCode (2, Row, PostCode);
-  if (!PostDisplaySetCursor (9, Row)) {
-    return;
-  }
-  PostDisplayColor (WS_COLOR_BRIGHT);
-  Print (L"%02u", StageNumber);
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  ");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_INFO);
-  {
-    INT32 NameLen = 0;
-    if (Name != NULL) {
-      while (Name[NameLen] != L'\0' && NameLen < 14) {
-        NameLen++;
-      }
-    }
-    Print (L"%-14s", Name != NULL ? Name : L"Unknown");
-  }
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  ");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_ACCENT);
-  Print (L"> RUNNING");
-  PostDisplayResetColor ();
-
-  /* Update system indicators for active stage */
-  {
-    INT32 IndCol = 16;
-    INT32 Off = (StageNumber - 1) * 7;
-    if (Off >= 0 && Off < 35) {
-      PostDisplaySystemIndicator (IndCol + Off, WS_HEADER_ROWS, L"", 2);
-    }
-  }
+  PostDisplayDrawSequenceRow (Row, StageNumber - 1, PostCode,
+    Name != NULL ? Name : L"Unknown", 0, PostResultPass, TRUE);
 
   mPostDisplayCurrentStageRow = Row;
-  mPostDisplayCurrentDetailRow = mDetailFirstRow;
 
-  {
-    INT32 DRow;
-    for (DRow = 0; DRow < WS_DETAIL_ROWS; DRow++) {
-      PostDisplayClearRow (mDetailFirstRow + DRow);
-    }
-  }
+  PostDisplayDrawCurrentOpContent (PostCode, Name, StageNumber);
 
-  PostDisplaySetCursor (0, mStatusRow);
-  PostDisplayClearRow (mStatusRow);
-  PostDisplaySetCursor (0, mStatusRow);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  --- ");
-  PostDisplayColor (WS_COLOR_ACCENT);
-  Print (L"POST %02X  /  STAGE %02u  /  %s", PostCode, StageNumber,
-    Name != NULL ? Name : L"???");
-  PostDisplayResetColor ();
+  PostDisplayDrawHwStatusDots (NULL);
 
-  /* Update technical noise display */
+  PostDisplayDrawHeader ();
+
+  PostDisplayDrawStatusBar (PostCode, StageNumber, PostResultPass, 0);
+
   if (mPostDisplayMode != PostModeQuick) {
-    PostDisplayClearRow (WS_NOISE_ROW);
     PostDisplayNoiseRender ();
   }
+
+  mDetailWriteRow = mCurrentOpStartRow + 1;
 }
 
 /* ===========================================================================
- *  PUBLIC API — DETAIL DISPLAY
+ *  PUBLIC API - DETAIL DISPLAY
  * =========================================================================== */
 
 VOID
@@ -977,17 +1509,7 @@ PostDisplayDetail (
   }
 
   if (mPostDisplayLive) {
-    if (mPostDisplayCurrentDetailRow >= mDetailFirstRow + WS_DETAIL_ROWS) {
-      mPostDisplayCurrentDetailRow = mDetailFirstRow;
-    }
-
-    PostDisplayClearRow (mPostDisplayCurrentDetailRow);
-    PostDisplaySetCursor (2, mPostDisplayCurrentDetailRow);
-    PostDisplayColor (WS_COLOR_DIM);
-    Print (L"%-22s", Label);
-    PostDisplayResetColor ();
-    Print (L" %s", Value != NULL ? Value : L"-");
-    mPostDisplayCurrentDetailRow++;
+    PostDisplayDrawCurrentOpDetails (Label, Value);
     return;
   }
 
@@ -1010,7 +1532,7 @@ PostDisplayDetailInt (
 }
 
 /* ===========================================================================
- *  PUBLIC API — STAGE RESULT
+ *  PUBLIC API - STAGE RESULT
  * =========================================================================== */
 
 VOID
@@ -1026,35 +1548,15 @@ PostDisplayStageResult (
   PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
 
   if (mPostDisplayLive && mPostDisplayCurrentStageRow >= 0) {
-    PostDisplayClearRow (mPostDisplayCurrentStageRow);
-    PostDisplaySetCursor (0, mPostDisplayCurrentStageRow);
+    PostDisplayDrawSequenceRow (mPostDisplayCurrentStageRow, mCurrentStageNum,
+      PostCode, Name != NULL ? Name : L"Unknown", DurationUs, Result, FALSE);
 
-    PostDisplayPostCode (2, mPostDisplayCurrentStageRow, PostCode);
-    if (!PostDisplaySetCursor (9, mPostDisplayCurrentStageRow)) {
-      return;
-    }
-    PostDisplayColor (WS_COLOR_INFO);
-    Print (L"%-14s", Name != NULL ? Name : L"Unknown");
-    PostDisplayResetColor ();
-    PostDisplayColor (WS_COLOR_DIM);
-    Print (L"  ");
-    PostDisplayResetColor ();
-    PostDisplayColor (PostDisplayResultColor (Result));
-    Print (L"%s %-4s", PostDisplayResultSymbol (Result),
-      PostDisplayResultLabel (Result));
-    PostDisplayResetColor ();
-    PostDisplayColor (WS_COLOR_DIM);
-    Print (L"  %10s", DurationStr);
-    PostDisplayResetColor ();
+    PostDisplayDrawHwStatusDots (NULL);
 
-    PostDisplayClearRow (mStatusRow);
-    PostDisplaySetCursor (0, mStatusRow);
-    PostDisplayColor (PostDisplayResultColor (Result));
-    Print (L"  --- ");
-    Print (L"POST %02X  /  %-14s  /  [%s]  %s", PostCode,
-      Name != NULL ? Name : L"Unknown",
-      PostDisplayResultLabel (Result), DurationStr);
-    PostDisplayResetColor ();
+    PostDisplayDrawStatusBar (PostCode, mCurrentStageNum, Result,
+      DurationUs > 0 ? DurationUs : 0);
+
+    PostDisplayNoiseRender ();
     return;
   }
 
@@ -1070,7 +1572,7 @@ PostDisplayStageResult (
 }
 
 /* ===========================================================================
- *  PUBLIC API — LEGACY RESULT (non-live mode)
+ *  PUBLIC API - LEGACY RESULT
  * =========================================================================== */
 
 VOID
@@ -1094,7 +1596,7 @@ PostDisplayResult (
 }
 
 /* ===========================================================================
- *  PUBLIC API — SUMMARY
+ *  PUBLIC API - SUMMARY
  * =========================================================================== */
 
 STATIC
@@ -1108,48 +1610,37 @@ PostDisplaySummaryStats (
 
   PostDisplayFormatDuration (Context->TotalDurationUs, TotalStr, sizeof (TotalStr));
 
-  PostDisplayDrawBoxTop (StartRow, L"RESULT");
+  PostDisplayDrawBoxTitle (StartRow, 1, mLeftColEnd - 1, L"RESULT");
 
-  PostDisplayClearRow (StartRow + 1);
+  PostDisplayClearRowRegion (StartRow + 1, 2, mLeftColEnd - 2);
   PostDisplaySetCursor (2, StartRow + 1);
   Print (L"  %-16s", L"OVERALL");
   PostDisplayColor (PostDisplayResultColor (Context->OverallResult));
   Print (L"[%s]", PostDisplayResultLabel (Context->OverallResult));
   PostDisplayResetColor ();
 
-  PostDisplayClearRow (StartRow + 2);
+  PostDisplayClearRowRegion (StartRow + 2, 2, mLeftColEnd - 2);
   PostDisplaySetCursor (2, StartRow + 2);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  %-16s", L"Elapsed");
   PostDisplayResetColor ();
   Print (L" %s", TotalStr);
 
-  PostDisplayClearRow (StartRow + 3);
+  PostDisplayClearRowRegion (StartRow + 3, 2, mLeftColEnd - 2);
   PostDisplaySetCursor (2, StartRow + 3);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  %-16s", L"Stages");
-  PostDisplayResetColor ();
-  Print (L" %u", Context->Stats.PassCount +
-    Context->Stats.WarningCount + Context->Stats.ErrorCount +
-    Context->Stats.UnavailableCount);
-
-  PostDisplayClearRow (StartRow + 4);
-  PostDisplaySetCursor (2, StartRow + 4);
   PostDisplayColor (WS_COLOR_PASS);
   Print (L"PASS %u", Context->Stats.PassCount);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"    ");
+  Print (L"  ");
   PostDisplayColor (WS_COLOR_WARN);
   Print (L"WARN %u", Context->Stats.WarningCount);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"    ");
+  Print (L"  ");
   PostDisplayColor (WS_COLOR_ERROR);
   Print (L"FAIL %u", Context->Stats.ErrorCount);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"    N/A %u", Context->Stats.UnavailableCount);
   PostDisplayResetColor ();
 
-  PostDisplayDrawBoxBottom (StartRow + 5);
+  PostDisplayDrawBoxEnd (StartRow + 4, 1, mLeftColEnd - 1);
 }
 
 VOID
@@ -1158,10 +1649,9 @@ PostDisplaySummary (
   )
 {
   UINTN Index;
+  INT32 Row;
   CHAR16 SlowestStr[32];
   CHAR16 FastestStr[32];
-  INT32 Row;
-  INT32 SummaryRows;
 
   if (Context == NULL) {
     return;
@@ -1172,54 +1662,40 @@ PostDisplaySummary (
     mPostDisplayLive = FALSE;
   }
 
-  /* Calculate available rows for summary */
-  SummaryRows = mScreenRows - 10;
-  if (SummaryRows < 8) {
-    SummaryRows = 8;
-  }
-
   PostDisplaySetCursor (0, 0);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  +");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"+\n");
+  PostDisplayDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
 
+  PostDisplaySetCursor (0, 1);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  |");
-  PostDisplayColor (WS_COLOR_HEADER);
-  Print (L" WS.FIRMWARE POST | POST SEQUENCE SUMMARY");
+  Print (L"| ");
+  PostDisplayColor (WS_COLOR_CYAN);
+  Print (L"WS.FIRMWARE POST | POST SEQUENCE SUMMARY");
   PostDisplayResetColor ();
-  {
-    INT32 Pad;
-    Pad = mScreenCols - 4 - 35;
-    while (Pad > 0) {
-      Print (L" ");
-      Pad--;
-    }
-  }
+  PostDisplayPadTo (mScreenCols - 2);
+  PostDisplaySetCursor (mScreenCols - 2, 1);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"|\n");
-  Print (L"  +");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"+\n");
+  Print (L"|");
+
+  PostDisplayDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
+
+  PostDisplaySetCursor (0, 3);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L" #  STAGE           POST    TIME       STATUS");
   PostDisplayResetColor ();
 
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  CODE  STAGE           STATUS       DURATION\n");
-  PostDisplayResetColor ();
-
-  Row = 5;
-  for (Index = 0; Index < Context->StageCount && Row < SummaryRows; Index++) {
+  Row = 4;
+  for (Index = 0; Index < Context->StageCount; Index++) {
     if (Context->Stages[Index].Stage == PostStageEntry ||
         Context->Stages[Index].Stage == PostStageComplete) {
       continue;
     }
 
-    PostDisplayStageResult (
+    PostDisplayDrawSequenceRow (Row, (UINT8)Index,
       Context->Stages[Index].PostCode,
       PostGetStageName (Context->Stages[Index].Stage),
+      Context->Stages[Index].DurationUs,
       Context->Stages[Index].Result,
-      Context->Stages[Index].DurationUs);
+      FALSE);
     Row++;
   }
 
@@ -1227,33 +1703,29 @@ PostDisplaySummary (
 
   if (Context->Stats.SlowestStageUs > 0) {
     PostDisplayFormatDuration (Context->Stats.SlowestStageUs, SlowestStr, sizeof (SlowestStr));
-    PostDisplayDetail (L"Slowest stage", SlowestStr);
+    PostDisplaySetCursor (2, Row + 7);
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L"Slowest: %s", SlowestStr);
+    PostDisplayResetColor ();
   }
 
   if (Context->Stats.FastestStageUs > 0) {
     PostDisplayFormatDuration (Context->Stats.FastestStageUs, FastestStr, sizeof (FastestStr));
-    PostDisplayDetail (L"Fastest stage", FastestStr);
+    PostDisplaySetCursor (2, Row + 8);
+    PostDisplayColor (WS_COLOR_DIM);
+    Print (L"Fastest: %s", FastestStr);
+    PostDisplayResetColor ();
   }
 
-  /* Footer */
-  PostDisplaySetCursor (0, mScreenRows - 2);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  --- WS.FIRMWARE v%d.%d.%d  //  %a",
-    WS_POST_MANAGER_VERSION_MAJOR,
-    WS_POST_MANAGER_VERSION_MINOR,
-    0,
-    WS_FIRMWARE_PLATFORM);
-  PostDisplayResetColor ();
-
-  PostDisplaySetCursor (0, mScreenRows - 1);
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  --- END OF POST SEQUENCE");
-  PostDisplayResetColor ();
-  Print (L"\n");
+  PostDisplayDrawStatusBar (
+    Context->Stages[Context->StageCount > 0 ? Context->StageCount - 1 : 0].PostCode,
+    (UINT8)Context->StageCount,
+    Context->OverallResult,
+    Context->TotalDurationUs);
 }
 
 /* ===========================================================================
- *  PUBLIC API — COMPACT SUMMARY
+ *  PUBLIC API - COMPACT SUMMARY
  * =========================================================================== */
 
 VOID
@@ -1271,26 +1743,20 @@ PostDisplayCompactSummary (
   mPostDisplayLive = FALSE;
   PostDisplayResetColor ();
   Print (L"\n");
+  PostDisplayDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
+
+  PostDisplaySetCursor (0, 1);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  +");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"+\n");
-  PostDisplayColor (WS_COLOR_HEADER);
-  Print (L"  | WS.FIRMWARE POST | COMPACT DIAGNOSTICS");
-  {
-    INT32 Pad;
-    Pad = mScreenCols - 4 - 35;
-    while (Pad > 0) {
-      Print (L" ");
-      Pad--;
-    }
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"|\n");
-  Print (L"  +");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"+\n");
+  Print (L"| ");
+  PostDisplayColor (WS_COLOR_CYAN);
+  Print (L"WS.FIRMWARE POST | COMPACT DIAGNOSTICS");
   PostDisplayResetColor ();
+  PostDisplayPadTo (mScreenCols - 2);
+  PostDisplaySetCursor (mScreenCols - 2, 1);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"|");
+
+  PostDisplayDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
 
   for (Index = 0; Index < Context->StageCount; Index++) {
     if (Context->Stages[Index].Stage == PostStageEntry ||
@@ -1317,7 +1783,7 @@ PostDisplayCompactSummary (
 }
 
 /* ===========================================================================
- *  PUBLIC API — MODE SELECTION
+ *  PUBLIC API - MODE SELECTION
  * =========================================================================== */
 
 VOID
@@ -1328,7 +1794,7 @@ PostDisplayModeSelection (
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"\n  POST mode: ");
   PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_ACCENT);
+  PostDisplayColor (WS_COLOR_CYAN);
   Print (L"[D]iagnostic");
   PostDisplayResetColor ();
   PostDisplayColor (WS_COLOR_DIM);
@@ -1355,7 +1821,7 @@ PostDisplayModeSelection (
 }
 
 /* ===========================================================================
- *  PUBLIC API — DIAGNOSTIC CONSOLE HEADER
+ *  PUBLIC API - DIAGNOSTIC CONSOLE HEADER
  * =========================================================================== */
 
 VOID
@@ -1363,26 +1829,18 @@ PostDisplayDiagnosticHeader (
   IN CONST WS_POST_MANAGER_CONTEXT *Context
   )
 {
+  PostDisplayDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
+  PostDisplaySetCursor (0, 1);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  +");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"+\n");
-  PostDisplayColor (WS_COLOR_HEADER);
-  Print (L"  | WS.FIRMWARE POST | DIAGNOSTIC CONSOLE");
-  {
-    INT32 Pad;
-    Pad = mScreenCols - 4 - 36;
-    while (Pad > 0) {
-      Print (L" ");
-      Pad--;
-    }
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"|\n");
-  Print (L"  +");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"+\n");
+  Print (L"| ");
+  PostDisplayColor (WS_COLOR_CYAN);
+  Print (L"WS.FIRMWARE POST | DIAGNOSTIC CONSOLE");
   PostDisplayResetColor ();
+  PostDisplayPadTo (mScreenCols - 2);
+  PostDisplaySetCursor (mScreenCols - 2, 1);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"|");
+  PostDisplayDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
 
   if (Context != NULL) {
     Print (L"\n  %-16s", L"Result");
@@ -1394,36 +1852,28 @@ PostDisplayDiagnosticHeader (
 }
 
 /* ===========================================================================
- *  PUBLIC API — BURN-IN DISPLAY
+ *  PUBLIC API - BURN-IN DISPLAY
  * =========================================================================== */
 
 VOID
 PostDisplayBurnInHeader (
-  IN UINT8  CurrentRun,
-  IN UINT8  TotalRuns,
+  IN UINT8        CurrentRun,
+  IN UINT8        TotalRuns,
   IN CONST CHAR16 *StageName
   )
 {
+  PostDisplayDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
+  PostDisplaySetCursor (0, 1);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"  +");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"+\n");
+  Print (L"| ");
   PostDisplayColor (WS_COLOR_ERROR);
-  Print (L"  | WS.FIRMWARE POST | BURN-IN ENGINE");
-  {
-    INT32 Pad;
-    Pad = mScreenCols - 4 - 33;
-    while (Pad > 0) {
-      Print (L" ");
-      Pad--;
-    }
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"|\n");
-  Print (L"  +");
-  PostDisplayRepeatChar (L'=', mScreenCols - 4);
-  Print (L"+\n");
+  Print (L"WS.FIRMWARE POST | BURN-IN ENGINE");
   PostDisplayResetColor ();
+  PostDisplayPadTo (mScreenCols - 2);
+  PostDisplaySetCursor (mScreenCols - 2, 1);
+  PostDisplayColor (WS_COLOR_DIM);
+  Print (L"|");
+  PostDisplayDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
 
   PostDisplayColor (WS_COLOR_BRIGHT);
   Print (L"\n  RUN       %02u / %02u\n", CurrentRun, TotalRuns);
@@ -1431,7 +1881,7 @@ PostDisplayBurnInHeader (
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  STAGE     %s\n", StageName != NULL ? StageName : L"-");
   Print (L"  CYCLE     ");
-  PostDisplayColor (WS_COLOR_ACCENT);
+  PostDisplayColor (WS_COLOR_CYAN);
   Print (L"...");
   PostDisplayResetColor ();
   Print (L"\n  ERRORS    ");
@@ -1480,68 +1930,66 @@ PostDisplayBurnInSummary (
   PostDisplayFormatDuration (Result->MaxDurationUs, MaxStr, sizeof (MaxStr));
   PostDisplayFormatDuration (Result->AverageDurationUs, AvgStr, sizeof (AvgStr));
 
-  /* Determine box position - use a safe row after burn-in output */
   BoxRow = 2;
   if (gST != NULL && gST->ConOut != NULL && gST->ConOut->Mode != NULL) {
-    /* Position near bottom of screen, leaving room for the 7-row box */
     BoxRow = mScreenRows - 9;
     if (BoxRow < 2) {
       BoxRow = 2;
     }
   }
 
-  PostDisplayDrawBoxTop (BoxRow, L"BURN-IN RESULT");
+  PostDisplayDrawBoxTitle (BoxRow, 1, mScreenCols - 2, L"BURN-IN RESULT");
 
-  PostDisplayClearRow (BoxRow + 1);
+  PostDisplayClearRowRegion (BoxRow + 1, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, BoxRow + 1);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Requested");
   PostDisplayResetColor ();
   Print (L" %u", Result->RequestedRuns);
 
-  PostDisplayClearRow (BoxRow + 2);
+  PostDisplayClearRowRegion (BoxRow + 2, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, BoxRow + 2);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Completed");
   PostDisplayResetColor ();
   Print (L" %u", Result->CompletedRuns);
 
-  PostDisplayClearRow (BoxRow + 3);
+  PostDisplayClearRowRegion (BoxRow + 3, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, BoxRow + 3);
   PostDisplayColor (WS_COLOR_PASS);
   Print (L"  %-18s", L"Passed");
   PostDisplayResetColor ();
   Print (L" %u", Result->PassedRuns);
 
-  PostDisplayClearRow (BoxRow + 4);
+  PostDisplayClearRowRegion (BoxRow + 4, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, BoxRow + 4);
   PostDisplayColor (WS_COLOR_ERROR);
   Print (L"  %-18s", L"Failed");
   PostDisplayResetColor ();
   Print (L" %u", Result->FailedRuns);
 
-  PostDisplayClearRow (BoxRow + 5);
+  PostDisplayClearRowRegion (BoxRow + 5, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, BoxRow + 5);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Aborted");
   PostDisplayResetColor ();
   Print (L" %s", Result->Aborted ? L"YES" : L"NO");
 
-  PostDisplayClearRow (BoxRow + 6);
+  PostDisplayClearRowRegion (BoxRow + 6, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, BoxRow + 6);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Min duration");
   PostDisplayResetColor ();
   Print (L" %s", MinStr);
 
-  PostDisplayClearRow (BoxRow + 7);
+  PostDisplayClearRowRegion (BoxRow + 7, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, BoxRow + 7);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Max duration");
   PostDisplayResetColor ();
   Print (L" %s", MaxStr);
 
-  PostDisplayClearRow (BoxRow + 8);
+  PostDisplayClearRowRegion (BoxRow + 8, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, BoxRow + 8);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Average duration");
@@ -1549,7 +1997,7 @@ PostDisplayBurnInSummary (
   Print (L" %s", AvgStr);
 
   if (Result->FirstFailureRun != 0) {
-    PostDisplayClearRow (BoxRow + 9);
+    PostDisplayClearRowRegion (BoxRow + 9, 2, mScreenCols - 3);
     PostDisplaySetCursor (2, BoxRow + 9);
     PostDisplayColor (WS_COLOR_ERROR);
     Print (L"  %-18s", L"First failure");
@@ -1560,11 +2008,11 @@ PostDisplayBurnInSummary (
       Result->FirstFailurePostCode);
   }
 
-  PostDisplayDrawBoxBottom (BoxRow + 10);
+  PostDisplayDrawBoxEnd (BoxRow + 10, 1, mScreenCols - 2);
 }
 
 /* ===========================================================================
- *  PUBLIC API — ERROR SCREEN
+ *  PUBLIC API - ERROR SCREEN
  * =========================================================================== */
 
 VOID
@@ -1581,7 +2029,6 @@ PostDisplayErrorScreen (
     gST->ConOut->ClearScreen (gST->ConOut);
   }
 
-  /* === Alarm border === */
   PostDisplaySetCursor (0, 0);
   PostDisplayColor (WS_COLOR_ERROR);
   PostDisplayRepeatChar (L'!', mScreenCols);
@@ -1591,7 +2038,7 @@ PostDisplayErrorScreen (
   PostDisplayColor (WS_COLOR_ERROR);
   Print (L"!!");
   PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_HEADER);
+  PostDisplayColor (WS_COLOR_BRIGHT);
   {
     INT32 Pad;
     Pad = (mScreenCols - 24) / 2;
@@ -1603,14 +2050,8 @@ PostDisplayErrorScreen (
   Print (L"POST FAILURE DETECTED");
   PostDisplayResetColor ();
   PostDisplayColor (WS_COLOR_ERROR);
-  {
-    INT32 Pad;
-    Pad = mScreenCols - 24 - (mScreenCols - 24) / 2;
-    while (Pad > 0) {
-      Print (L" ");
-      Pad--;
-    }
-  }
+  PostDisplayPadTo (mScreenCols - 2);
+  PostDisplaySetCursor (mScreenCols - 2, 1);
   Print (L"!!");
   PostDisplayResetColor ();
 
@@ -1619,12 +2060,11 @@ PostDisplayErrorScreen (
   PostDisplayRepeatChar (L'!', mScreenCols);
   PostDisplayResetColor ();
 
-  /* === Error details === */
   Row = 4;
-  PostDisplayDrawBoxTop (Row, L"FAILURE DETAILS");
+  PostDisplayDrawBoxTitle (Row, 1, mScreenCols - 2, L"FAILURE DETAILS");
   Row++;
 
-  PostDisplayClearRow (Row);
+  PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, Row);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  %-16s", L"DEVICE");
@@ -1632,7 +2072,7 @@ PostDisplayErrorScreen (
   Print (L" %s", DeviceName != NULL ? DeviceName : L"UNKNOWN");
   Row++;
 
-  PostDisplayClearRow (Row);
+  PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, Row);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  %-16s", L"POST CODE");
@@ -1642,7 +2082,7 @@ PostDisplayErrorScreen (
   PostDisplayResetColor ();
   Row++;
 
-  PostDisplayClearRow (Row);
+  PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, Row);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  %-16s", L"RESULT");
@@ -1653,7 +2093,7 @@ PostDisplayErrorScreen (
   Row++;
 
   if (Message != NULL) {
-    PostDisplayClearRow (Row);
+    PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
     PostDisplaySetCursor (2, Row);
     PostDisplayColor (WS_COLOR_DIM);
     Print (L"  %-16s", L"MESSAGE");
@@ -1662,31 +2102,28 @@ PostDisplayErrorScreen (
     Row++;
   }
 
-  PostDisplayDrawBoxBottom (Row);
+  PostDisplayDrawBoxEnd (Row, 1, mScreenCols - 2);
   Row += 2;
 
-  /* === Error trace area === */
-  PostDisplayDrawBoxTop (Row, L"SYSTEM STATUS");
+  PostDisplayDrawBoxTitle (Row, 1, mScreenCols - 2, L"SYSTEM STATUS");
   Row++;
 
-  PostDisplayClearRow (Row);
+  PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, Row);
   PostDisplayColor (WS_COLOR_ERROR);
   Print (L"  HALT -- Critical POST error.");
   PostDisplayResetColor ();
   Row++;
 
-  PostDisplayClearRow (Row);
+  PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
   PostDisplaySetCursor (2, Row);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"  Check device connections and firmware configuration.");
   PostDisplayResetColor ();
   Row++;
 
-  PostDisplayDrawBoxBottom (Row);
-  Row += 2;
+  PostDisplayDrawBoxEnd (Row, 1, mScreenCols - 2);
 
-  /* === Alarm border bottom === */
   PostDisplaySetCursor (0, mScreenRows - 1);
   PostDisplayColor (WS_COLOR_ERROR);
   PostDisplayRepeatChar (L'!', mScreenCols);
@@ -1694,7 +2131,7 @@ PostDisplayErrorScreen (
 }
 
 /* ===========================================================================
- *  PUBLIC API — MODE SETTER
+ *  PUBLIC API - MODE SETTER
  * =========================================================================== */
 
 VOID
@@ -1706,7 +2143,7 @@ PostDisplaySetMode (
 }
 
 /* ===========================================================================
- *  PUBLIC API — TIME
+ *  PUBLIC API - TIME
  * =========================================================================== */
 
 UINT64

@@ -297,7 +297,7 @@ INF OvmfPkg/TdxDxe/TdxDxe.inf
 #
 # WS.firmware Custom Module
 #
-INF Firmware/Core/WSFirmwareCore.inf
+INF ../Firmware/Core/WSFirmwareCore.inf
 
 #
 # Usb Support
