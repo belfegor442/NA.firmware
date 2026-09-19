@@ -248,10 +248,8 @@ PostDisplayDrawHeader (
   VOID
   )
 {
-  CHAR16 BadgeStr[16];
   CHAR16 ModeStr[16];
 
-  UnicodeSPrint (BadgeStr, sizeof (BadgeStr), L"POST 0x%02X", mCurrentPostCode);
   PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
 
   UiRenderClearRow (0);
