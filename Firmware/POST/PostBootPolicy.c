@@ -56,6 +56,25 @@ PostBootPolicyEvaluate (
 
   Policy->PostResult          = Context->OverallResult;
   Policy->RequiredStageFailed = Context->RequiredStageFailed;
+
+  //
+  // Derive required-stage progress from the actual recorded stages.
+  // A required stage is considered passed only when its result is PASS.
+  //
+  {
+    UINT32 Index;
+    Policy->RequiredPassed = 0;
+    Policy->RequiredTotal  = 0;
+
+    for (Index = 0; Index < Context->StageCount && Index < WS_POST_MAX_STAGES; Index++) {
+      if (Context->Stages[Index].Required) {
+        Policy->RequiredTotal++;
+        if (Context->Stages[Index].Result == PostResultPass) {
+          Policy->RequiredPassed++;
+        }
+      }
+    }
+  }
   Policy->HasWarnings         = Context->HasWarnings;
   Policy->HasUnavailable      = Context->HasUnavailable;
 
