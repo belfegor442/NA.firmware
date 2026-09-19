@@ -42,7 +42,6 @@
 
 #define WS_MIN_COLUMNS      60
 #define WS_MIN_ROWS         20
-#define WS_MAX_STAGES       12
 #define WS_HEADER_ROWS      2
 #define WS_STATUS_ROWS      1
 #define WS_FRAME_TOP        0
@@ -650,10 +649,7 @@ PostDisplayInitLayout (
   mContentEndRow   = mScreenRows - WS_STATUS_ROWS - 1;
   mStatusRow       = mScreenRows - 1;
 
-  mTotalStages = WS_MAX_STAGES;
-  if (mTotalStages > 10) {
-    mTotalStages = 10;
-  }
+  mTotalStages = (UINT8)PostStageCount;
 
   {
     INT32 AvailRows;
@@ -1468,9 +1464,16 @@ PostDisplayStageHeader (
     return;
   }
 
-  Row = mSeqTableFirstRow + ((StageNumber > 0) ? StageNumber - 1 : 0);
-  if (Row >= mSeqTableFirstRow + mSeqTableRowCount) {
-    return;
+  if (StageNumber > (UINT8)mSeqTableRowCount) {
+    if (StageNumber == (UINT8)mSeqTableRowCount + 1) {
+      INT32 ClearRow;
+      for (ClearRow = mSeqTableFirstRow; ClearRow < mSeqTableFirstRow + mSeqTableRowCount; ClearRow++) {
+        PostDisplayClearRowRegion (ClearRow, 1, mLeftColEnd);
+      }
+    }
+    Row = mSeqTableFirstRow + ((StageNumber - 1) % (UINT8)mSeqTableRowCount);
+  } else {
+    Row = mSeqTableFirstRow + ((StageNumber > 0) ? StageNumber - 1 : 0);
   }
 
   PostDisplayDrawSequenceRow (Row, StageNumber - 1, PostCode,
