@@ -96,13 +96,3 @@ PostExecUsb (
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
-
-/**
-  Execute the NETWORK stage.
-
-  Detects network interfaces using Simple Network Protocol.
-
-  @param[out] Record  Stage record to fill.
-
-  @retval EFI_SUCCESS  Stage completed.
-**/
