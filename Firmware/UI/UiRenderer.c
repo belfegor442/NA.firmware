@@ -22,6 +22,18 @@ VOID UiRendererSetSize(IN INT32 Columns, IN INT32 Rows) {
 INT32 UiRendererColumns(VOID) { return mColumns; }
 INT32 UiRendererRows(VOID) { return mRows; }
 
+EFI_STATUS
+UiRenderClearScreen (
+  VOID
+  )
+{
+  if (gST == NULL || gST->ConOut == NULL) {
+    return EFI_NOT_READY;
+  }
+
+  return gST->ConOut->ClearScreen (gST->ConOut);
+}
+
 VOID
 UiRenderColor (
   IN UINTN Attribute
@@ -290,4 +302,3 @@ UiRenderDrawBarGraph (
   Print (L"]");
   UiRenderResetColor ();
 }
-VOID UiRendererReset(VOID) { UiRenderResetColor(); }
