@@ -64,8 +64,8 @@ Write-Host ""
 
 # Build QEMU command
 $qemuArgs = @(
-    "-bios", $FirmwarePath
-    "-machine", "q35"
+    "-bios", $FirmwarePath,
+    "-machine", "q35",
     "-m", "256M"
     "-cpu", "qemu64"
     "-vga", "std"
