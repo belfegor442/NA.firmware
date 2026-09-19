@@ -1,6 +1,3 @@
-#include "UiRenderer.h"
-#include "../UI/UiTheme.h"
-#include "../UI/UiLayout.h"
 ﻿/** @file
  *  POST Display Implementation - WS.firmware Two-Column Industrial Layout
  *
@@ -22,6 +19,9 @@
 #include "PostDiagnosticTypes.h"
 #include "PostDisplayFormat.h"
 #include "PostDisplayEvents.h"
+#include "../UI/UiRenderer.h"
+#include "../UI/UiTheme.h"
+#include "../UI/UiLayout.h"
 
 /* ===========================================================================
  *  LAYOUT CONSTANTS
