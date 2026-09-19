@@ -232,13 +232,3 @@ PostExecPlatform (
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
-
-/**
-  Execute the PCI stage.
-
-  Enumerates PCI devices with class code, subclass, prog IF detection.
-
-  @param[out] Record  Stage record to fill.
-
-  @retval EFI_SUCCESS  Stage completed.
-**/
