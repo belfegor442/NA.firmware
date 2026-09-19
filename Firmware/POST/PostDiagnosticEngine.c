@@ -66,7 +66,7 @@ PostDiagnosticBurnInDetailed (
     Status = WsPostManagerInitializeMode (Mode);
     if (EFI_ERROR (Status)) {
       Result->Aborted = TRUE;
-      return EFI_ABORTED;
+      return Status;
     }
 
     Status = WsPostManagerGetContext (&Context);
