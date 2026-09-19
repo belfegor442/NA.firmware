@@ -308,19 +308,23 @@ PostDisplayDrawHeader (
   Print (L"WS.FIRMWARE POST ENVIRONMENT");
   UiRenderResetColor ();
 
-  UiRenderSetCursor (mScreenCols - 45, 0);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"v%d.%d.%d | %a",
-    WS_POST_MANAGER_VERSION_MAJOR,
-    WS_POST_MANAGER_VERSION_MINOR,
-    0,
-    WS_FIRMWARE_PLATFORM);
-  UiRenderResetColor ();
+  if (mScreenCols >= 60) {
+    UiRenderSetCursor (mScreenCols - 45, 0);
+    UiRenderColor (WS_COLOR_DIM);
+    Print (L"v%d.%d.%d | %a",
+      WS_POST_MANAGER_VERSION_MAJOR,
+      WS_POST_MANAGER_VERSION_MINOR,
+      0,
+      WS_FIRMWARE_PLATFORM);
+    UiRenderResetColor ();
+  }
 
-  UiRenderSetCursor (mScreenCols - 14, 0);
-  UiRenderColor (WS_COLOR_BADGE);
-  Print (L" %s ", BadgeStr);
-  UiRenderResetColor ();
+  if (mScreenCols >= 16) {
+    UiRenderSetCursor (mScreenCols - 14, 0);
+    UiRenderColor (WS_COLOR_BADGE);
+    Print (L" %s ", BadgeStr);
+    UiRenderResetColor ();
+  }
 
   UiRenderSetCursor (0, 1);
   UiRenderColor (WS_COLOR_DIM);
@@ -340,8 +344,8 @@ PostDisplayDrawHeader (
     PostDisplayFormatElapsed (PostGetTimeUs (), ElapsedStr, sizeof (ElapsedStr));
     if (mScreenCols >= 16) {
       UiRenderSetCursor (mScreenCols - 16, 1);
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L"%s", ElapsedStr);
+      UiRenderColor (WS_COLOR_CYAN);
+      Print (L"%s", ElapsedStr);
       UiRenderResetColor ();
     }
   }
