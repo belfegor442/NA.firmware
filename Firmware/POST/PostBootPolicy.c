@@ -46,6 +46,8 @@ PostBootPolicyEvaluate (
   Policy->HasWarnings         = FALSE;
   Policy->HasUnavailable      = FALSE;
   Policy->Action              = L"CONTINUE";
+  Policy->RequiredPassed      = 0;
+  Policy->RequiredTotal       = 0;
 
   if (Context == NULL) {
     Policy->OverallStatus = EFI_INVALID_PARAMETER;
