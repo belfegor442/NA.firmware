@@ -40,11 +40,8 @@ DiagReadKey (
 {
   EFI_INPUT_KEY Key;
 
-  if (gST == NULL || gST->ConIn == NULL) {
-    return CHAR_NULL;
-  }
-
-  if (EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
+  ZeroMem (&Key, sizeof (Key));
+  if (EFI_ERROR (UiInputReadKey (&Key))) {
     return CHAR_NULL;
   }
 
@@ -57,8 +54,10 @@ DiagWaitForKey (
   VOID
   )
 {
-  while (DiagReadKey () == CHAR_NULL) {
-  }
+  EFI_INPUT_KEY Key;
+
+  ZeroMem (&Key, sizeof (Key));
+  (VOID)UiInputWaitKey (&Key);
 }
 
 EFI_STATUS
