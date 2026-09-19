@@ -72,6 +72,12 @@ PostExecPlatform (
     }
   }
 
+  if (FoundSmbios && Smbios == NULL) {
+    FoundSmbios = FALSE;
+    Result = PostResultError;
+    PostDisplayDetail (L"SMBIOS", L"INVALID POINTER");
+  }
+
   PostDisplayDetail (L"SMBIOS", FoundSmbios ? L"PRESENT" : L"NOT FOUND");
   PostDisplayDetail (L"ACPI", FoundAcpi ? L"PRESENT" : L"NOT FOUND");
 
@@ -82,8 +88,9 @@ PostExecPlatform (
   //
   // Extract SMBIOS data if available.
   //
-  if (Smbios != NULL && Smbios->EntryPointLength > 0 &&
-      Smbios->TableAddress != 0 && Smbios->TableLength > 0) {
+  if (Smbios != NULL && Smbios->EntryPointLength >= sizeof (SMBIOS_TABLE_ENTRY_POINT) &&
+      Smbios->TableAddress != 0 && Smbios->TableLength > 0 &&
+      (UINTN)Smbios->TableAddress <= MAX_UINTN - Smbios->TableLength) {
     Hdr = (SMBIOS_STRUCTURE *)(UINTN)(Smbios->TableAddress);
     if (Hdr != NULL) {
       BOOLEAN FoundBios = FALSE;
