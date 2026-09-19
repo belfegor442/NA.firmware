@@ -516,10 +516,17 @@ PostDisplayDrawCurrentOpFrame (
 {
   UiRenderDrawBoxTitle (mCurrentOpTitleRow, 0, mLeftColEnd, L"CURRENT OPERATION");
 
-  UiRenderSetCursor (mLeftColEnd - 14, mCurrentOpTitleRow);
-  UiRenderColor (WS_COLOR_BADGE);
-  Print (L" RUNNING ");
-  UiRenderResetColor ();
+  if (mLeftColEnd >= 16) {
+    UiRenderSetCursor (mLeftColEnd - 14, mCurrentOpTitleRow);
+    if (mPostDisplayCurrentStageRow >= 0) {
+      UiRenderColor (WS_COLOR_BADGE);
+      Print (L" RUNNING ");
+    } else {
+      UiRenderColor (WS_COLOR_DIM);
+      Print (L"  READY  ");
+    }
+    UiRenderResetColor ();
+  }
 }
 
 STATIC
@@ -1105,6 +1112,7 @@ PostDisplayStageHeader (
   mPostDisplayCurrentStageRow = Row;
 
   PostDisplayDrawCurrentOpContent (PostCode, Name, StageNumber);
+  PostDisplayDrawCurrentOpFrame ();
 
   PostDisplayDrawHwStatusDots (NULL);
 
