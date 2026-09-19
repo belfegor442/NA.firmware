@@ -3,12 +3,7 @@
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
 #include "PostDisplayFormat.h"
-
-#define WS_COLOR_PASS     EFI_TEXT_ATTR (EFI_LIGHTGREEN, EFI_BLACK)
-#define WS_COLOR_WARN     EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK)
-#define WS_COLOR_ERROR    EFI_TEXT_ATTR (EFI_LIGHTRED, EFI_BLACK)
-#define WS_COLOR_MUTED    EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK)
-#define WS_COLOR_DIM      EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK)
+#include "../UI/UiTheme.h"
 /* ===========================================================================
  *  FORMATTING HELPERS
  * =========================================================================== */
@@ -139,17 +134,17 @@ PostDisplayResultBracket (
   }
 }
 
-VOID
+CONST CHAR16 *
 PostDisplayModeTag (
   IN WS_POST_MODE Mode
   )
 {
   switch (Mode) {
-    case PostModeQuick:      Print (L"Q"); break;
-    case PostModeNormal:     Print (L"N"); break;
-    case PostModeExtended:   Print (L"E"); break;
-    case PostModeDiagnostic: Print (L"D"); break;
-    default:                 Print (L"?"); break;
+    case PostModeQuick:      return L"Q";
+    case PostModeNormal:     return L"N";
+    case PostModeExtended:   return L"E";
+    case PostModeDiagnostic: return L"D";
+    default:                 return L"?";
   }
 }
 
