@@ -13,7 +13,8 @@ if not python_root.is_dir():
 sys.path.insert(0, str(python_root))
 
 try:
-    from Build.Build import main
+    from importlib import import_module
+    import_module("build.build")
     print("Import OK")
 except Exception as exc:
     raise SystemExit(f"Import error: {exc}")
