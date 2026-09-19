@@ -509,6 +509,23 @@ PostDisplayGetSafeDimensions (
 }
 
 STATIC
+INT32
+PostDisplayClampRange (
+  IN INT32 Value,
+  IN INT32 Minimum,
+  IN INT32 Maximum
+  )
+{
+  if (Value < Minimum) {
+    return Minimum;
+  }
+  if (Value > Maximum) {
+    return Maximum;
+  }
+  return Value;
+}
+
+STATIC
 VOID
 PostDisplayInitLayout (
   VOID
@@ -533,8 +550,11 @@ PostDisplayInitLayout (
     if (mRightColStart >= mScreenCols) mRightColStart = mScreenCols - 1;
   }
   mContentStartRow = WS_HEADER_ROWS + 1;
-  mContentEndRow   = mScreenRows - WS_STATUS_ROWS - 1;
-  mStatusRow       = mScreenRows - 1;
+  mStatusRow = (mScreenRows > 0) ? mScreenRows - 1 : 0;
+  mContentEndRow = mStatusRow - WS_STATUS_ROWS;
+  if (mContentEndRow < mContentStartRow) {
+    mContentEndRow = mContentStartRow;
+  }
 
   mTotalStages = (PostStageCount > 255) ? 255 : (UINT8)PostStageCount;
 
