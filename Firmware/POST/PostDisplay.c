@@ -2020,19 +2020,10 @@ PostGetTimeUs (
   VOID
   )
 {
-  UINT64 Counter;
-  UINT64 StartValue;
-  UINT64 EndValue;
-  UINT64 Frequency;
-
-  Counter   = GetPerformanceCounter ();
-  Frequency = GetPerformanceCounterProperties (&StartValue, &EndValue);
-
-  if (Frequency == 0) {
-    return 0;
-  }
-
-  return DivU64x32 (
-    MultU64x32 (Counter - StartValue, 1000000),
-    (UINT32)Frequency);
+  //
+  // TimerLib already provides a calibrated nanosecond conversion. Avoid
+  // multiplying the raw counter by 1,000,000 before division, which can
+  // overflow a UINT64 counter value.
+  //
+  return GetTimeInNanoSecond (GetPerformanceCounter ()) / 1000;
 }
