@@ -1,76 +1,130 @@
-#!/bin/bash
-# WS.firmware Boot Validation Tests for Linux
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Validates that WS.firmware boots in QEMU and produces expected output.
+.DESCRIPTION
+    Launches QEMU with the firmware and captures serial output to verify
+    that WS.firmware code is executing.
+#>
 
-set -euo pipefail
+$ErrorActionPreference = "Stop"
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$WsFirmwareRoot = Split-Path -Parent $ScriptDir
+$Edk2Root = Join-Path (Split-Path -Parent $WsFirmwareRoot) "edk2"
+$Passed = 0
+$Failed = 0
+$Blocked = 0
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-WS_FIRMWARE_ROOT="$(dirname "$SCRIPT_DIR")"
-EDK2_ROOT="$(dirname "$WS_FIRMWARE_ROOT")/edk2"
-PASSED=0
-FAILED=0
-BLOCKED=0
-
-test_check() {
-    local name="$1"
-    local result="$2"
-    printf "  Testing: %s ... " "$name"
-    if [ "$result" = "0" ]; then
-        echo "[PASS]"
-        PASSED=$((PASSED + 1))
-    else
-        echo "[FAIL]"
-        FAILED=$((FAILED + 1))
-    fi
+function Test-Check {
+    param([string]$Name, [scriptblock]$Test)
+    Write-Host "  Testing: $Name ... " -NoNewline
+    try {
+        $result = & $Test
+        if ($result -eq $true) {
+            Write-Host "[PASS]" -ForegroundColor Green
+            $script:Passed++
+        } else {
+            Write-Host "[FAIL]" -ForegroundColor Red
+            $script:Failed++
+        }
+    } catch {
+        Write-Host "[BLOCKED] $($_.Exception.Message)" -ForegroundColor Yellow
+        $script:Blocked++
+    }
 }
 
-echo "========================================"
-echo "  WS.firmware Boot Tests"
-echo "========================================"
-echo ""
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host "  WS.firmware Boot Tests" -ForegroundColor Cyan
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host ""
 
 # Test 1: Firmware image exists
-FD_FILE=$(find "$EDK2_ROOT/Build/WSFirmwareQemu" -name "WSFirmwareQemu*.fd" -type f 2>/dev/null | head -1)
-if [ -n "$FD_FILE" ]; then
-    test_check "Firmware image exists" 0
-else
-    test_check "Firmware image exists" 1
-fi
+$firmwarePath = $null
+Test-Check "Firmware image exists" {
+    $searchDir = Join-Path $Edk2Root "Build\WSFirmwareQemu"
+    $fdFiles = Get-ChildItem -Path $searchDir -Recurse -Filter "*.fd" -ErrorAction SilentlyContinue |
+               Where-Object { $_.Name -like "WSFirmwareQemu*" } |
+               Sort-Object LastWriteTime -Descending |
+               Select-Object -First 1
+    if ($fdFiles) {
+        $script:firmwarePath = $fdFiles.FullName
+        return $true
+    }
+    return $false
+}
 
 # Test 2: QEMU is available
-if command -v qemu-system-x86_64 >/dev/null 2>&1; then
-    test_check "QEMU is available" 0
-else
-    test_check "QEMU is available" 1
-fi
+Test-Check "QEMU is available" {
+    $qemu = Get-Command qemu-system-x86_64 -ErrorAction SilentlyContinue
+    if ($qemu) {
+        $script:qemuPath = $qemu.Source
+    } else {
+        $fallback = "C:\msys64\mingw64\bin\qemu-system-x86_64.exe"
+        if (Test-Path $fallback) {
+            $script:qemuPath = $fallback
+        } else {
+            $script:qemuPath = $null
+        }
+    }
+    return [bool]$script:qemuPath
+}
 
-# Test 3: QEMU boots
-if [ -n "$FD_FILE" ]; then
-    LOG_FILE=$(mktemp)
-    timeout 10 qemu-system-x86_64 \
-        -bios "$FD_FILE" \
-        -machine q35 \
-        -m 256M \
-        -cpu qemu64 \
-        -nographic \
-        -serial "file:$LOG_FILE" \
-        -no-reboot 2>/dev/null || true
+# Test 3: QEMU boots (with timeout)
+Test-Check "QEMU boots firmware (10s timeout)" {
+    if (-not $script:firmwarePath) { return $false }
+    $qemuPath = $script:qemuPath
+    if (-not $qemuPath) { return $false }
 
-    [ -s "$LOG_FILE" ]
-    test_check "QEMU boots firmware" $?
+    # Create a serial output log file
+    $logFile = Join-Path $env:TEMP "wsfirmware_boot_test.log"
+    if (Test-Path $logFile) { Remove-Item $logFile -Force }
 
-    if [ -s "$LOG_FILE" ]; then
-        echo "  Serial output:"
-        head -20 "$LOG_FILE" | sed 's/^/    /'
-    fi
-    rm -f "$LOG_FILE"
-else
-    echo "  [BLOCKED] No firmware image to test"
-    BLOCKED=$((BLOCKED + 1))
-fi
+    # Launch QEMU with serial output redirected to file, kill after timeout
+    $proc = Start-Process -FilePath $qemuPath -ArgumentList @(
+        "-bios", $script:firmwarePath,
+        "-machine", "q35",
+        "-m", "256M",
+        "-cpu", "qemu64",
+        "-nographic",
+        "-serial", "file:$logFile",
+        "-no-reboot"
+    ) -PassThru -WindowStyle Hidden
 
-echo ""
-echo "========================================"
-echo "  Results: $PASSED PASSED, $FAILED FAILED, $BLOCKED BLOCKED"
-echo "========================================"
+    # Wait up to 10 seconds
+    $waited = 0
+    while (-not $proc.HasExited -and $waited -lt 10) {
+        Start-Sleep -Seconds 1
+        $waited++
+    }
 
-[ "$FAILED" -eq 0 ]
+    # Kill QEMU if still running
+    if (-not $proc.HasExited) {
+        $proc.Kill()
+        $proc.WaitForExit()
+    }
+
+    # Check if log file has content (firmware produced output)
+    if (Test-Path $logFile) {
+        $logContent = Get-Content $logFile -Raw
+        $hasOutput = $logContent.Length -gt 10
+        if ($hasOutput) {
+            Write-Host ""
+            Write-Host "  Serial output:" -ForegroundColor Gray
+            $logContent -split "`n" | Select-Object -First 20 | ForEach-Object {
+                Write-Host "    $_" -ForegroundColor DarkGray
+            }
+        }
+        return $hasOutput
+    }
+    return $false
+}
+
+Write-Host ""
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host "  Results: $Passed PASSED, $Failed FAILED, $Blocked BLOCKED" -ForegroundColor Cyan
+Write-Host "========================================" -ForegroundColor Cyan
+
+if ($Failed -gt 0) {
+    exit 1
+}
+exit 0

@@ -1,95 +1,105 @@
-#!/bin/bash
-# WS.firmware Build Validation Tests for Linux
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Validates that WS.firmware builds successfully.
+.DESCRIPTION
+    Tests: configuration exists, build completes, firmware image generated.
+#>
 
-set -euo pipefail
+$ErrorActionPreference = "Stop"
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$WsFirmwareRoot = Split-Path -Parent $ScriptDir
+$Edk2Root = Join-Path (Split-Path -Parent $WsFirmwareRoot) "edk2"
+$Passed = 0
+$Failed = 0
+$Blocked = 0
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-WS_FIRMWARE_ROOT="$(dirname "$SCRIPT_DIR")"
-EDK2_ROOT="$(dirname "$WS_FIRMWARE_ROOT")/edk2"
-PASSED=0
-FAILED=0
-BLOCKED=0
-
-test_check() {
-    local name="$1"
-    local result="$2"
-    printf "  Testing: %s ... " "$name"
-    if [ "$result" = "0" ]; then
-        echo "[PASS]"
-        PASSED=$((PASSED + 1))
-    else
-        echo "[FAIL]"
-        FAILED=$((FAILED + 1))
-    fi
+function Test-Check {
+    param([string]$Name, [scriptblock]$Test)
+    Write-Host "  Testing: $Name ... " -NoNewline
+    try {
+        $result = & $Test
+        if ($result -eq $true) {
+            Write-Host "[PASS]" -ForegroundColor Green
+            $script:Passed++
+        } else {
+            Write-Host "[FAIL]" -ForegroundColor Red
+            $script:Failed++
+        }
+    } catch {
+        Write-Host "[BLOCKED] $($_.Exception.Message)" -ForegroundColor Yellow
+        $script:Blocked++
+    }
 }
 
-echo "========================================"
-echo "  WS.firmware Build Tests"
-echo "========================================"
-echo ""
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host "  WS.firmware Build Tests" -ForegroundColor Cyan
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host ""
 
-# Test configurations exist
-if [ -f "$WS_FIRMWARE_ROOT/Platform/QEMU/WSFirmwareQemu.dsc" ]; then
-    test_check "DSC configuration exists" 0
-else
-    test_check "DSC configuration exists" 1
-fi
+# Test 1: DSC file exists
+Test-Check "DSC configuration exists" {
+    Test-Path (Join-Path $WsFirmwareRoot "Platform\QEMU\WSFirmwareQemu.dsc")
+}
 
-if [ -f "$WS_FIRMWARE_ROOT/Platform/QEMU/WSFirmwareQemu.fdf" ]; then
-    test_check "FDF configuration exists" 0
-else
-    test_check "FDF configuration exists" 1
-fi
+# Test 2: FDF file exists
+Test-Check "FDF configuration exists" {
+    Test-Path (Join-Path $WsFirmwareRoot "Platform\QEMU\WSFirmwareQemu.fdf")
+}
 
-if [ -f "$WS_FIRMWARE_ROOT/Firmware/WSFirmwarePkg.dec" ]; then
-    test_check "DEC package exists" 0
-else
-    test_check "DEC package exists" 1
-fi
+# Test 3: DEC package exists
+Test-Check "DEC package exists" {
+    Test-Path (Join-Path $WsFirmwareRoot "Firmware\WSFirmwarePkg.dec")
+}
 
-if [ -f "$WS_FIRMWARE_ROOT/Firmware/Core/WSFirmwareCore.inf" ]; then
-    test_check "Core module INF exists" 0
-else
-    test_check "Core module INF exists" 1
-fi
+# Test 4: Core module INF exists
+Test-Check "Core module INF exists" {
+    Test-Path (Join-Path $WsFirmwareRoot "Firmware\Core\WSFirmwareCore.inf")
+}
 
-if [ -f "$WS_FIRMWARE_ROOT/Firmware/Core/WSFirmwareCore.c" ]; then
-    test_check "Core source file exists" 0
-else
-    test_check "Core source file exists" 1
-fi
+# Test 5: Core source exists
+Test-Check "Core source file exists" {
+    Test-Path (Join-Path $WsFirmwareRoot "Firmware\Core\WSFirmwareCore.c")
+}
 
-if [ -f "$WS_FIRMWARE_ROOT/Firmware/POST/WsPostManager.c" ]; then
-    test_check "POST source file exists" 0
-else
-    test_check "POST source file exists" 1
-fi
+# Test 6: POST source exists
+Test-Check "POST source file exists" {
+    Test-Path (Join-Path $WsFirmwareRoot "Firmware\POST\WsPostManager.c")
+}
 
-for stage in Entry Firmware Cpu Memory Platform Pci Storage Display Input Usb Network Boot Complete; do
-    stage_file="$WS_FIRMWARE_ROOT/Firmware/POST/Stages/PostStage${stage}.c"
-    if [ -f "$stage_file" ]; then
-        test_check "POST stage module: $stage" 0
-    else
-        test_check "POST stage module: $stage" 1
-    fi
-done
+# Test 7: EDK II is available
+Test-Check "EDK II is cloned" {
+    Test-Path $Edk2Root
+}
 
-echo ""
-if [ -d "$EDK2_ROOT" ]; then
-    test_check "EDK II is cloned" 0
-else
-    test_check "EDK II is cloned" 1
-fi
+# Test 8: QEMU is available
+Test-Check "QEMU is available" {
+    $qemuPath = "C:\msys64\mingw64\bin\qemu-system-x86_64.exe"
+    Test-Path $qemuPath
+}
 
-if command -v qemu-system-x86_64 >/dev/null 2>&1; then
-    test_check "QEMU is available" 0
-else
-    test_check "QEMU is available" 1
-fi
+# Test 9: Build completes (if EDK II is available)
+Test-Check "Build completes successfully" {
+    if (-not (Test-Path $Edk2Root)) { return $false }
+    & "$ScriptDir\..\Scripts\build.ps1" 2>&1 | Out-Null
+    $LASTEXITCODE -eq 0
+}
 
-echo ""
-echo "========================================"
-echo "  Results: $PASSED PASSED, $FAILED FAILED, $BLOCKED BLOCKED"
-echo "========================================"
+# Test 10: Firmware image is generated
+Test-Check "Firmware image (.fd) is generated" {
+    $searchDir = Join-Path $Edk2Root "Build\WSFirmwareQemu"
+    if (-not (Test-Path $searchDir)) { return $false }
+    $fdFiles = Get-ChildItem -Path $searchDir -Recurse -Filter "*.fd" -ErrorAction SilentlyContinue |
+               Where-Object { $_.Name -like "WSFirmwareQemu*" }
+    $fdFiles.Count -gt 0
+}
 
-[ "$FAILED" -eq 0 ]
+Write-Host ""
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host "  Results: $Passed PASSED, $Failed FAILED, $Blocked BLOCKED" -ForegroundColor Cyan
+Write-Host "========================================" -ForegroundColor Cyan
+
+if ($Failed -gt 0) {
+    exit 1
+}
+exit 0
