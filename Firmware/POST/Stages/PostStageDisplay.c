@@ -116,8 +116,8 @@ PostExecDisplay (
   }
 
   Record->Stage      = PostStageDisplay;
-  Record->Result     = PostResultPass;
-  Record->StatusCode = EFI_SUCCESS;
+  Record->Result     = (Gop->Mode != NULL && Gop->Mode->Info != NULL) ? PostResultPass : PostResultWarning;
+  Record->StatusCode = (Gop->Mode != NULL && Gop->Mode->Info != NULL) ? EFI_SUCCESS : EFI_NOT_READY;
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
