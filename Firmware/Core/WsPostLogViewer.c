@@ -21,24 +21,6 @@
 
 STATIC
 VOID
-PrintLine (
-  IN CHAR16 Char,
-  IN INT32  Width
-  )
-{
-  if (Width < 2) {
-    return;
-  }
-
-  UiRenderSetCursor (0, UiRendererRows () > 0 ? 0 : 0);
-  UiRenderColor (WS_COLOR_DIM);
-  UiRenderRepeatChar (Char, Width);
-  UiRenderResetColor ();
-  Print (L"\n");
-}
-
-STATIC
-VOID
 PrintBounded (
   IN CONST CHAR16 *Text,
   IN INT32         MaxChars
@@ -107,7 +89,6 @@ PrintEntryDetails (
       continue;
     }
 
-    UiRenderSetCursor (2, UiRendererRows () > 0 ? UiRendererRows () - 1 : 0);
     Print (L"  ");
     PrintStageNameBounded (Entry->Stages[Index].Stage, NameWidth);
     Print (L" ");
