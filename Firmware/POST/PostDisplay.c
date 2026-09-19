@@ -1290,6 +1290,8 @@ PostDisplaySummary (
     return;
   }
 
+  PostDisplayInitLayout ();
+
   if (mPostDisplayLive) {
     UiRenderClearScreen ();
     mPostDisplayLive = FALSE;
@@ -1379,6 +1381,7 @@ PostDisplayCompactSummary (
     return;
   }
 
+  PostDisplayInitLayout ();
   mPostDisplayLive = FALSE;
   UiRenderResetColor ();
   Print (L"\n");
