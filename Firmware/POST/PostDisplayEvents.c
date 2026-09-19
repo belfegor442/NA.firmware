@@ -11,6 +11,7 @@
 
 #include "WsPostManager.h"
 #include "PostEvents.h"
+#include "PostDisplay.h"
 #include "PostDisplayEvents.h"
 
 /**
