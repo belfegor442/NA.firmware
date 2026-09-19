@@ -193,6 +193,33 @@ STATIC CONST WS_POST_STAGE_DESCRIPTOR  mPostStages[] = {
 
 #define POST_STAGE_COUNT (sizeof (mPostStages) / sizeof (mPostStages[0]))
 
+STATIC
+BOOLEAN
+PostValidateRegistry (
+  VOID
+  )
+{
+  UINTN Index;
+
+  if (POST_STAGE_COUNT != PostStageCount ||
+      POST_STAGE_COUNT == 0 ||
+      POST_STAGE_COUNT > WS_POST_MAX_STAGES) {
+    return FALSE;
+  }
+
+  for (Index = 0; Index < POST_STAGE_COUNT; Index++) {
+    if (mPostStages[Index].Stage != (WS_POST_STAGE)Index ||
+        mPostStages[Index].Order != (UINT8)Index ||
+        mPostStages[Index].Name == NULL ||
+        mPostStages[Index].Description == NULL ||
+        mPostStages[Index].Execute == NULL) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
 /**
   Validate a POST stage enum value.
 
@@ -530,8 +557,8 @@ WsPostManagerInitializeMode (
     return EFI_INVALID_PARAMETER;
   }
 
-  if (POST_STAGE_COUNT > WS_POST_MAX_STAGES) {
-    return EFI_OUT_OF_RESOURCES;
+  if (!PostValidateRegistry ()) {
+    return EFI_COMPROMISED_DATA;
   }
 
   ZeroMem (&mPostContext, sizeof (mPostContext));
