@@ -682,7 +682,7 @@ PostDisplayDrawHwStatusDots (
   INT32 I;
   INT32 Row;
   INT32 DotCol;
-  POST_STAGE StageIds[] = {
+  WS_POST_STAGE StageIds[] = {
     PostStageEntry, PostStageCpu, PostStageMemory, PostStagePci,
     PostStageInput, PostStageStorage, PostStageNetwork
   };
