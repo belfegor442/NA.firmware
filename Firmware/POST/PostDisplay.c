@@ -1732,8 +1732,18 @@ PostDisplayErrorScreen (
 
   UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
   UiRenderSetCursor (2, Row);
-  UiRenderColor (WS_COLOR_ERROR);
-  Print (L"  HALT -- Critical POST error.");
+  UiRenderColor (PostDisplayResultColor (Result));
+  switch (Result) {
+    case PostResultError:
+      Print (L"  POST execution stopped due to a critical error.");
+      break;
+    case PostResultWarning:
+      Print (L"  POST completed with a warning.");
+      break;
+    default:
+      Print (L"  POST reported status: %s.", PostDisplayResultLabel (Result));
+      break;
+  }
   UiRenderResetColor ();
   Row++;
 
