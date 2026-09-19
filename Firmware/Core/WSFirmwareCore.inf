@@ -36,7 +36,6 @@
 [Sources]
   WSFirmwareCore.c
   ../POST/WsPostManager.c
-  ../POST/PostStages.c
   ../POST/Stages/PostStagesCommon.c
   ../POST/Stages/PostStageEntry.c
   ../POST/Stages/PostStageFirmware.c
