@@ -1522,11 +1522,9 @@ PostDisplayBurnInHeader (
   UiRenderResetColor ();
   UiRenderColor (WS_COLOR_DIM);
   Print (L"  STAGE     %s\n", StageName != NULL ? StageName : L"-");
-  Print (L"  CYCLE     ");
+  Print (L"  STATE     ");
   UiRenderColor (WS_COLOR_CYAN);
-  Print (L"...");
-  UiRenderResetColor ();
-  Print (L"\n  ERRORS    ");
+  Print (L"RUNNING");
   UiRenderResetColor ();
   Print (L"\n");
 }
