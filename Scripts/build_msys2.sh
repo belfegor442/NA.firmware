@@ -17,4 +17,4 @@ export BASE_TOOLS_PATH="$EDK2_DIR/BaseTools"
 export NASM_PREFIX="/usr/bin/"
 
 cd "$EDK2_DIR"
-python BaseTools/Source/Python/Build/Build.py -p "$WS_DIR/Platform/QEMU/WSFirmwareQemu.dsc" -a X64 -t GCC5 -b DEBUG -n 1
+python BaseTools/Source/Python/build/build.py -p "$WS_DIR/Platform/QEMU/WSFirmwareQemu.dsc" -a X64 -t GCC5 -b DEBUG -n 1
