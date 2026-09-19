@@ -10,6 +10,7 @@
 #include <Library/UefiLib.h>
 
 #include "PostDiagnosticEngine.h"
+#include "PostDisplay.h"
 
 #define CHAR_ESC 0x1B
 
