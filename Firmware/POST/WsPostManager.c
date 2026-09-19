@@ -497,6 +497,10 @@ WsPostManagerInitializeMode (
     return EFI_ALREADY_STARTED;
   }
 
+  if (Mode >= PostModeCount) {
+    return EFI_INVALID_PARAMETER;
+  }
+
   ZeroMem (&mPostContext, sizeof (mPostContext));
   mPostContext.Version       = (WS_POST_MANAGER_VERSION_MAJOR << 16) |
                                 WS_POST_MANAGER_VERSION_MINOR;
@@ -562,10 +566,6 @@ WsPostManagerInitializeMode (
 
     PostDisplayResult (Record.Result, Record.DurationUs);
 
-    //
-    // Allow time to read each stage output on screen.
-    //
-    gBS->Stall (500000);
 
     Status = PostRecordStage (&Record);
     if (EFI_ERROR (Status)) {
