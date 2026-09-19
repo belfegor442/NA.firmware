@@ -11,6 +11,7 @@
 
 #include "WsPostManager.h"
 #include "PostEvents.h"
+#include "PostDisplayEvents.h"
 
 /**
   Consume diagnostic events without changing the hardware execution path.
