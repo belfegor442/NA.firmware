@@ -13,7 +13,7 @@ $WsFirmwareRoot = Split-Path -Parent $ScriptDir
 $Edk2Root = Join-Path (Split-Path -Parent $WsFirmwareRoot) "edk2"
 $BuildTarget = if ($args[0]) { $args[0] } else { "DEBUG" }
 $BuildArch = "X64"
-$ToolChain = "GCC"
+$ToolChain = "GCC5"
 
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host "  WS.firmware Build" -ForegroundColor Cyan
