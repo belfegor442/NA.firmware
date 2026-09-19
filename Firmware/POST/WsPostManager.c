@@ -21,6 +21,7 @@
 #include "PostHistory.h"
 #include "PostEvents.h"
 #include "PostLogger.h"
+#include "PostDisplayEvents.h"
 
 ///
 /// Global POST Manager context.
@@ -505,7 +506,8 @@ WsPostManagerInitializeMode (
   //
   // Initialize logger.
   //
-  PostLoggerInit (PostLogLevelNormal, WS_LOG_DEST_CONSOLE);
+  PostLoggerInit (PostLogLevelNormal, WS_LOG_DEST_CONSOLE | WS_LOG_DEST_MEMORY);
+  PostDisplayRegisterEventHandler ();
 
   //
   // Load previous POST history from NV variable (best-effort).
@@ -628,6 +630,7 @@ WsPostManagerReset (
   VOID
   )
 {
+  PostDisplayUnregisterEventHandler ();
   ZeroMem (&mPostContext, sizeof (mPostContext));
   return EFI_SUCCESS;
 }
