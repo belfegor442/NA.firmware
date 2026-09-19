@@ -42,8 +42,17 @@ PostHistoryIsValidLog (
   }
 
   for (Index = 0; Index < Log->Count; Index++) {
+    UINT32 StageIndex;
+
     if (Log->Entries[Index].StageCount > WS_POST_MAX_STAGES) {
       return FALSE;
+    }
+
+    for (StageIndex = 0; StageIndex < Log->Entries[Index].StageCount; StageIndex++) {
+      if (Log->Entries[Index].Stages[StageIndex].Stage >= PostStageCount ||
+          Log->Entries[Index].Stages[StageIndex].Result >= PostResultCount) {
+        return FALSE;
+      }
     }
   }
 
@@ -131,7 +140,7 @@ PostHistorySave (
     sizeof (WS_POST_STAGE_RECORD) * Entry->StageCount
     );
   Entry->OverallResult   = Context->OverallResult;
-  Entry->TotalDurationUs = (UINT32)Context->TotalDurationUs;
+  Entry->TotalDurationUs = Context->TotalDurationUs;
 
   mHistoryLog.Head = (mHistoryLog.Head + 1) % WS_POST_HISTORY_MAX;
   if (mHistoryLog.Count < WS_POST_HISTORY_MAX) {
