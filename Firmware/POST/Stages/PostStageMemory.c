@@ -112,8 +112,10 @@ PostExecMemory (
   BspPages        = 0;
   DescriptorCount = 0;
 
-  if (Map != NULL && DescriptorSize >= sizeof (EFI_MEMORY_DESCRIPTOR) &&
-      (MapSize % DescriptorSize) == 0) {
+  if (Map == NULL || DescriptorSize < sizeof (EFI_MEMORY_DESCRIPTOR) ||
+      (MapSize % DescriptorSize) != 0) {
+    Status = EFI_COMPROMISED_DATA;
+  } else {
     for (Index = 0; Index < (MapSize / DescriptorSize); Index++) {
       EFI_MEMORY_DESCRIPTOR *Desc = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + (Index * DescriptorSize));
       if (Desc->NumberOfPages > (MAX_UINTN - TotalPages)) {
