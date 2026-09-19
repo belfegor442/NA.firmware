@@ -17,6 +17,8 @@
 #include "PostDiagnosticEngine.h"
 #include "PostHistory.h"
 #include "PostDisplay.h"
+#include "../UI/UiRenderer.h"
+#include "../UI/UiInput.h"
 
 #define WS_DIAG_MODE_TIMEOUT_100NS  15000000ULL
 #define CHAR_ESC 0x1B
@@ -361,9 +363,7 @@ PostDiagnosticConsole (
   CopyMem (&CurrentContext, Context, sizeof (CurrentContext));
 
   for (;;) {
-    if (gST != NULL && gST->ConOut != NULL) {
-      gST->ConOut->ClearScreen (gST->ConOut);
-    }
+    UiRenderClearScreen ();
 
     DiagPrintLine (L"+------------------------------------------------------------------------------+");
     DiagPrintLine (L"| WS.firmware POST DIAGNOSTIC CONSOLE                                        |");
@@ -386,9 +386,7 @@ PostDiagnosticConsole (
     switch (Key) {
       case L's':
       case L'S':
-        if (gST != NULL && gST->ConOut != NULL) {
-          gST->ConOut->ClearScreen (gST->ConOut);
-        }
+        UiRenderClearScreen ();
         PostDiagnosticShowStages (&CurrentContext);
         Print (L"\n  Press any key...");
         DiagWaitForKey ();
@@ -396,9 +394,7 @@ PostDiagnosticConsole (
 
       case L'l':
       case L'L':
-        if (gST != NULL && gST->ConOut != NULL) {
-          gST->ConOut->ClearScreen (gST->ConOut);
-        }
+        UiRenderClearScreen ();
         PostDiagnosticShowLogs ();
         Print (L"\n  Press any key...");
         DiagWaitForKey ();
@@ -406,9 +402,7 @@ PostDiagnosticConsole (
 
       case L'h':
       case L'H':
-        if (gST != NULL && gST->ConOut != NULL) {
-          gST->ConOut->ClearScreen (gST->ConOut);
-        }
+        UiRenderClearScreen ();
         PostDiagnosticShowHistory ();
         Print (L"\n  Press any key...");
         DiagWaitForKey ();
@@ -416,9 +410,7 @@ PostDiagnosticConsole (
 
       case L'i':
       case L'I':
-        if (gST != NULL && gST->ConOut != NULL) {
-          gST->ConOut->ClearScreen (gST->ConOut);
-        }
+        UiRenderClearScreen ();
         PostDiagnosticShowHardwareSummary (&CurrentContext);
         Print (L"\n  Press any key...");
         DiagWaitForKey ();
@@ -426,9 +418,7 @@ PostDiagnosticConsole (
 
       case L'b':
       case L'B':
-        if (gST != NULL && gST->ConOut != NULL) {
-          gST->ConOut->ClearScreen (gST->ConOut);
-        }
+        UiRenderClearScreen ();
         PostDiagnosticRunBurnIn (&CurrentContext);
         break;
 
