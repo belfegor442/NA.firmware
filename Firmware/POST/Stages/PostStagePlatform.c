@@ -106,6 +106,9 @@ PostExecPlatform (
         switch (Hdr->Type) {
           case 0: {
             SMBIOS_TABLE_TYPE0 *Bios = (SMBIOS_TABLE_TYPE0 *)Hdr;
+            if (Hdr->Length < sizeof (SMBIOS_TABLE_TYPE0)) {
+              break;
+            }
             PostDisplayDetailInt (L"BIOS Size", (Bios->BiosSize + 1) * 64);
             if (PostSmbiosGetString (StrPtr, Bios->Vendor, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"BIOS Vendor", Buf);
@@ -122,6 +125,9 @@ PostExecPlatform (
 
           case 1: {
             SMBIOS_TABLE_TYPE1 *Sys = (SMBIOS_TABLE_TYPE1 *)Hdr;
+            if (Hdr->Length < sizeof (SMBIOS_TABLE_TYPE1)) {
+              break;
+            }
             if (PostSmbiosGetString (StrPtr, Sys->Manufacturer, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"Manufacturer", Buf);
             }
@@ -154,6 +160,9 @@ PostExecPlatform (
 
           case 2: {
             SMBIOS_TABLE_TYPE2 *Board = (SMBIOS_TABLE_TYPE2 *)Hdr;
+            if (Hdr->Length < sizeof (SMBIOS_TABLE_TYPE2)) {
+              break;
+            }
             if (PostSmbiosGetString (StrPtr, Board->Manufacturer, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"Board Manufacturer", Buf);
             }
@@ -165,6 +174,9 @@ PostExecPlatform (
 
           case 4: {
             SMBIOS_TABLE_TYPE4 *Proc = (SMBIOS_TABLE_TYPE4 *)Hdr;
+            if (Hdr->Length < sizeof (SMBIOS_TABLE_TYPE4)) {
+              break;
+            }
             if (PostSmbiosGetString (StrPtr, Proc->ProcessorVersion, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"SMBIOS CPU", Buf);
             }
@@ -177,6 +189,9 @@ PostExecPlatform (
 
           case 17: {
             SMBIOS_TABLE_TYPE17 *Mem = (SMBIOS_TABLE_TYPE17 *)Hdr;
+            if (Hdr->Length < sizeof (SMBIOS_TABLE_TYPE17)) {
+              break;
+            }
             if (Mem->Size > 0 && Mem->Size != 0x7FFF) {
               if (Mem->Size == 0xFFFF) {
                 PostDisplayDetail (L"Memory", L"Extended");
