@@ -755,7 +755,7 @@ PostDisplayDrawHwStatusDots (
           Print (L"*");
           break;
         default:
-          if (StageIndices[I] == mCurrentStageNum && mPostDisplayLive) {
+          if (Found && mPostDisplayLive) {
             UiRenderColor (WS_COLOR_CYAN);
             Print (L"*");
           } else {
