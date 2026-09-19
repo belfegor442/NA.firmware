@@ -1383,8 +1383,8 @@ PostDisplayCompactSummary (
 
   PostDisplayInitLayout ();
   mPostDisplayLive = FALSE;
+  UiRenderClearScreen ();
   UiRenderResetColor ();
-  Print (L"\n");
   UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
 
   UiRenderSetCursor (0, 1);
