@@ -220,8 +220,8 @@ PostExecBoot (
   gBS->FreePool (BootOrder);
 
   Record->Stage      = PostStageBoot;
-  Record->Result     = PostResultPass;
-  Record->StatusCode = EFI_SUCCESS;
+  Record->Result     = (InvalidCount > 0) ? PostResultWarning : PostResultPass;
+  Record->StatusCode = (InvalidCount > 0) ? EFI_COMPROMISED_DATA : EFI_SUCCESS;
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
