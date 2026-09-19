@@ -35,8 +35,25 @@
 [Sources]
   WsPostTestApp.c
   ../POST/WsPostManager.c
-  ../POST/PostStages.c
+  ../POST/Stages/PostStagesCommon.c
+  ../POST/Stages/PostStageEntry.c
+  ../POST/Stages/PostStageFirmware.c
+  ../POST/Stages/PostStageCpu.c
+  ../POST/Stages/PostStageMemory.c
+  ../POST/Stages/PostStagePlatform.c
+  ../POST/Stages/PostStagePci.c
+  ../POST/Stages/PostStageStorage.c
+  ../POST/Stages/PostStageDisplay.c
+  ../POST/Stages/PostStageInput.c
+  ../POST/Stages/PostStageUsb.c
+  ../POST/Stages/PostStageNetwork.c
+  ../POST/Stages/PostStageBoot.c
+  ../POST/Stages/PostStageComplete.c
   ../POST/PostDisplay.c
+  ../POST/PostDisplayFormat.c
+  ../UI/UiRenderer.c
+  ../UI/UiLayout.c
+  ../UI/UiInput.c
   ../POST/PostDisplayEvents.c
   ../POST/PostDiagnostic.c
   ../POST/PostDiagnosticEngine.c
