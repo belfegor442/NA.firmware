@@ -194,6 +194,8 @@ PostDisplayClearRowRegion (
     return;
   }
 
+  if (EndCol <= StartCol) return;
+  EndCol = PostDisplayClampRange (EndCol, StartCol, mScreenCols);
   for (Index = StartCol; Index < EndCol && Index < mScreenCols; Index++) {
     Print (L" ");
   }
@@ -280,7 +282,7 @@ PostDisplayDrawBoxTitle (
   INT32 TitleLen;
   INT32 Pad;
 
-  if (!PostDisplaySetCursor (StartCol, Row)) {
+  if (EndCol <= StartCol + 1 || Title == NULL || !PostDisplaySetCursor (StartCol, Row)) {
     return;
   }
 
