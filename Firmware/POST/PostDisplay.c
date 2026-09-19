@@ -1463,35 +1463,46 @@ PostDisplayModeSelection (
   IN WS_POST_MODE CurrentMode
   )
 {
+  CONST CHAR16 *Names[] = {
+    L"Diagnostic",
+    L"Normal",
+    L"Extended",
+    L"Quick"
+  };
+  CONST CHAR16 *Keys[] = { L"D", L"N", L"E", L"Q" };
+  WS_POST_MODE Modes[] = {
+    PostModeDiagnostic,
+    PostModeNormal,
+    PostModeExtended,
+    PostModeQuick
+  };
+  UINTN Index;
+
   UiRenderColor (WS_COLOR_DIM);
   Print (L"\n  POST mode: ");
   UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L"[D]iagnostic");
-  UiRenderResetColor ();
+
+  for (Index = 0; Index < 4; Index++) {
+    if (Modes[Index] == CurrentMode) {
+      UiRenderColor (WS_COLOR_BADGE);
+    } else {
+      UiRenderColor (WS_COLOR_INFO);
+    }
+
+    Print (L"[%s]%s", Keys[Index], Names[Index]);
+    UiRenderResetColor ();
+
+    if (Index < 3) {
+      UiRenderColor (WS_COLOR_DIM);
+      Print (L"  ");
+      UiRenderResetColor ();
+    }
+  }
+
   UiRenderColor (WS_COLOR_DIM);
-  Print (L"  ");
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_INFO);
-  Print (L"[N]ormal");
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  ");
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_INFO);
-  Print (L"[E]xtended");
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  ");
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_INFO);
-  Print (L"[Q]uick");
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  (default in 1.5s) ");
+  Print (L"  (default in 1.5s)");
   UiRenderResetColor ();
 }
-
 /* ===========================================================================
  *  PUBLIC API - DIAGNOSTIC CONSOLE HEADER
  * =========================================================================== */
