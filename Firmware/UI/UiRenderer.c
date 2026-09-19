@@ -261,7 +261,7 @@ UiRenderDrawBoxEnd (
   IN INT32 EndCol
   )
 {
-  UiRenderDrawHLine (Row, StartCol, EndCol, L'+', L'-', L'+');
+  UiRenderDrawHLine (Row, StartCol, EndCol + 1, L'+', L'-', L'+');
 }
 VOID
 UiRenderDrawProgressBar (
