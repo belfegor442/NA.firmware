@@ -45,7 +45,8 @@ Write-Host "[OK] GCC: $gccVersion" -ForegroundColor Green
 # Check NASM
 $nasmPath = Join-Path $msys2Path "mingw64\bin\nasm.exe"
 if (-not (Test-Path $nasmPath)) {
-    Write-Host "WARNING: NASM not found at $nasmPath" -ForegroundColor Yellow
+    Write-Host "ERROR: NASM not found at $nasmPath" -ForegroundColor Red
+    exit 1
 } else {
     Write-Host "[OK] NASM found" -ForegroundColor Green
 }
@@ -53,7 +54,8 @@ if (-not (Test-Path $nasmPath)) {
 # Check Python
 $pythonPath = Join-Path $msys2Path "ucrt64\bin\python.exe"
 if (-not (Test-Path $pythonPath)) {
-    Write-Host "WARNING: Python not found at $pythonPath" -ForegroundColor Yellow
+    Write-Host "ERROR: Python not found at $pythonPath" -ForegroundColor Red
+    exit 1
 } else {
     Write-Host "[OK] Python found" -ForegroundColor Green
 }
