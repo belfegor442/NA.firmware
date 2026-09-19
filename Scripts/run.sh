@@ -18,7 +18,7 @@ fi
 
 # Find firmware image
 FIRMWARE_PATH=""
-if [ -n "$1" ]; then
+if [ -n "${1:-}" ]; then
     FIRMWARE_PATH="$1"
 else
     SEARCH_DIR="$EDK2_ROOT/Build/WSFirmwareQemu"
@@ -60,7 +60,12 @@ if [ "$#" -gt 0 ]; then
     QEMU_ARGS+=("$@")
 fi
 
-"$QEMU" "${QEMU_ARGS[@]}"
+if "$QEMU" "${QEMU_ARGS[@]}"; then
+    QEMU_STATUS=0
+else
+    QEMU_STATUS=$?
+fi
 
 echo ""
-echo "QEMU exited with code: $?"
+echo "QEMU exited with code: $QEMU_STATUS"
+exit "$QEMU_STATUS"
