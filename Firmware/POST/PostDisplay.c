@@ -1167,7 +1167,7 @@ PostDisplayDrawSysInfo (
   PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
   PostDisplaySetCursor (mRightColStart + 1, Row);
   PostDisplayColor (WS_COLOR_DIM);
-  Print (L"FIRMWARE   ");
+  Print (L"POST API   ");
   PostDisplayResetColor ();
   Print (L"%d.%d.%d",
     WS_POST_MANAGER_VERSION_MAJOR,
@@ -1189,14 +1189,7 @@ PostDisplayDrawMetricsFrame (
   VOID
   )
 {
-  INT32 Width;
-
-  PostDisplayDrawBoxTitle (mMetricsTitleRow, mRightColStart, mScreenCols - 1, L"SYSTEM METRICS");
-
-  Width = mScreenCols - mRightColStart - 20;
-  if (Width < 4) {
-    Width = 4;
-  }
+  PostDisplayDrawBoxTitle (mMetricsTitleRow, mRightColStart, mScreenCols - 1, L"SYSTEM TELEMETRY");
 
   PostDisplayClearRowRegion (mMetricsFirstRow, mRightColStart + 1, mScreenCols - 1);
   PostDisplaySetCursor (mRightColStart + 1, mMetricsFirstRow);
