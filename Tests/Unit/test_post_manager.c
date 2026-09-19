@@ -277,6 +277,14 @@ TestStageNames_All (
     "Names: PostStageInput"
     );
   TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageUsb), L"USB") == 0,
+    "Names: PostStageUsb"
+    );
+  TEST_ASSERT (
+    StrCmp (PostGetStageName (PostStageNetwork), L"NETWORK") == 0,
+    "Names: PostStageNetwork"
+    );
+  TEST_ASSERT (
     StrCmp (PostGetStageName (PostStageBoot), L"BOOT") == 0,
     "Names: PostStageBoot"
     );
