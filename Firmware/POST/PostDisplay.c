@@ -1542,7 +1542,7 @@ PostDisplayBurnInRunResult (
   PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
 
   UiRenderColor (WS_COLOR_DIM);
-  Print (L"  PASS %02u/%02u  ", Run, Total);
+  Print (L"  RUN  %02u/%02u  ", Run, Total);
   UiRenderResetColor ();
   UiRenderColor (PostDisplayResultColor (Result));
   Print (L"RESULT=%-4s", PostDisplayResultLabel (Result));
