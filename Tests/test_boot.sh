@@ -30,12 +30,18 @@ echo ""
 
 # Test 1: Firmware image exists
 FD_FILE=$(find "$EDK2_ROOT/Build/WSFirmwareQemu" -name "WSFirmwareQemu*.fd" -type f 2>/dev/null | head -1)
-[ -n "$FD_FILE" ]
-test_check "Firmware image exists" $?
+if [ -n "$FD_FILE" ]; then
+    test_check "Firmware image exists" 0
+else
+    test_check "Firmware image exists" 1
+fi
 
 # Test 2: QEMU is available
-command -v qemu-system-x86_64 >/dev/null 2>&1
-test_check "QEMU is available" $?
+if command -v qemu-system-x86_64 >/dev/null 2>&1; then
+    test_check "QEMU is available" 0
+else
+    test_check "QEMU is available" 1
+fi
 
 # Test 3: QEMU boots
 if [ -n "$FD_FILE" ]; then
