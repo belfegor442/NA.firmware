@@ -304,10 +304,7 @@ PostExecCpu (
   // CPUID leaf 0: Vendor string
   //
   AsmCpuid (0, &MaxLeaf, &Ebx, &Ecx, &Edx);
-  MaxExtendedLeaf = 0;
-  if (MaxLeaf >= 0x80000000) {
-    AsmCpuid (0x80000000, &MaxExtendedLeaf, NULL, NULL, NULL);
-  }
+  AsmCpuid (0x80000000, &MaxExtendedLeaf, NULL, NULL, NULL);
   CopyMem (&Vendor[0], &Ebx, 4);
   CopyMem (&Vendor[4], &Edx, 4);
   CopyMem (&Vendor[8], &Ecx, 4);
@@ -395,7 +392,7 @@ PostExecCpu (
   //
   HasLongMode = FALSE;
   if (MaxExtendedLeaf >= 0x80000001) {
-    AsmCpuid (0x80000001, NULL, NULL, NULL, &Ecx, &Edx);
+    AsmCpuid (0x80000001, &Eax, &Ebx, &Ecx, &Edx);
     HasNx       = (Edx >> 20) & 1;
     HasLongMode = (Edx >> 29) & 1;
     PostDisplayDetail (L"NX (Execute Disable)", HasNx ? L"YES" : L"NO");
@@ -493,7 +490,7 @@ PostExecMemory (
     // Leave room for descriptors added between the size query and the
     // second GetMemoryMap call. Two descriptor-sized slots are sufficient
     // for the normal growth case and avoid the previous unit-mixing bug.
-    if (DescriptorSize == 0 || MapSize > MAX_UINTN - (2 * DescriptorSize)) {
+    if (DescriptorSize == 0 || DescriptorSize > (MAX_UINTN - MapSize) / 2) {
       Record->Stage      = PostStageMemory;
       Record->Result     = PostResultError;
       Record->StatusCode = EFI_OUT_OF_RESOURCES;
