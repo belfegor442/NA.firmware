@@ -238,9 +238,9 @@ WsPostLogViewerEntry (
   PrintBounded (WS_LOG_VIEWER_TITLE, ConsoleWidth - 4);
   UiRenderResetColor ();
   UiRenderDrawHLine (
-    0 + 2,
+    2,
     0,
-    (INT32)Columns,
+    ConsoleWidth,
     L'+',
     L'=',
     L'+'
