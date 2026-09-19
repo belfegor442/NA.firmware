@@ -107,7 +107,7 @@ TestLifecycle_ResetAndReinit (
 
   Status = WsPostManagerGetContext (&Ctx);
   TEST_ASSERT (!EFI_ERROR (Status), "Lifecycle: get context after re-init succeeds");
-  TEST_ASSERT (Ctx.StageCount == 11, "Lifecycle: StageCount = 11 after re-init");
+  TEST_ASSERT (Ctx.StageCount == PostStageCount, "Lifecycle: StageCount = PostStageCount after re-init");
 }
 
 STATIC
@@ -122,7 +122,7 @@ TestLifecycle_StageCount (
   WsPostManagerInitialize ();
   WsPostManagerGetContext (&Ctx);
 
-  TEST_ASSERT (Ctx.StageCount == 11, "Lifecycle: StageCount = 11 (all stages)");
+  TEST_ASSERT (Ctx.StageCount == PostStageCount, "Lifecycle: StageCount = PostStageCount (all stages)");
   TEST_ASSERT (Ctx.TotalDurationUs > 0, "Lifecycle: TotalDurationUs > 0");
 }
 
@@ -430,8 +430,8 @@ TestIntegrity_NoFalsePass (
   // Overall must reflect the worst
   //
   TEST_ASSERT (
-    Ctx.StageCount == 11,
-    "Integrity: StageCount = 11"
+    Ctx.StageCount == PostStageCount,
+    "Integrity: StageCount = PostStageCount"
     );
 
   //
@@ -576,7 +576,7 @@ TestTiming_Recorded (
   // Entry and Complete stages should have DurationUs = 0 (trivial)
   //
   TEST_ASSERT (Ctx.Stages[0].DurationUs == 0, "Timing: Entry duration = 0");
-  TEST_ASSERT (Ctx.Stages[10].DurationUs == 0, "Timing: Complete duration = 0");
+  TEST_ASSERT (Ctx.Stages[PostStageCount - 1].DurationUs == 0, "Timing: Complete duration = 0");
 }
 
 //
@@ -836,7 +836,7 @@ TestStatistics_Captured (
   WsPostManagerInitialize ();
   WsPostManagerGetContext (&Ctx);
 
-  TEST_ASSERT (Ctx.Stats.StagesExecuted == 11, "Stats: StagesExecuted = 11");
+  TEST_ASSERT (Ctx.Stats.StagesExecuted == PostStageCount, "Stats: StagesExecuted = PostStageCount");
   TEST_ASSERT (Ctx.Stats.TotalDurationUs > 0, "Stats: TotalDurationUs > 0");
 }
 
