@@ -91,7 +91,10 @@ PostAsciiToUnicode (
     return;
   }
 
-  for (Index = 0; Index < MaxLen && Source[Index] != '\0'; Index++) {
+  //
+  // MaxLen is the destination capacity, including the terminating NUL.
+  //
+  for (Index = 0; Index + 1 < MaxLen && Source[Index] != '\0'; Index++) {
     Dest[Index] = (CHAR16)Source[Index];
   }
   Dest[Index] = L'\0';
