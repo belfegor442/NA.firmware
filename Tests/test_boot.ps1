@@ -55,14 +55,25 @@ Test-Check "Firmware image exists" {
 
 # Test 2: QEMU is available
 Test-Check "QEMU is available" {
-    if (Get-Command qemu-system-x86_64 -ErrorAction SilentlyContinue) { $qemuPath = (Get-Command qemu-system-x86_64).Source } else { if (Get-Command qemu-system-x86_64 -ErrorAction SilentlyContinue) { $qemuPath = (Get-Command qemu-system-x86_64).Source } else { $qemuPath = "C:\msys64\mingw64\bin\qemu-system-x86_64.exe" } }
-    Test-Path $qemuPath
+    $qemu = Get-Command qemu-system-x86_64 -ErrorAction SilentlyContinue
+    if ($qemu) {
+        $script:qemuPath = $qemu.Source
+    } else {
+        $fallback = "C:\msys64\mingw64\bin\qemu-system-x86_64.exe"
+        if (Test-Path $fallback) {
+            $script:qemuPath = $fallback
+        } else {
+            $script:qemuPath = $null
+        }
+    }
+    return [bool]$script:qemuPath
 }
 
 # Test 3: QEMU boots (with timeout)
 Test-Check "QEMU boots firmware (10s timeout)" {
     if (-not $script:firmwarePath) { return $false }
-    $qemuPath = "C:\msys64\mingw64\bin\qemu-system-x86_64.exe"
+    $qemuPath = $script:qemuPath
+    if (-not $qemuPath) { return $false }
 
     # Create a serial output log file
     $logFile = Join-Path $env:TEMP "wsfirmware_boot_test.log"
