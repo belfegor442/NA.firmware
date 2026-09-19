@@ -931,49 +931,54 @@ PostDisplayDrawStatusBar (
   )
 {
   CHAR16 DurationStr[16];
+  CHAR16 ModeStr[16];
 
   UiRenderClearRow (mStatusRow);
-  UiRenderSetCursor (0, mStatusRow);
-  UiRenderColor (WS_COLOR_DIM);
-  UiRenderRepeatChar (L'=', mScreenCols);
-  UiRenderResetColor ();
+  PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
+  PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
 
   UiRenderSetCursor (0, mStatusRow);
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L" POST: 0x%02X  |  STAGE: %02u/%u  |  STATUS: ", PostCode, StageNum, mTotalStages);
-  UiRenderResetColor ();
 
-  UiRenderColor (PostDisplayResultColor (Result));
-  Print (L"%-8s", PostDisplayResultLabel (Result));
-  UiRenderResetColor ();
-
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  |  MODE: ");
-  UiRenderResetColor ();
-  {
-    CHAR16 ModeStr[16];
-    PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
+  if (mScreenCols >= 80) {
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L" POST: 0x%02X  |  STAGE: %02u/%u  |  STATUS: ",
+      PostCode, StageNum, mTotalStages);
+    UiRenderColor (PostDisplayResultColor (Result));
+    Print (L"%-8s", PostDisplayResultLabel (Result));
+    UiRenderColor (WS_COLOR_DIM);
+    Print (L"  |  MODE: ");
     UiRenderColor (WS_COLOR_CYAN);
     Print (L"%s", ModeStr);
-    UiRenderResetColor ();
-  }
-
-  PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
-  if (mScreenCols >= 40) {
-    UiRenderSetCursor (mScreenCols - 40, mStatusRow);
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L"%-12s", DurationStr);
-    UiRenderResetColor ();
-  }
-
-  if (mScreenCols >= 24) {
-    UiRenderSetCursor (mScreenCols - 24, mStatusRow);
     UiRenderColor (WS_COLOR_DIM);
-    Print (L"WS.FIRMWARE");
-    UiRenderResetColor ();
+    Print (L"  |  ");
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L"%s", DurationStr);
+  } else if (mScreenCols >= 50) {
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L"POST %02X  STAGE %02u/%u  ", PostCode, StageNum, mTotalStages);
+    UiRenderColor (PostDisplayResultColor (Result));
+    Print (L"%s", PostDisplayResultLabel (Result));
+    UiRenderColor (WS_COLOR_DIM);
+    Print (L"  %s", ModeStr);
+    if (mScreenCols >= 64) {
+      Print (L"  %s", DurationStr);
+    }
+  } else if (mScreenCols >= 30) {
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L"POST %02X  %02u/%u  ", PostCode, StageNum, mTotalStages);
+    UiRenderColor (PostDisplayResultColor (Result));
+    Print (L"%s", PostDisplayResultLabel (Result));
+    UiRenderColor (WS_COLOR_DIM);
+    Print (L"  %s", ModeStr);
+  } else {
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L"%02X %02u/%u ", PostCode, StageNum, mTotalStages);
+    UiRenderColor (PostDisplayResultColor (Result));
+    Print (L"%s", PostDisplayResultLabel (Result));
   }
-}
 
+  UiRenderResetColor ();
+}
 /* ===========================================================================
  *  FULL FRAME RENDERING
  * =========================================================================== */
