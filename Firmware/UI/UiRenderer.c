@@ -19,7 +19,6 @@ VOID UiRendererSetSize(IN INT32 Columns, IN INT32 Rows) {
 INT32 UiRendererColumns(VOID) { return mColumns; }
 INT32 UiRendererRows(VOID) { return mRows; }
 
-STATIC
 VOID
 UiRenderColor (
   IN UINTN Attribute
@@ -29,7 +28,6 @@ UiRenderColor (
     gST->ConOut->SetAttribute (gST->ConOut, Attribute);
   }
 }
-STATIC
 VOID
 UiRenderResetColor (
   VOID
@@ -37,7 +35,6 @@ UiRenderResetColor (
 {
   PostDisplayColor (WS_UI_COLOR_NORMAL);
 }
-STATIC
 BOOLEAN
 UiRenderSetCursor (
   IN INT32 Column,
@@ -64,7 +61,6 @@ UiRenderSetCursor (
   return !EFI_ERROR (gST->ConOut->SetCursorPosition (
     gST->ConOut, (UINTN)Column, (UINTN)Row));
 }
-STATIC
 VOID
 UiRenderClearRow (
   IN INT32 Row
@@ -82,7 +78,6 @@ UiRenderClearRow (
   }
   PostDisplaySetCursor (0, Row);
 }
-STATIC
 VOID
 UiRenderClearRowRegion (
   IN INT32 Row,
@@ -103,7 +98,6 @@ UiRenderClearRowRegion (
   }
   PostDisplaySetCursor (StartCol, Row);
 }
-STATIC
 VOID
 UiRenderRepeatChar (
   IN CHAR16  Char,
@@ -116,7 +110,6 @@ UiRenderRepeatChar (
     Print (L"%c", Char);
   }
 }
-STATIC
 VOID
 UiRenderPadTo (
   IN INT32 Col
@@ -129,7 +122,6 @@ UiRenderPadTo (
     Current++;
   }
 }
-STATIC
 INT32
 UiRenderStrLen (
   IN CONST CHAR16 *Str
@@ -143,7 +135,6 @@ UiRenderStrLen (
   }
   return Len;
 }
-STATIC
 VOID
 UiRenderDrawHLine (
   IN INT32 Row,
@@ -163,7 +154,6 @@ UiRenderDrawHLine (
   Print (L"%c", RightChar);
   PostDisplayResetColor ();
 }
-STATIC
 VOID
 UiRenderDrawBoxTitle (
   IN INT32 Row,
@@ -201,7 +191,6 @@ UiRenderDrawBoxTitle (
   Print (L"+");
   PostDisplayResetColor ();
 }
-STATIC
 VOID
 UiRenderDrawBoxEnd (
   IN INT32 Row,
@@ -211,7 +200,6 @@ UiRenderDrawBoxEnd (
 {
   PostDisplayDrawHLine (Row, StartCol, EndCol, L'+', L'-', L'+');
 }
-STATIC
 VOID
 UiRenderDrawProgressBar (
   IN INT32 Row,
@@ -257,7 +245,6 @@ UiRenderDrawProgressBar (
   Print (L" %3u%%", Percent);
   PostDisplayResetColor ();
 }
-STATIC
 VOID
 UiRenderDrawBarGraph (
   IN INT32 Row,
