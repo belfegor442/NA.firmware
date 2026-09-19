@@ -23,6 +23,42 @@ INT32 UiRendererColumns(VOID) { return mColumns; }
 INT32 UiRendererRows(VOID) { return mRows; }
 
 EFI_STATUS
+UiRendererGetSize (
+  OUT UINTN *Columns,
+  OUT UINTN *Rows
+  )
+{
+  UINTN Cols;
+  UINTN Rws;
+
+  if (Columns == NULL || Rows == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  *Columns = (mColumns > 0) ? (UINTN)mColumns : 80;
+  *Rows = (mRows > 0) ? (UINTN)mRows : 25;
+
+  if (gST == NULL || gST->ConOut == NULL || gST->ConOut->Mode == NULL) {
+    return EFI_NOT_READY;
+  }
+
+  Cols = 0;
+  Rws = 0;
+  if (EFI_ERROR (gST->ConOut->QueryMode (
+                    gST->ConOut,
+                    gST->ConOut->Mode->Mode,
+                    &Cols,
+                    &Rws)) ||
+      Cols == 0 || Rws == 0) {
+    return EFI_DEVICE_ERROR;
+  }
+
+  *Columns = Cols;
+  *Rows = Rws;
+  return EFI_SUCCESS;
+}
+
+EFI_STATUS
 UiRenderClearScreen (
   VOID
   )
