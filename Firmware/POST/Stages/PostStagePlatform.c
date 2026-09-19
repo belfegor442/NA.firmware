@@ -144,13 +144,16 @@ PostExecPlatform (
             // UUID display.
             //
             {
-              UINT32 *Uuid32 = (UINT32 *)&Sys->Uuid;
               UnicodeSPrint (
                 Buf, sizeof (Buf),
-                L"%08X-%04X-%04X-%04X-%04X%08X",
-                Uuid32[0], Uuid32[1], Uuid32[2],
-                (Uuid32[3] >> 16) & 0xFFFF, Uuid32[3] & 0xFFFF,
-                Uuid32[4]
+                L"%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+                Sys->Uuid.Data1,
+                Sys->Uuid.Data2,
+                Sys->Uuid.Data3,
+                Sys->Uuid.Data4[0], Sys->Uuid.Data4[1],
+                Sys->Uuid.Data4[2], Sys->Uuid.Data4[3],
+                Sys->Uuid.Data4[4], Sys->Uuid.Data4[5],
+                Sys->Uuid.Data4[6], Sys->Uuid.Data4[7]
                 );
               PostDisplayDetail (L"UUID", Buf);
             }
