@@ -1464,6 +1464,14 @@ PostDisplayStageHeader (
     return;
   }
 
+  if (mSeqTableRowCount <= 0) {
+    return;
+  }
+
+  if (StageNumber == 0) {
+    StageNumber = 1;
+  }
+
   if (StageNumber > (UINT8)mSeqTableRowCount) {
     if (StageNumber == (UINT8)mSeqTableRowCount + 1) {
       INT32 ClearRow;
