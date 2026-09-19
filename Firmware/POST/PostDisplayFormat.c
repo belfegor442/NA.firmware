@@ -147,33 +147,3 @@ PostDisplayModeTag (
     default:                 return L"?";
   }
 }
-
-
-VOID
-PostDisplayFormatPercent (
-  IN UINT64 Current,
-  IN UINT64 Total,
-  OUT CHAR16 *Buf,
-  IN UINTN BufSize
-  )
-{
-  UINT64 Percent;
-
-  if (Buf == NULL || BufSize == 0) {
-    return;
-  }
-
-  if (Total == 0) {
-    UnicodeSPrint (Buf, BufSize, L"--");
-    return;
-  }
-
-  if (Current >= Total) {
-    Percent = 100;
-  } else if (Current > MAX_UINT64 / 100) {
-    Percent = 99;
-  } else {
-    Percent = (Current * 100) / Total;
-  }
-  UnicodeSPrint (Buf, BufSize, L"%lu%%", Percent);
-}
