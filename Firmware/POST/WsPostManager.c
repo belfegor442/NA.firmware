@@ -700,7 +700,11 @@ WsPostManagerInitializeMode (
   // expected SKIPPED results turn an otherwise healthy quick POST into a
   // misleading non-PASS overall result.
   //
-  if (Mode == PostModeQuick && !mPostContext.RequiredStageFailed) {
+  if (Mode == PostModeQuick &&
+      !mPostContext.RequiredStageFailed &&
+      !mPostContext.HasWarnings &&
+      !mPostContext.HasUnavailable &&
+      mPostContext.OverallResult == PostResultSkipped) {
     mPostContext.OverallResult = PostResultPass;
   }
 
