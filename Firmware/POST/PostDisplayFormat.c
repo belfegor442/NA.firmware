@@ -3,6 +3,12 @@
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
 #include "PostDisplayFormat.h"
+
+#define WS_COLOR_PASS     EFI_TEXT_ATTR (EFI_LIGHTGREEN, EFI_BLACK)
+#define WS_COLOR_WARN     EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK)
+#define WS_COLOR_ERROR    EFI_TEXT_ATTR (EFI_LIGHTRED, EFI_BLACK)
+#define WS_COLOR_MUTED    EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK)
+#define WS_COLOR_DIM      EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK)
 /* ===========================================================================
  *  FORMATTING HELPERS
  * =========================================================================== */
