@@ -9,22 +9,7 @@
 
 #include <Uefi.h>
 #include "WsPostManager.h"
-
-#define WS_POST_DIAGNOSTIC_BURNIN_MAX_RUNS  16
-
-typedef struct {
-  UINTN RequestedRuns;
-  UINTN CompletedRuns;
-  UINTN PassedRuns;
-  UINTN FailedRuns;
-  BOOLEAN Aborted;
-  UINT64 MinDurationUs;
-  UINT64 MaxDurationUs;
-  UINT64 AverageDurationUs;
-  UINTN FirstFailureRun;
-  UINT8 FirstFailureStage;
-  UINT8 FirstFailurePostCode;
-} WS_POST_BURNIN_RESULT;
+#include "PostDiagnosticTypes.h"
 
 EFI_STATUS
 EFIAPI
