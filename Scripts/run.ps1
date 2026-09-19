@@ -66,11 +66,11 @@ Write-Host ""
 $qemuArgs = @(
     "-bios", $FirmwarePath,
     "-machine", "q35",
-    "-m", "256M"
-    "-cpu", "qemu64"
-    "-vga", "std"
-    "-monitor", "stdio"
-    "-no-reboot"
+    "-m", "256M",
+    "-cpu", "qemu64",
+    "-vga", "std",
+    "-monitor", "stdio",
+    "-no-reboot",
     "-serial", "none"
 ) + $ExtraArgs
 
