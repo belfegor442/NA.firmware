@@ -17,6 +17,12 @@ set "CONF_PATH=%EDK2_ROOT%\Conf"
 set "PYTHON_COMMAND=python"
 set "BASE_TOOLS_PATH=%EDK2_ROOT%\BaseTools"
 
+for /f "delims=" %%I in ('where nasm 2^>nul') do if not defined NASM_PREFIX set "NASM_PREFIX=%%~dpI"
+if not defined NASM_PREFIX (
+    echo ERROR: NASM was not found in PATH.
+    exit /b 1
+)
+
 call "%EDK2_ROOT%\edksetup.bat"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
