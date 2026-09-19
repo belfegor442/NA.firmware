@@ -24,7 +24,7 @@ The firmware builds as an EDK II DXE driver targeting QEMU x86_64. It executes a
 - EDK II integration as external workspace
 - Platform configuration for QEMU x86_64 (GCC5 toolchain)
 - Firmware Core DXE driver with POST Manager
-- POST stage tracking (RESET → CORE → PLATFORM → INIT → COMPLETE)
+- 13-stage POST tracking (ENTRY → FIRMWARE → CPU → MEMORY → PLATFORM → PCI → STORAGE → DISPLAY → INPUT → USB → NETWORK → BOOT → COMPLETE)
 - Build/run/clean scripts for Windows and Linux
 - Build and boot validation tests
 
@@ -39,7 +39,7 @@ WS.firmware/
 ├── Platform/
 │   └── QEMU/                      # Platform DSC and FDF
 ├── Conf/
-├── Tools/
+├── tools/
 ├── Scripts/                       # Build and run scripts
 ├── Tests/                         # Validation tests
 └── Docs/                          # Documentation
@@ -48,8 +48,9 @@ WS.firmware/
 ## Requirements
 
 - Windows or Linux
-- [MSYS2](https://www.msys2.org/) (Windows) with UCRT64: GCC, NASM, Python, QEMU
-- Git
+- EDK II with BaseTools
+- Windows: MSYS2/UCRT64 with GCC, NASM, Python, and QEMU
+- Linux: GCC, NASM, Python 3, QEMU, and Git
 - ~2 GB disk for EDK II
 
 ## Quick Start
