@@ -1,5 +1,6 @@
 #include "UiRenderer.h"
 #include "../UI/UiTheme.h"
+#include "../UI/UiLayout.h"
 ﻿/** @file
  *  POST Display Implementation - WS.firmware Two-Column Industrial Layout
  *
@@ -235,94 +236,49 @@ PostDisplayInitLayout (
   VOID
   )
 {
-  {
-    UINTN Cols;
-    UINTN Rows;
-    PostDisplayGetSafeDimensions (&Cols, &Rows);
-    mScreenCols = (Cols > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Cols;
-    mScreenRows = (Rows > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Rows;
-    UiRendererSetSize (mScreenCols, mScreenRows);
-  }
+  WS_UI_LAYOUT Layout;
+  UINTN Cols;
+  UINTN Rows;
 
-  if (mScreenCols < 100 || mScreenRows < 30) {
-    mLeftColEnd = mScreenCols - 1;
-    mRightColStart = mScreenCols;
-  } else if (mScreenCols < 2) {
-    mLeftColEnd = 0;
-    mRightColStart = 1;
-  } else {
-    mLeftColEnd = (mScreenCols * 60) / 100;
-    if (mLeftColEnd < 1) mLeftColEnd = 1;
-    if (mLeftColEnd >= mScreenCols) mLeftColEnd = mScreenCols - 1;
-    mRightColStart = mLeftColEnd + WS_COL_DIV_GAP + 1;
-    if (mRightColStart >= mScreenCols) mRightColStart = mScreenCols - 1;
-  }
-  mContentStartRow = WS_HEADER_ROWS + 1;
-  mStatusRow = (mScreenRows > 0) ? mScreenRows - 1 : 0;
-  mContentEndRow = mStatusRow - WS_STATUS_ROWS;
-  if (mContentEndRow < mContentStartRow) {
-    mContentEndRow = mContentStartRow;
-  }
+  PostDisplayGetSafeDimensions (&Cols, &Rows);
+  UiLayoutCalculate (
+    (Cols > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Cols,
+    (Rows > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Rows,
+    (PostStageCount > 255) ? 255 : (UINT8)PostStageCount,
+    &Layout);
 
+  mScreenCols = Layout.ScreenCols;
+  mScreenRows = Layout.ScreenRows;
+  mLeftColEnd = Layout.LeftColEnd;
+  mRightColStart = Layout.RightColStart;
+  mContentStartRow = Layout.ContentStartRow;
+  mContentEndRow = Layout.ContentEndRow;
+  mStatusRow = Layout.StatusRow;
+  mSeqTableTitleRow = Layout.SeqTableTitleRow;
+  mSeqTableHeaderRow = Layout.SeqTableHeaderRow;
+  mSeqTableFirstRow = Layout.SeqTableFirstRow;
+  mSeqTableRowCount = Layout.SeqTableRowCount;
+  mCurrentOpTitleRow = Layout.CurrentOpTitleRow;
+  mCurrentOpStartRow = Layout.CurrentOpStartRow;
+  mCurrentOpEndRow = Layout.CurrentOpEndRow;
+  mTraceTitleRow = Layout.TraceTitleRow;
+  mTraceFirstRow = Layout.TraceFirstRow;
+  mTraceEndRow = Layout.TraceEndRow;
+  mTraceRowCount = Layout.TraceRowCount;
+  mHwStatusTitleRow = Layout.HwStatusTitleRow;
+  mHwStatusFirstRow = Layout.HwStatusFirstRow;
+  mSysInfoFirstRow = Layout.SysInfoFirstRow;
+  mMetricsTitleRow = Layout.MetricsTitleRow;
+  mMetricsFirstRow = Layout.MetricsFirstRow;
+  mModeTitleRow = Layout.ModeTitleRow;
+  mModeFirstRow = Layout.ModeFirstRow;
+  mQuickInfoTitleRow = Layout.QuickInfoTitleRow;
+  mQuickInfoFirstRow = Layout.QuickInfoFirstRow;
   mTotalStages = (PostStageCount > 255) ? 255 : (UINT8)PostStageCount;
-  if (mTotalStages == 0) {
-    mTotalStages = 1;
-  }
-
-  {
-    INT32 AvailRows;
-    INT32 LeftAvail;
-    INT32 RightAvail;
-
-    AvailRows = mContentEndRow - mContentStartRow + 1;
-
-    mSeqTableTitleRow   = mContentStartRow;
-    mSeqTableHeaderRow  = mSeqTableTitleRow + 1;
-    mSeqTableFirstRow   = mSeqTableHeaderRow + 1;
-    //
-    // The sequence area is a viewport, not a hard-coded stage limit.
-    // Reserve space for the current-operation and trace panels.
-    //
-    mSeqTableRowCount = AvailRows - 11;
-    if (mSeqTableRowCount < 1) {
-      mSeqTableRowCount = 1;
-    }
-    if (mSeqTableRowCount > 12) {
-      mSeqTableRowCount = 12;
-    }
-    if (mSeqTableRowCount > (INT32)mTotalStages) {
-      mSeqTableRowCount = mTotalStages;
-    }
-
-    mCurrentOpTitleRow  = mSeqTableFirstRow + mSeqTableRowCount + 1;
-    mCurrentOpStartRow  = mCurrentOpTitleRow + 1;
-    mCurrentOpEndRow    = mCurrentOpStartRow + 3;
-
-    mTraceTitleRow      = mCurrentOpEndRow + 2;
-    mTraceFirstRow      = mTraceTitleRow + 1;
-    LeftAvail           = mContentEndRow - mTraceFirstRow + 1;
-    if (LeftAvail < 2) {
-      LeftAvail = 2;
-    }
-    mTraceEndRow        = mTraceFirstRow + LeftAvail - 1;
-    mTraceRowCount      = LeftAvail;
-
-    RightAvail = AvailRows;
-
-    mHwStatusTitleRow  = mContentStartRow;
-    mHwStatusFirstRow  = mHwStatusTitleRow + 1;
-    mSysInfoFirstRow   = mHwStatusFirstRow + 8;
-
-    mMetricsTitleRow   = mSysInfoFirstRow + 8;
-    mMetricsFirstRow   = mMetricsTitleRow + 1;
-
-    mModeTitleRow      = mMetricsFirstRow + 4;
-    mModeFirstRow      = mModeTitleRow + 1;
-
-    mQuickInfoTitleRow = mModeFirstRow + 5;
-    mQuickInfoFirstRow = mQuickInfoTitleRow + 1;
-  }
+  if (mTotalStages == 0) mTotalStages = 1;
+  UiRendererSetSize (mScreenCols, mScreenRows);
 }
+
 
 /* ===========================================================================
  *  SECTION RENDERERS
