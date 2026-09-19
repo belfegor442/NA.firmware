@@ -206,35 +206,51 @@ UiRenderDrawBoxTitle (
   IN CONST CHAR16 *Title
   )
 {
+  INT32 Width;
   INT32 TitleLen;
   INT32 Pad;
 
   if (EndCol >= mColumns) {
     EndCol = mColumns - 1;
   }
-  if (EndCol <= StartCol + 1 || Title == NULL || !UiRenderSetCursor (StartCol, Row)) {
+
+  if (EndCol <= StartCol + 1 || Title == NULL ||
+      !UiRenderSetCursor (StartCol, Row)) {
     return;
   }
 
+  Width = EndCol - StartCol + 1;
   TitleLen = UiRenderStrLen (Title);
-  if (TitleLen > EndCol - StartCol - 4) {
-    TitleLen = EndCol - StartCol - 4;
+
+  if (TitleLen > Width - 4) {
+    TitleLen = Width - 4;
+  }
+  if (TitleLen < 0) {
+    TitleLen = 0;
   }
 
   UiRenderColor (WS_COLOR_DIM);
   Print (L"+");
+
   if (TitleLen > 0) {
     Print (L" ");
     UiRenderColor (WS_COLOR_CYAN);
-    Print (L"%s", Title);
+    for (Pad = 0; Pad < TitleLen; Pad++) {
+      Print (L"%c", Title[Pad]);
+    }
     UiRenderColor (WS_COLOR_DIM);
     Print (L" ");
-    TitleLen += 4;
   }
-  Pad = EndCol - StartCol - TitleLen - 2;
+
+  Pad = Width - (TitleLen + 4);
+  if (TitleLen == 0) {
+    Pad = Width - 2;
+  }
+
   if (Pad > 0) {
     UiRenderRepeatChar (L'-', Pad);
   }
+
   Print (L"+");
   UiRenderResetColor ();
 }
