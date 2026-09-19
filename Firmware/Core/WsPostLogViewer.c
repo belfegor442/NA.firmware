@@ -162,16 +162,27 @@ PrintHistory (
 
     UiRenderColor (WS_COLOR_BRIGHT);
     if (Width >= 80) {
+      Print (L"[%u] %s  Overall: ", (UINT32)Index, TimeBuf);
+      PrintStageResult (Entry.OverallResult);
+      UiRenderColor (WS_COLOR_DIM);
+      Print (L"  %s", DurationBuf);
+      UiRenderResetColor ();
+      Print (L"\n");
+    } else if (Width >= 40) {
       Print (L"[%u] %s  ", (UINT32)Index, TimeBuf);
-      Print (L"Overall: ");
+      PrintStageResult (Entry.OverallResult);
+      UiRenderColor (WS_COLOR_DIM);
+      Print (L"  %s", DurationBuf);
+      UiRenderResetColor ();
+      Print (L"\n");
     } else {
-      Print (L"[%u] %s  ", (UINT32)Index, TimeBuf);
-      Print (L"");
+      Print (L"[%u] ", (UINT32)Index);
+      PrintStageResult (Entry.OverallResult);
+      Print (L"\n");
+      UiRenderColor (WS_COLOR_DIM);
+      Print (L"  %s  %s\n", TimeBuf, DurationBuf);
+      UiRenderResetColor ();
     }
-    PrintStageResult (Entry.OverallResult);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"  %s\n", DurationBuf);
-    UiRenderResetColor ();
 
     PrintEntryDetails (&Entry, Width);
 
@@ -194,6 +205,7 @@ WsPostLogViewerEntry (
   UINTN Columns;
   UINTN Rows;
   UINT32 Count;
+  INT32 ConsoleWidth;
 
   (VOID)ImageHandle;
   (VOID)SystemTable;
@@ -201,8 +213,13 @@ WsPostLogViewerEntry (
   Columns = 80;
   Rows = 25;
   (VOID)UiRendererGetSize (&Columns, &Rows);
+  ConsoleWidth = (Columns > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Columns;
+  if (ConsoleWidth < 10) {
+    ConsoleWidth = 80;
+  }
+
   UiRendererSetSize (
-    (Columns > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Columns,
+    ConsoleWidth,
     (Rows > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Rows
     );
 
@@ -211,14 +228,14 @@ WsPostLogViewerEntry (
   UiRenderDrawHLine (
     0,
     0,
-    (INT32)Columns,
+    ConsoleWidth,
     L'+',
     L'=',
     L'+'
     );
   UiRenderSetCursor (2, 1);
   UiRenderColor (WS_COLOR_CYAN);
-  Print (L"%s", WS_LOG_VIEWER_TITLE);
+  PrintBounded (WS_LOG_VIEWER_TITLE, ConsoleWidth - 4);
   UiRenderResetColor ();
   UiRenderDrawHLine (
     0 + 2,
@@ -229,7 +246,7 @@ WsPostLogViewerEntry (
     L'+'
     );
 
-  PrintHistory ((INT32)Columns);
+  PrintHistory (ConsoleWidth);
 
   if (!EFI_ERROR (PostHistoryGetCount (&Count))) {
     Print (L"\n");
