@@ -46,7 +46,7 @@ PrintBounded (
 STATIC
 VOID
 PrintStageNameBounded (
-  IN POST_STAGE Stage,
+  IN WS_POST_STAGE Stage,
   IN INT32      MaxChars
   )
 {
