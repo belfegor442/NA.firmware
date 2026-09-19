@@ -510,6 +510,9 @@ PostDisplayDrawProgressBar (
     return;
   }
 
+  if (Width < 8) {
+    Width = 8;
+  }
   BarWidth = Width - 6;
   if (BarWidth < 4) {
     BarWidth = 4;
@@ -553,6 +556,9 @@ PostDisplayDrawBarGraph (
     return;
   }
 
+  if (Width < 1) {
+    Width = 1;
+  }
   FillWidth = (Width * (UINT32)Percent) / 100;
 
   PostDisplayColor (WS_COLOR_DIM);
@@ -1123,7 +1129,7 @@ PostDisplayDrawSysInfo (
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"CPU        ");
   PostDisplayResetColor ();
-  Print (L"QEMU 64-bit");
+  Print (L"N/A (see CPU POST)");
 
   Row++;
   PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
@@ -1131,7 +1137,7 @@ PostDisplayDrawSysInfo (
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"MEMORY     ");
   PostDisplayResetColor ();
-  Print (L"256 MB");
+  Print (L"N/A (see MEMORY POST)");
 
   Row++;
   PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
@@ -1139,7 +1145,7 @@ PostDisplayDrawSysInfo (
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"STORAGE    ");
   PostDisplayResetColor ();
-  Print (L"QEMU HD");
+  Print (L"N/A (see STORAGE POST)");
 
   Row++;
   PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
@@ -1147,7 +1153,7 @@ PostDisplayDrawSysInfo (
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"DISPLAY    ");
   PostDisplayResetColor ();
-  Print (L"VGA");
+  Print (L"N/A (see DISPLAY POST)");
 
   Row++;
   PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
@@ -1155,7 +1161,7 @@ PostDisplayDrawSysInfo (
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"NETWORK    ");
   PostDisplayResetColor ();
-  Print (L"e1000");
+  Print (L"N/A (see NETWORK POST)");
 
   Row++;
   PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
@@ -1174,7 +1180,7 @@ PostDisplayDrawSysInfo (
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"BUILD      ");
   PostDisplayResetColor ();
-  Print (L"DEBUG");
+  Print (L"N/A");
 }
 
 STATIC
@@ -1188,30 +1194,30 @@ PostDisplayDrawMetricsFrame (
   PostDisplayDrawBoxTitle (mMetricsTitleRow, mRightColStart, mScreenCols - 1, L"SYSTEM METRICS");
 
   Width = mScreenCols - mRightColStart - 20;
+  if (Width < 4) {
+    Width = 4;
+  }
 
   PostDisplayClearRowRegion (mMetricsFirstRow, mRightColStart + 1, mScreenCols - 1);
   PostDisplaySetCursor (mRightColStart + 1, mMetricsFirstRow);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"TEMP    ");
   PostDisplayResetColor ();
-  Print (L" 42C  ");
-  PostDisplayDrawBarGraph (mMetricsFirstRow, mRightColStart + 16, Width, 42);
+  Print (L" N/A   ");
 
   PostDisplayClearRowRegion (mMetricsFirstRow + 1, mRightColStart + 1, mScreenCols - 1);
   PostDisplaySetCursor (mRightColStart + 1, mMetricsFirstRow + 1);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"VOLTAGE ");
   PostDisplayResetColor ();
-  Print (L"1.21V ");
-  PostDisplayDrawBarGraph (mMetricsFirstRow + 1, mRightColStart + 16, Width, 80);
+  Print (L"N/A   ");
 
   PostDisplayClearRowRegion (mMetricsFirstRow + 2, mRightColStart + 1, mScreenCols - 1);
   PostDisplaySetCursor (mRightColStart + 1, mMetricsFirstRow + 2);
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"FAN     ");
   PostDisplayResetColor ();
-  Print (L"1240  ");
-  PostDisplayDrawBarGraph (mMetricsFirstRow + 2, mRightColStart + 16, Width, 90);
+  Print (L"N/A   ");
 }
 
 STATIC
