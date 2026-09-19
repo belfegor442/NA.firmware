@@ -355,11 +355,50 @@ PostDisplayDrawSequenceRow (
   CHAR16 DurationStr[16];
   INT32 Col;
 
-  if (Row < mSeqTableFirstRow || Row >= mSeqTableFirstRow + mSeqTableRowCount) {
+  if (Row < 0 || Row >= mScreenRows || mLeftColEnd < 2) {
     return;
   }
 
   UiRenderClearRowRegion (Row, 1, mLeftColEnd);
+
+  //
+  // Compact terminals cannot accommodate the full table columns. Render a
+  // bounded single-line representation rather than relying on off-screen
+  // cursor writes.
+  //
+  if (mLeftColEnd < 59) {
+    INT32 MaxName;
+    INT32 NameLen;
+    INT32 I;
+
+    MaxName = mLeftColEnd - 13;
+    if (MaxName < 1) {
+      MaxName = 1;
+    }
+
+    UiRenderSetCursor (1, Row);
+    UiRenderColor (IsRunning ? WS_COLOR_BADGE : WS_COLOR_DIM);
+    Print (L"%02u ", (UINT32)Index + 1);
+    UiRenderResetColor ();
+
+    UiRenderColor (IsRunning ? WS_COLOR_BADGE : WS_COLOR_CYAN);
+    NameLen = UiRenderStrLen (Name);
+    for (I = 0; I < NameLen && I < MaxName; I++) {
+      Print (L"%c", Name[I]);
+    }
+    UiRenderResetColor ();
+    Print (L" ");
+
+    if (IsRunning) {
+      UiRenderColor (WS_COLOR_BADGE);
+      Print (L"[RUN]");
+    } else {
+      UiRenderColor (PostDisplayResultColor (Result));
+      Print (L"%s", PostDisplayResultBracket (Result));
+    }
+    UiRenderResetColor ();
+    return;
+  }
   Col = 1;
 
   UiRenderSetCursor (Col, Row);
@@ -1474,7 +1513,7 @@ PostDisplayBurnInSummary (
   PostDisplayFormatDuration (Result->MaxDurationUs, MaxStr, sizeof (MaxStr));
   PostDisplayFormatDuration (Result->AverageDurationUs, AvgStr, sizeof (AvgStr));
 
-  BoxRow = mScreenRows - 9;
+  BoxRow = mScreenRows - 12;
   if (BoxRow < 2) {
     BoxRow = 2;
   }
