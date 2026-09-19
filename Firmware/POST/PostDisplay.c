@@ -286,7 +286,7 @@ PostDisplayDrawHeader (
   UiRenderColor (WS_COLOR_DIM);
   Print (L"BOOT MODE: ");
   UiRenderColor (WS_COLOR_CYAN);
-  PostDisplayModeTag (mPostDisplayMode);
+  Print (L"%s", PostDisplayModeTag (mPostDisplayMode));
   UiRenderResetColor ();
   UiRenderColor (WS_COLOR_DIM);
   Print (L"   |   BUILD: %d.%d.%d   |   PLATFORM: %a",
