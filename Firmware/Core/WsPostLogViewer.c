@@ -1,10 +1,7 @@
 /** @file
- *  POST History Log Viewer
+ *  POST History Log Viewer.
  *
- *  UEFI shell application that reads the POST history from the NV
- *  variable and displays previous boot POST results in a table.
- *
- *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+ *  Responsive UEFI shell application for inspecting persistent POST history.
  *
  *  SPDX-License-Identifier: BSD-2-Clause-Patent
  */
@@ -12,181 +9,152 @@
 #include <Uefi.h>
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
-#include <Library/BaseMemoryLib.h>
-#include <Library/UefiBootServicesTableLib.h>
-#include <Library/UefiRuntimeServicesTableLib.h>
-#include <Protocol/LoadedImage.h>
-#include <Guid/SmBios.h>
 
 #include "../POST/PostHistory.h"
 #include "../POST/PostStage.h"
 #include "../POST/WsPostManager.h"
+#include "../POST/PostDisplayFormat.h"
+#include "../UI/UiRenderer.h"
+#include "../UI/UiTheme.h"
 
-///
-#define WS_LOG_VIEWER_TITLE  L"WS.firmware POST History Log"
+#define WS_LOG_VIEWER_TITLE  L"WS.firmware POST History"
 
-/**
-  Format a POST timestamp into a readable string.
-
-  @param[in]  Ts     Timestamp to format.
-  @param[out] Buf    Output buffer (at least 20 chars).
-  @param[in]  BufSize Size of output buffer in CHAR16.
-**/
-STATIC
-VOID
-FormatTimestamp (
-  IN  WS_POST_TIMESTAMP *Ts,
-  OUT CHAR16             *Buf,
-  IN  UINTN              BufSize
-  )
-{
-  UnicodeSPrint (
-    Buf,
-    BufSize,
-    L"%04u-%02u-%02u %02u:%02u:%02u",
-    (UINT32)Ts->Year,
-    (UINT32)Ts->Month,
-    (UINT32)Ts->Day,
-    (UINT32)Ts->Hour,
-    (UINT32)Ts->Minute,
-    (UINT32)Ts->Second
-    );
-}
-
-/**
-  Format a duration value to a human-readable string.
-
-  @param[in]  DurationUs  Duration in microseconds.
-  @param[out] Buf         Output buffer.
-  @param[in]  BufSize     Size of output buffer in CHAR16.
-**/
-STATIC
-VOID
-FormatDuration (
-  IN  UINT64  DurationUs,
-  OUT CHAR16  *Buf,
-  IN  UINTN   BufSize
-  )
-{
-  if (DurationUs >= 1000000) {
-    UnicodeSPrint (
-      Buf,
-      BufSize,
-      L"%lu.%03lu s",
-      (UINT64)(DurationUs / 1000000),
-      (UINT64)((DurationUs % 1000000) / 1000)
-      );
-  } else if (DurationUs >= 1000) {
-    UnicodeSPrint (
-      Buf,
-      BufSize,
-      L"%lu.%02lu ms",
-      (UINT64)(DurationUs / 1000),
-      (UINT64)((DurationUs % 1000) / 10)
-      );
-  } else {
-    UnicodeSPrint (
-      Buf,
-      BufSize,
-      L"%lu us",
-      DurationUs
-      );
-  }
-}
-
-/**
-  Print a horizontal line of a given character.
-
-  @param[in] Char   Character to print.
-  @param[in] Count  Number of times to print.
-**/
 STATIC
 VOID
 PrintLine (
-  IN CHAR16  Char,
-  IN UINTN   Count
+  IN CHAR16 Char,
+  IN INT32  Width
   )
 {
-  UINTN i;
-  for (i = 0; i < Count; i++) {
-    Print (L"%c", Char);
+  if (Width < 2) {
+    return;
   }
+
+  UiRenderSetCursor (0, UiRendererRows () > 0 ? 0 : 0);
+  UiRenderColor (WS_COLOR_DIM);
+  UiRenderRepeatChar (Char, Width);
+  UiRenderResetColor ();
   Print (L"\n");
 }
 
-/**
-  Display detailed stage results for a history entry.
-
-  @param[in] Entry  History entry to display.
-**/
 STATIC
 VOID
-PrintEntryDetails (
-  IN WS_POST_HISTORY_ENTRY *Entry
+PrintBounded (
+  IN CONST CHAR16 *Text,
+  IN INT32         MaxChars
   )
 {
-  UINTN i;
-  CHAR16 ResultStr[20];
+  INT32 Length;
+  INT32 Index;
 
-  for (i = 0; i < Entry->StageCount; i++) {
-    if (Entry->Stages[i].Stage == PostStageEntry ||
-        Entry->Stages[i].Stage == PostStageComplete) {
-      continue;
-    }
+  if (Text == NULL || MaxChars <= 0) {
+    return;
+  }
 
-    switch (Entry->Stages[i].Result) {
-      case PostResultPass:         CopyMem (ResultStr, L"PASS", sizeof (L"PASS"));         break;
-      case PostResultWarning:      CopyMem (ResultStr, L"WARNING", sizeof (L"WARNING"));      break;
-      case PostResultError:        CopyMem (ResultStr, L"ERROR", sizeof (L"ERROR"));        break;
-      case PostResultSkipped:      CopyMem (ResultStr, L"SKIPPED", sizeof (L"SKIPPED"));      break;
-      case PostResultUnavailable:  CopyMem (ResultStr, L"UNAVAILABLE", sizeof (L"UNAVAILABLE"));  break;
-      case PostResultNotPerformed: CopyMem (ResultStr, L"NOT_PERFORMED", sizeof (L"NOT_PERFORMED")); break;
-      default:                     CopyMem (ResultStr, L"???", sizeof (L"???"));          break;
-    }
+  Length = UiRenderStrLen (Text);
+  if (Length > MaxChars) {
+    Length = MaxChars;
+  }
 
-    Print (
-      L"  %-16s %s\n",
-      PostGetStageName (Entry->Stages[i].Stage),
-      ResultStr
-      );
+  for (Index = 0; Index < Length; Index++) {
+    Print (L"%c", Text[Index]);
   }
 }
 
-/**
-  Display the POST history log.
-**/
+STATIC
+VOID
+PrintStageNameBounded (
+  IN POST_STAGE Stage,
+  IN INT32      MaxChars
+  )
+{
+  PrintBounded (PostGetStageName (Stage), MaxChars);
+}
+
+STATIC
+VOID
+PrintStageResult (
+  IN WS_POST_RESULT Result
+  )
+{
+  UiRenderColor (PostDisplayResultColor (Result));
+  Print (L"[%s]", PostDisplayResultLabel (Result));
+  UiRenderResetColor ();
+}
+
+STATIC
+VOID
+PrintEntryDetails (
+  IN CONST WS_POST_HISTORY_ENTRY *Entry,
+  IN INT32                        Width
+  )
+{
+  UINTN Index;
+  INT32 NameWidth;
+
+  if (Entry == NULL) {
+    return;
+  }
+
+  NameWidth = (Width >= 80) ? 18 : Width - 18;
+  if (NameWidth < 8) {
+    NameWidth = 8;
+  }
+
+  for (Index = 0; Index < Entry->StageCount && Index < WS_POST_MAX_STAGES; Index++) {
+    if (Entry->Stages[Index].Stage == PostStageEntry ||
+        Entry->Stages[Index].Stage == PostStageComplete) {
+      continue;
+    }
+
+    UiRenderSetCursor (2, UiRendererRows () > 0 ? UiRendererRows () - 1 : 0);
+    Print (L"  ");
+    PrintStageNameBounded (Entry->Stages[Index].Stage, NameWidth);
+    Print (L" ");
+    PrintStageResult (Entry->Stages[Index].Result);
+    Print (L"\n");
+  }
+}
+
 STATIC
 VOID
 PrintHistory (
-  VOID
+  IN INT32 Width
   )
 {
-  EFI_STATUS              Status;
-  WS_POST_HISTORY_LOG     Log;
-  UINT32                  Count;
-  UINTN                   Index;
-  WS_POST_HISTORY_ENTRY   Entry;
-  CHAR16                  TimeBuf[24];
-  CHAR16                  DurationBuf[16];
-  CHAR16                  OverallBuf[16];
+  EFI_STATUS Status;
+  WS_POST_HISTORY_LOG Log;
+  UINT32 Count;
+  UINTN Index;
+  WS_POST_HISTORY_ENTRY Entry;
+  CHAR16 TimeBuf[24];
+  CHAR16 DurationBuf[32];
 
   Status = PostHistoryLoad (&Log);
   if (EFI_ERROR (Status)) {
+    UiRenderColor (WS_COLOR_WARN);
     Print (L"\nNo POST history available.\n");
-    Print (L"Run WSFirmwareCore first to generate history.\n\n");
+    UiRenderResetColor ();
+    Print (L"Run WSFirmwareCore first to generate persistent history.\n");
     return;
   }
 
   Status = PostHistoryGetCount (&Count);
   if (EFI_ERROR (Status) || Count == 0) {
-    Print (L"\nNo POST history entries recorded.\n\n");
+    Print (L"\nNo POST history entries recorded.\n");
     return;
   }
 
   Print (L"\n");
-  PrintLine (L'=', 70);
-  Print (L"  POST HISTORY LOG  (%u entries)\n", Count);
-  PrintLine (L'=', 70);
+  UiRenderColor (WS_COLOR_CYAN);
+  Print (L"POST HISTORY LOG");
+  UiRenderResetColor ();
+  Print (L"  (%u entries)\n", Count);
+
+  UiRenderColor (WS_COLOR_DIM);
+  UiRenderRepeatChar (L'=', Width);
+  UiRenderResetColor ();
+  Print (L"\n");
 
   for (Index = 0; Index < Count; Index++) {
     Status = PostHistoryGetEntry (Index, &Entry);
@@ -194,72 +162,104 @@ PrintHistory (
       continue;
     }
 
-    FormatTimestamp (&Entry.Timestamp, TimeBuf, sizeof (TimeBuf));
-    FormatDuration (Entry.TotalDurationUs, DurationBuf, sizeof (DurationBuf));
+    UnicodeSPrint (
+      TimeBuf,
+      sizeof (TimeBuf),
+      L"%04u-%02u-%02u %02u:%02u:%02u",
+      (UINT32)Entry.Timestamp.Year,
+      (UINT32)Entry.Timestamp.Month,
+      (UINT32)Entry.Timestamp.Day,
+      (UINT32)Entry.Timestamp.Hour,
+      (UINT32)Entry.Timestamp.Minute,
+      (UINT32)Entry.Timestamp.Second
+      );
+    PostDisplayFormatDuration (
+      Entry.TotalDurationUs,
+      DurationBuf,
+      sizeof (DurationBuf)
+      );
 
-    switch (Entry.OverallResult) {
-      case PostResultPass:         CopyMem (OverallBuf, L"PASS", sizeof (L"PASS"));         break;
-      case PostResultWarning:      CopyMem (OverallBuf, L"WARNING", sizeof (L"WARNING"));      break;
-      case PostResultError:        CopyMem (OverallBuf, L"ERROR", sizeof (L"ERROR"));        break;
-      case PostResultSkipped:      CopyMem (OverallBuf, L"SKIPPED", sizeof (L"SKIPPED"));      break;
-      case PostResultUnavailable:  CopyMem (OverallBuf, L"UNAVAILABLE", sizeof (L"UNAVAILABLE"));  break;
-      case PostResultNotPerformed: CopyMem (OverallBuf, L"NOT_PERFORMED", sizeof (L"NOT_PERFORMED")); break;
-      default:                     CopyMem (OverallBuf, L"???", sizeof (L"???"));          break;
+    UiRenderColor (WS_COLOR_BRIGHT);
+    if (Width >= 80) {
+      Print (L"[%u] %s  ", (UINT32)Index, TimeBuf);
+      Print (L"Overall: ");
+    } else {
+      Print (L"[%u] %s  ", (UINT32)Index, TimeBuf);
+      Print (L"");
     }
+    PrintStageResult (Entry.OverallResult);
+    UiRenderColor (WS_COLOR_DIM);
+    Print (L"  %s\n", DurationBuf);
+    UiRenderResetColor ();
 
-    Print (L"\n  [%u] %s  |  Overall: %-14s  |  %s\n", Index, TimeBuf, OverallBuf, DurationBuf);
-    PrintLine (L'-', 70);
+    PrintEntryDetails (&Entry, Width);
 
-    PrintEntryDetails (&Entry);
+    if (Index + 1 < Count) {
+      UiRenderColor (WS_COLOR_DIM);
+      UiRenderRepeatChar (L'-', Width >= 40 ? Width - 1 : Width);
+      UiRenderResetColor ();
+      Print (L"\n");
+    }
   }
-
-  Print (L"\n");
-  PrintLine (L'=', 70);
 }
 
-/**
-  Entry point for the POST History Log Viewer.
-
-  @param[in] ImageHandle  Handle to the loaded image.
-  @param[in] SystemTable  Pointer to the EFI System Table.
-
-  @retval EFI_SUCCESS  Log displayed successfully.
-**/
 EFI_STATUS
 EFIAPI
 WsPostLogViewerEntry (
   IN EFI_HANDLE        ImageHandle,
-  IN EFI_SYSTEM_TABLE  *SystemTable
+  IN EFI_SYSTEM_TABLE *SystemTable
   )
 {
-  EFI_STATUS  Status;
-  UINT32      Count;
+  UINTN Columns;
+  UINTN Rows;
+  UINT32 Count;
 
-  Print (L"\n");
-  PrintLine (L'=', 70);
-  Print (L"  %s\n", WS_LOG_VIEWER_TITLE);
-  PrintLine (L'=', 70);
+  (VOID)ImageHandle;
+  (VOID)SystemTable;
 
-  //
-  // Also show a quick check of current POST state if available.
-  //
-  Status = PostHistoryGetCount (&Count);
-  if (EFI_ERROR (Status)) {
-    Count = 0;
+  Columns = 80;
+  Rows = 25;
+  (VOID)UiRendererGetSize (&Columns, &Rows);
+  UiRendererSetSize (
+    (Columns > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Columns,
+    (Rows > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Rows
+    );
+
+  UiRenderClearScreen ();
+
+  UiRenderDrawHLine (
+    0,
+    0,
+    (INT32)Columns,
+    L'+',
+    L'=',
+    L'+'
+    );
+  UiRenderSetCursor (2, 1);
+  UiRenderColor (WS_COLOR_CYAN);
+  Print (L"%s", WS_LOG_VIEWER_TITLE);
+  UiRenderResetColor ();
+  UiRenderDrawHLine (
+    0 + 2,
+    0,
+    (INT32)Columns,
+    L'+',
+    L'=',
+    L'+'
+    );
+
+  PrintHistory ((INT32)Columns);
+
+  if (!EFI_ERROR (PostHistoryGetCount (&Count))) {
+    Print (L"\n");
+    UiRenderColor (WS_COLOR_DIM);
+    Print (L"Stages defined: %u  |  History slots: %u/%u\n",
+      (UINT32)PostStageCount,
+      Count,
+      WS_POST_HISTORY_MAX);
+    UiRenderResetColor ();
   }
 
-  //
-  // If called with "clear" argument, clear history.
-  // For simplicity, we just display the log here.
-  //
-  PrintHistory ();
-
-  //
-  // Summary of current system state.
-  //
-  Print (L"  POST stages defined: %u\n", (UINT32)PostStageCount);
-  Print (L"  History slots used:  %u / %u\n", Count, WS_POST_HISTORY_MAX);
-  Print (L"\n");
-
+  UiRenderResetColor ();
   return EFI_SUCCESS;
 }
