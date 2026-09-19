@@ -62,7 +62,7 @@ $buildCmd = Join-Path $Edk2Root "BaseTools\Bin\Win32\build.exe"
 if (-not (Test-Path $buildCmd)) {
     Write-Host "WARNING: build.exe not found, trying Python build..." -ForegroundColor Yellow
     $buildCmd = "python"
-    $buildArgs = @("-p", $DscPath, "-a", $BuildArch, "-t", $ToolChain, "-b", $BuildTarget)
+    $buildArgs = @((Join-Path $Edk2Root "BaseTools\Source\Python\build\build.py"), "-p", $DscPath, "-a", $BuildArch, "-t", $ToolChain, "-b", $BuildTarget)
 } else {
     $buildArgs = @("-p", $DscPath, "-a", $BuildArch, "-t", $ToolChain, "-b", $BuildTarget)
 }
@@ -91,10 +91,13 @@ if ($fdfOutput) {
     Write-Host "  .\Scripts\run.ps1"
 } else {
     Write-Host ""
-    Write-Host "BUILD COMPLETE - checking for output files..." -ForegroundColor Yellow
-    Get-ChildItem -Path $outputDir -Recurse -Filter "*.fd" -ErrorAction SilentlyContinue | ForEach-Object {
-        Write-Host "  Found: $($_.FullName)"
+    Write-Host "ERROR: Build completed without producing a firmware image." -ForegroundColor Red
+    if (Test-Path $outputDir) {
+        Get-ChildItem -Path $outputDir -Recurse -Filter "*.fd" -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "  Found: $($_.FullName)"
+        }
     }
+    exit 1
 }
 
 Write-Host ""
