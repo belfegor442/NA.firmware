@@ -17,7 +17,7 @@
 #include "WsPostManager.h"
 
 #define WS_POST_HISTORY_MAGIC   0x504F5354  // "POST"
-#define WS_POST_HISTORY_VERSION 0x00000100  // 1.0
+#define WS_POST_HISTORY_VERSION 0x00000101  // 1.0
 #define WS_POST_HISTORY_MAX     8
 
 ///
@@ -47,7 +47,7 @@ typedef struct {
 typedef struct {
   WS_POST_TIMESTAMP      Timestamp;
   WS_POST_RESULT         OverallResult;
-  UINT32                 TotalDurationUs;
+  UINT64                 TotalDurationUs;
   UINT8                  StageCount;
   WS_POST_STAGE_RECORD   Stages[WS_POST_MAX_STAGES];
 } WS_POST_HISTORY_ENTRY;
