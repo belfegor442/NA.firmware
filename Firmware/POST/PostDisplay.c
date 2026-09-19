@@ -510,9 +510,19 @@ PostDisplayInitLayout (
     mSeqTableTitleRow   = mContentStartRow;
     mSeqTableHeaderRow  = mSeqTableTitleRow + 1;
     mSeqTableFirstRow   = mSeqTableHeaderRow + 1;
-    mSeqTableRowCount   = mTotalStages;
+    //
+    // The sequence area is a viewport, not a hard-coded stage limit.
+    // Reserve space for the current-operation and trace panels.
+    //
+    mSeqTableRowCount = AvailRows - 11;
+    if (mSeqTableRowCount < 1) {
+      mSeqTableRowCount = 1;
+    }
     if (mSeqTableRowCount > 10) {
       mSeqTableRowCount = 10;
+    }
+    if (mSeqTableRowCount > (INT32)mTotalStages) {
+      mSeqTableRowCount = mTotalStages;
     }
 
     mCurrentOpTitleRow  = mSeqTableFirstRow + mSeqTableRowCount + 1;
@@ -1322,12 +1332,10 @@ PostDisplayStageHeader (
   }
 
   if (StageNumber > (UINT8)mSeqTableRowCount) {
-    if (StageNumber == (UINT8)mSeqTableRowCount + 1) {
-      INT32 ClearRow;
-      for (ClearRow = mSeqTableFirstRow; ClearRow < mSeqTableFirstRow + mSeqTableRowCount; ClearRow++) {
-        PostDisplayClearRowRegion (ClearRow, 1, mLeftColEnd);
-      }
-    }
+    //
+    // The sequence area is a rolling viewport. Overwrite only the current
+    // slot so the previous visible stages remain on screen.
+    //
     Row = mSeqTableFirstRow + ((StageNumber - 1) % (UINT8)mSeqTableRowCount);
   } else {
     Row = mSeqTableFirstRow + ((StageNumber > 0) ? StageNumber - 1 : 0);
