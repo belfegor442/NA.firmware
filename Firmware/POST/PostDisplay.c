@@ -261,7 +261,10 @@ PostDisplayInitLayout (
     UiRendererSetSize (mScreenCols, mScreenRows);
   }
 
-  if (mScreenCols < 2) {
+  if (mScreenCols < 100 || mScreenRows < 30) {
+    mLeftColEnd = mScreenCols - 1;
+    mRightColStart = mScreenCols;
+  } else if (mScreenCols < 2) {
     mLeftColEnd = 0;
     mRightColStart = 1;
   } else {
@@ -301,8 +304,8 @@ PostDisplayInitLayout (
     if (mSeqTableRowCount < 1) {
       mSeqTableRowCount = 1;
     }
-    if (mSeqTableRowCount > 10) {
-      mSeqTableRowCount = 10;
+    if (mSeqTableRowCount > 12) {
+      mSeqTableRowCount = 12;
     }
     if (mSeqTableRowCount > (INT32)mTotalStages) {
       mSeqTableRowCount = mTotalStages;
@@ -396,10 +399,12 @@ PostDisplayDrawHeader (
   {
     CHAR16 ElapsedStr[16];
     PostDisplayFormatElapsed (PostGetTimeUs (), ElapsedStr, sizeof (ElapsedStr));
-    UiRenderSetCursor (mScreenCols - 16, 1);
+    if (mScreenCols >= 16) {
+      UiRenderSetCursor (mScreenCols - 16, 1);
     UiRenderColor (WS_COLOR_CYAN);
     Print (L"%s", ElapsedStr);
-    UiRenderResetColor ();
+      UiRenderResetColor ();
+    }
   }
 
   UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
@@ -916,37 +921,7 @@ PostDisplayDrawQuickInfoFrame (
   UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
   UiRenderSetCursor (Col, Row);
   UiRenderColor (WS_COLOR_DIM);
-  Print (L"BOOT ORDER  ");
-  UiRenderResetColor ();
-  Print (L"0000");
-
-  Row++;
-  UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
-  UiRenderSetCursor (Col, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"SPEED       ");
-  UiRenderResetColor ();
-  Print (L"100 MHz");
-
-  Row++;
-  if (Row < mContentEndRow) {
-    UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
-    UiRenderSetCursor (Col, Row);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"REVISION    ");
-    UiRenderResetColor ();
-    Print (L"03");
-  }
-
-  Row++;
-  if (Row < mContentEndRow) {
-    UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
-    UiRenderSetCursor (Col, Row);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"UEFI        ");
-    UiRenderResetColor ();
-    Print (L"2.10");
-  }
+  Print (L"BOOT ORDER  N/A");
 
   Row++;
   if (Row < mContentEndRow) {
@@ -997,15 +972,19 @@ PostDisplayDrawStatusBar (
   }
 
   PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
-  UiRenderSetCursor (mScreenCols - 40, mStatusRow);
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L"%-12s", DurationStr);
-  UiRenderResetColor ();
+  if (mScreenCols >= 40) {
+    UiRenderSetCursor (mScreenCols - 40, mStatusRow);
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L"%-12s", DurationStr);
+    UiRenderResetColor ();
+  }
 
-  UiRenderSetCursor (mScreenCols - 24, mStatusRow);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"WS.FIRMWARE");
-  UiRenderResetColor ();
+  if (mScreenCols >= 24) {
+    UiRenderSetCursor (mScreenCols - 24, mStatusRow);
+    UiRenderColor (WS_COLOR_DIM);
+    Print (L"WS.FIRMWARE");
+    UiRenderResetColor ();
+  }
 }
 
 /* ===========================================================================
