@@ -1566,9 +1566,11 @@ PostDisplaySummary (
     Row++;
   }
 
-  PostDisplaySummaryStats (Context, Row + 1);
+  if (Row + 5 < mStatusRow) {
+    PostDisplaySummaryStats (Context, Row + 1);
+  }
 
-  if (Context->Stats.SlowestStageUs > 0) {
+  if (Context->Stats.SlowestStageUs > 0 && Row + 7 < mStatusRow) {
     PostDisplayFormatDuration (Context->Stats.SlowestStageUs, SlowestStr, sizeof (SlowestStr));
     PostDisplaySetCursor (2, Row + 7);
     PostDisplayColor (WS_COLOR_DIM);
@@ -1576,7 +1578,7 @@ PostDisplaySummary (
     PostDisplayResetColor ();
   }
 
-  if (Context->Stats.FastestStageUs > 0) {
+  if (Context->Stats.FastestStageUs > 0 && Row + 8 < mStatusRow) {
     PostDisplayFormatDuration (Context->Stats.FastestStageUs, FastestStr, sizeof (FastestStr));
     PostDisplaySetCursor (2, Row + 8);
     PostDisplayColor (WS_COLOR_DIM);
