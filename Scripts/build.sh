@@ -65,8 +65,9 @@ if [ -n "$FD_FILE" ]; then
     echo "  ./Scripts/run.sh"
 else
     echo ""
-    echo "BUILD COMPLETE - checking for output files..."
-    find "$OUTPUT_DIR" -name "*.fd" -type f 2>/dev/null | while read f; do
-        echo "  Found: $f"
-    done
+    echo "ERROR: Build completed without producing a firmware image."
+    if [ -d "$OUTPUT_DIR" ]; then
+        find "$OUTPUT_DIR" -name "*.fd" -type f -print
+    fi
+    exit 1
 fi
