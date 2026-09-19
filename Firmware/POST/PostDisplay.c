@@ -1323,6 +1323,10 @@ PostDisplaySummary (
       continue;
     }
 
+    if (Row >= mStatusRow) {
+      break;
+    }
+
     PostDisplayDrawSequenceRow (Row, (UINT8)Index,
       Context->Stages[Index].PostCode,
       PostGetStageName (Context->Stages[Index].Stage),
