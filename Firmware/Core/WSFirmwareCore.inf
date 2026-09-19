@@ -51,6 +51,7 @@
   ../POST/Stages/PostStageBoot.c
   ../POST/Stages/PostStageComplete.c
   ../POST/PostDisplay.c
+  ../POST/PostDisplayFormat.c
   ../POST/PostDisplayEvents.c
   ../POST/PostDiagnostic.c
   ../POST/PostDiagnosticEngine.c
