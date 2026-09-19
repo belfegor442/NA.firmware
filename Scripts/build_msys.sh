@@ -16,4 +16,4 @@ export NASM_PREFIX="/usr/bin/"
 export PATH="$EDK2_DIR/BaseTools/BinWrappers/WindowsLike:/usr/bin:/ucrt64/bin:$PATH"
 
 cd "$EDK2_DIR"
-python BaseTools/Source/Python/Build/Build.py -p "$WS_DIR/Platform/QEMU/WSFirmwareQemu.dsc" -a X64 -t GCC5 -b DEBUG -n 4
+python BaseTools/Source/Python/build/build.py -p "$WS_DIR/Platform/QEMU/WSFirmwareQemu.dsc" -a X64 -t GCC5 -b DEBUG -n 4
