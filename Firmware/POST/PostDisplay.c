@@ -1241,7 +1241,10 @@ PostDisplaySummary (
     return;
   }
 
-  if (mPostDisplayLive) {\n    UiRenderClearScreen ();\n    mPostDisplayLive = FALSE;\n  }
+  if (mPostDisplayLive) {
+    UiRenderClearScreen ();
+    mPostDisplayLive = FALSE;
+  }
 
   UiRenderSetCursor (0, 0);
   UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
