@@ -121,22 +121,23 @@ foreach ($line in $envOutput) {
 
 Write-Host "[OK] Environment sourced" -ForegroundColor Green
 
-# Build BaseTools
+# Build BaseTools through the official EDK II setup path.
 Write-Host ""
 Write-Host "Building BaseTools ..." -ForegroundColor Yellow
-$baseToolsMake = Join-Path $Edk2Root "BaseTools\makefile"
-$baseToolsPy = Join-Path $Edk2Root "BaseTools\setup.py"
-
-# Use Python to build BaseTools
 Push-Location $Edk2Root
-& python BaseTools\Bin\Win32\Makefile 2>&1 | Out-Null
+cmd /c "edksetup.bat Rebuild"
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "BaseTools makefile not found or failed, trying alternative..." -ForegroundColor Yellow
-    # Try building via setup
-    & python -c "import sys; sys.path.insert(0, 'BaseTools/Source/Python'); from setup import *; setup()" 2>&1 | Out-Null
+    Pop-Location
+    Write-Host "ERROR: EDK II BaseTools rebuild failed." -ForegroundColor Red
+    exit $LASTEXITCODE
 }
 Pop-Location
 
+$buildExe = Join-Path $Edk2Root "BaseTools\Bin\Win32\build.exe"
+if (-not (Test-Path $buildExe)) {
+    Write-Host "ERROR: build.exe was not produced at $buildExe" -ForegroundColor Red
+    exit 1
+}
 Write-Host "[OK] BaseTools ready" -ForegroundColor Green
 
 Write-Host ""
