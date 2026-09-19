@@ -1,14 +1,27 @@
 @echo off
 setlocal
-set WORKSPACE=C:\Users\orimu\Desktop\edk2
-set PACKAGES_PATH=C:\Users\orimu\Desktop\WS.firmware\Firmware;C:\Users\orimu\Desktop\edk2
-set EDK_TOOLS_PATH=C:\Users\orimu\Desktop\edk2\BaseTools
-set PYTHONPATH=C:\Users\orimu\Desktop\edk2\BaseTools\Source\Python
-set CONF_PATH=C:\Users\orimu\Desktop\edk2\Conf
-set PYTHON_COMMAND=python
-set BASE_TOOLS_PATH=C:\Users\orimu\Desktop\edk2\BaseTools
-set NASM_PREFIX=C:\msys64\usr\bin\
-set PATH=C:\Users\orimu\Desktop\edk2\BaseTools\BinWrappers\WindowsLike;C:\msys64\usr\bin;C:\msys64\ucrt64\bin;%PATH%
-cd /d C:\Users\orimu\Desktop\edk2
-python BaseTools\Source\Python\Build\Build.py -p C:\Users\orimu\Desktop\WS.firmware\Platform\QEMU\WSFirmwareQemu.dsc -a X64 -t GCC -b DEBUG -n 4
-echo EXITCODE=%ERRORLEVEL%
+set "WS_ROOT=%~dp0.."
+for %%I in ("%WS_ROOT%\..\edk2") do set "EDK2_ROOT=%%~fI"
+
+if not exist "%EDK2_ROOT%\edksetup.bat" (
+    echo ERROR: EDK II not found at "%EDK2_ROOT%"
+    echo Run Scripts\setup.ps1 or Scripts\setup.sh first.
+    exit /b 1
+)
+
+set "WORKSPACE=%EDK2_ROOT%"
+set "PACKAGES_PATH=%WS_ROOT%\Firmware;%EDK2_ROOT%"
+set "EDK_TOOLS_PATH=%EDK2_ROOT%\BaseTools"
+set "PYTHONPATH=%EDK2_ROOT%\BaseTools\Source\Python"
+set "CONF_PATH=%EDK2_ROOT%\Conf"
+set "PYTHON_COMMAND=python"
+set "BASE_TOOLS_PATH=%EDK2_ROOT%\BaseTools"
+
+call "%EDK2_ROOT%\edksetup.bat"
+if errorlevel 1 exit /b %ERRORLEVEL%
+
+cd /d "%EDK2_ROOT%"
+python BaseTools\Source\Python\Build\Build.py -p "%WS_ROOT%\Platform\QEMU\WSFirmwareQemu.dsc" -a X64 -t GCC5 -b DEBUG -n 4
+set "EXITCODE=%ERRORLEVEL%"
+echo EXITCODE=%EXITCODE%
+exit /b %EXITCODE%
