@@ -28,6 +28,32 @@
 ///
 STATIC WS_POST_MANAGER_CONTEXT  mPostContext;
 
+STATIC
+VOID
+PostManagerEmitEvent (
+  IN WS_POST_EVENT_TYPE Type,
+  IN WS_POST_STAGE      Stage,
+  IN WS_POST_RESULT     Result,
+  IN UINT8              PostCode,
+  IN CONST CHAR16       *Detail
+  )
+{
+  WS_POST_EVENT Event;
+
+  ZeroMem (&Event, sizeof (Event));
+  Event.Type        = Type;
+  Event.Stage       = Stage;
+  Event.Result      = Result;
+  Event.PostCode    = PostCode;
+  Event.TimestampUs = PostGetTimeUs ();
+
+  if (Detail != NULL) {
+    UnicodeSPrint (Event.Detail, sizeof (Event.Detail), L"%s", Detail);
+  }
+
+  PostEventEmit (&Event);
+}
+
 ///
 /// Stage execution table (the single source of truth).
 ///
@@ -513,6 +539,7 @@ WsPostManagerInitializeMode (
   //
   PostLoggerInit (PostLogLevelNormal, WS_LOG_DEST_CONSOLE | WS_LOG_DEST_MEMORY);
   PostDisplayRegisterEventHandler ();
+  PostManagerEmitEvent (PostEventStarted, PostStageEntry, PostResultNotPerformed, WS_POST_CODE_ENTRY, L"POST sequence started");
 
   //
   // Load previous POST history from NV variable (best-effort).
@@ -543,6 +570,8 @@ WsPostManagerInitializeMode (
     if (Desc->Stage != PostStageEntry && Desc->Stage != PostStageComplete) {
       PostDisplayStageHeader ((UINT8)Index, Desc->Name, Desc->PostCode);
     }
+
+    PostManagerEmitEvent (PostEventStageStarted, Desc->Stage, PostResultNotPerformed, Desc->PostCode, Desc->Name);
 
     ZeroMem (&Record, sizeof (Record));
     Record.Stage      = Desc->Stage;
@@ -593,6 +622,20 @@ WsPostManagerInitializeMode (
     //
     PostUpdateStatistics (&Record, Desc);
 
+    PostManagerEmitEvent (
+      PostEventStageCompleted,
+      Record.Stage,
+      Record.Result,
+      Record.PostCode,
+      Record.Detail
+      );
+
+    if (Record.Result == PostResultWarning) {
+      PostManagerEmitEvent (PostEventWarning, Record.Stage, Record.Result, Record.PostCode, Record.Detail);
+    } else if (Record.Result == PostResultError) {
+      PostManagerEmitEvent (PostEventError, Record.Stage, Record.Result, Record.PostCode, Record.Detail);
+    }
+
     //
     // Track diagnostic flags.
     //
@@ -627,6 +670,8 @@ WsPostManagerInitializeMode (
   }
 
   mPostContext.Initialized     = TRUE;
+
+  PostManagerEmitEvent (PostEventCompleted, PostStageComplete, mPostContext.OverallResult, WS_POST_CODE_COMPLETE, L"POST sequence completed");
 
   //
   // Print summary based on mode.
