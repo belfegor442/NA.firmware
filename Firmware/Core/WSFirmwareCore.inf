@@ -53,6 +53,7 @@
   ../POST/PostDisplay.c
   ../UI/UiRenderer.c
   ../UI/UiLayout.c
+  ../UI/UiInput.c
   ../POST/PostDisplayFormat.c
   ../POST/PostDisplayEvents.c
   ../POST/PostDiagnostic.c
