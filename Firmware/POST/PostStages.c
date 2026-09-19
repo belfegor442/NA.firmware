@@ -672,6 +672,7 @@ PostExecPlatform (
     if (CompareGuid (&gST->ConfigurationTable[Index].VendorGuid, &gEfiSmbiosTableGuid)) {
       FoundSmbios = TRUE;
       SmbiosTable = gST->ConfigurationTable[Index].VendorTable;
+      Smbios = (SMBIOS_TABLE_ENTRY_POINT *)SmbiosTable;
     }
     if (CompareGuid (&gST->ConfigurationTable[Index].VendorGuid, &mAcpiTableGuid)) {
       FoundAcpi = TRUE;
@@ -698,15 +699,16 @@ PostExecPlatform (
 
       TableEnd = (UINT8 *)(UINTN)(Smbios->TableAddress) + Smbios->TableLength;
 
-      while (Hdr->Type != 127 && (UINT8 *)Hdr < TableEnd) {
-        StrPtr = (UINT8 *)Hdr + Hdr->Length;
-
-        //
-        // Validate structure fits within the table.
-        //
-        if ((UINT8 *)Hdr + Hdr->Length > TableEnd) {
+      while ((UINT8 *)Hdr < TableEnd) {
+        if ((UINTN)(TableEnd - (UINT8 *)Hdr) < sizeof (SMBIOS_STRUCTURE) ||
+            Hdr->Length < sizeof (SMBIOS_STRUCTURE) ||
+            (UINT8 *)Hdr + Hdr->Length > TableEnd) {
           break;
         }
+        if (Hdr->Type == 127) {
+          break;
+        }
+        StrPtr = (UINT8 *)Hdr + Hdr->Length;
 
         switch (Hdr->Type) {
           case 0: {
@@ -805,10 +807,10 @@ PostExecPlatform (
         //
         // Advance to next structure (skip strings).
         //
-        while (StrPtr < TableEnd && (*StrPtr != 0 || *(StrPtr + 1) != 0)) {
+        while ((StrPtr + 1) < TableEnd && (*StrPtr != 0 || *(StrPtr + 1) != 0)) {
           StrPtr++;
         }
-        if (StrPtr + 2 < TableEnd) {
+        if ((StrPtr + 1) < TableEnd) {
           StrPtr += 2;
         } else {
           break;
@@ -1188,7 +1190,7 @@ PostExecDisplay (
 
   PostDisplayDetail (L"Graphics Output", L"FOUND");
 
-  if (Gop->Mode != NULL) {
+  if (Gop->Mode != NULL && Gop->Mode->Info != NULL) {
     UnicodeSPrint (
       ResStr, sizeof (ResStr),
       L"%ux%u",
@@ -1494,7 +1496,7 @@ PostExecNetwork (
                     &gEfiSimpleNetworkProtocolGuid,
                     (VOID **)&Snp
                     );
-    if (!EFI_ERROR (Status) && Snp != NULL) {
+    if (!EFI_ERROR (Status) && Snp != NULL && Snp->Mode != NULL) {
       Mac = NULL;
       if (Snp->Mode->HwAddressSize == 6) {
         Mac = Snp->Mode->CurrentAddress.Addr;
@@ -1613,6 +1615,15 @@ PostExecBoot (
     return EFI_SUCCESS;
   }
 
+  if (VarSize == 0 || (VarSize % sizeof (UINT16)) != 0) {
+    gBS->FreePool (BootOrder);
+    Record->Stage      = PostStageBoot;
+    Record->Result     = PostResultError;
+    Record->StatusCode = EFI_COMPROMISED_DATA;
+    Record->DurationUs = PostGetTimeUs () - StartUs;
+    return EFI_SUCCESS;
+  }
+
   BootCount  = VarSize / sizeof (UINT16);
   ValidCount = 0;
   InvalidCount = 0;
@@ -1661,7 +1672,7 @@ PostExecBoot (
       }
     }
 
-    if (!EFI_ERROR (Status) && BootOption != NULL && OptionSize >= 8) {
+    if (!EFI_ERROR (Status) && BootOption != NULL && OptionSize >= 6) {
       //
       // Extract description from BOOT#### variable.
       // Format: UINT32 Attributes, UINT16 FilePathSize, ..., CHAR16 Description[]
@@ -1669,12 +1680,12 @@ PostExecBoot (
       UINT16  FilePathSize;
       CopyMem (&FilePathSize, BootOption + 4, sizeof (UINT16));
 
-      if (8 + FilePathSize < OptionSize) {
+      if (6 + FilePathSize < OptionSize) {
         //
         // Description starts after attributes + filepathsize + filepath.
         //
-        CHAR16 *Desc = (CHAR16 *)(BootOption + 8 + FilePathSize);
-        UINTN   DescMax = (OptionSize - 8 - FilePathSize) / sizeof (CHAR16);
+        CHAR16 *Desc = (CHAR16 *)(BootOption + 6 + FilePathSize);
+        UINTN   DescMax = (OptionSize - 6 - FilePathSize) / sizeof (CHAR16);
         UINTN   DescLen = 0;
 
         while (DescLen < DescMax && Desc[DescLen] != L'\0') {
