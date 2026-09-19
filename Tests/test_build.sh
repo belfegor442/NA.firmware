@@ -65,6 +65,16 @@ else
     test_check "POST source file exists" 1
 fi
 
+for stage in Entry Firmware Cpu Memory Platform Pci Storage Display Input Usb Network Boot Complete; do
+    stage_file="$WS_FIRMWARE_ROOT/Firmware/POST/Stages/PostStage${stage}.c"
+    if [ -f "$stage_file" ]; then
+        test_check "POST stage module: $stage" 0
+    else
+        test_check "POST stage module: $stage" 1
+    fi
+done
+
+echo ""
 if [ -d "$EDK2_ROOT" ]; then
     test_check "EDK II is cloned" 0
 else
