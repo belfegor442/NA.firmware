@@ -79,8 +79,8 @@ PrintEntryDetails (
   }
 
   NameWidth = (Width >= 80) ? 18 : Width - 18;
-  if (NameWidth < 8) {
-    NameWidth = 8;
+  if (NameWidth < 1) {
+    NameWidth = 1;
   }
 
   for (Index = 0; Index < Entry->StageCount && Index < WS_POST_MAX_STAGES; Index++) {
@@ -89,11 +89,19 @@ PrintEntryDetails (
       continue;
     }
 
-    Print (L"  ");
-    PrintStageNameBounded (Entry->Stages[Index].Stage, NameWidth);
-    Print (L" ");
-    PrintStageResult (Entry->Stages[Index].Result);
-    Print (L"\n");
+    if (Width < 24) {
+      Print (L"  ");
+      PrintStageNameBounded (Entry->Stages[Index].Stage, Width - 2);
+      Print (L"\n  ");
+      PrintStageResult (Entry->Stages[Index].Result);
+      Print (L"\n");
+    } else {
+      Print (L"  ");
+      PrintStageNameBounded (Entry->Stages[Index].Stage, NameWidth);
+      Print (L" ");
+      PrintStageResult (Entry->Stages[Index].Result);
+      Print (L"\n");
+    }
   }
 }
 
@@ -175,12 +183,22 @@ PrintHistory (
       Print (L"  %s", DurationBuf);
       UiRenderResetColor ();
       Print (L"\n");
-    } else {
+    } else if (Width >= 24) {
       Print (L"[%u] ", (UINT32)Index);
       PrintStageResult (Entry.OverallResult);
       Print (L"\n");
       UiRenderColor (WS_COLOR_DIM);
       Print (L"  %s  %s\n", TimeBuf, DurationBuf);
+      UiRenderResetColor ();
+    } else {
+      Print (L"[%u] ", (UINT32)Index);
+      PrintStageResult (Entry.OverallResult);
+      Print (L"\n");
+      UiRenderColor (WS_COLOR_DIM);
+      Print (L"  %02u-%02u  %s\n",
+        (UINT32)Entry.Timestamp.Month,
+        (UINT32)Entry.Timestamp.Day,
+        DurationBuf);
       UiRenderResetColor ();
     }
 
