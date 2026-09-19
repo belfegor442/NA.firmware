@@ -42,6 +42,7 @@ PostExecStorage (
   CHAR16                    SizeStr[32];
 
   StartUs = PostGetTimeUs ();
+  HandleBuffer = NULL;
 
   PostDisplayDetail (L"Detecting storage devices", L"...");
 
@@ -83,7 +84,8 @@ PostExecStorage (
 
         if (DeviceCount <= 4) {
           UINT64 MediaSize = 0;
-          if (BlockIo->Media->LastBlock > 0 && BlockIo->Media->BlockSize > 0) {
+          if (BlockIo->Media->BlockSize > 0 &&
+              BlockIo->Media->LastBlock < (MAX_UINT64 / BlockIo->Media->BlockSize)) {
             MediaSize = (BlockIo->Media->LastBlock + 1) * BlockIo->Media->BlockSize;
           }
 
