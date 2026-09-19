@@ -46,7 +46,7 @@ fi
 echo ""
 echo "Initializing EDK II submodules ..."
 cd "$EDK2_ROOT"
-git submodule update --init --recursive 2>/dev/null || true
+git submodule update --init --recursive
 cd "$SCRIPT_DIR"
 
 # Setup environment
