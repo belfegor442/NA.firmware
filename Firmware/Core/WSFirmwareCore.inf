@@ -52,6 +52,7 @@
   ../POST/Stages/PostStageComplete.c
   ../POST/PostDisplay.c
   ../UI/UiRenderer.c
+  ../UI/UiLayout.c
   ../POST/PostDisplayFormat.c
   ../POST/PostDisplayEvents.c
   ../POST/PostDiagnostic.c
