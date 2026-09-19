@@ -1673,23 +1673,28 @@ PostDisplayErrorScreen (
 
   UiRenderSetCursor (0, 1);
   UiRenderColor (WS_COLOR_ERROR);
-  Print (L"!!");
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_BRIGHT);
-  {
-    INT32 Pad;
-    Pad = (mScreenCols - 24) / 2;
-    while (Pad > 0) {
-      Print (L" ");
-      Pad--;
+  if (mScreenCols >= 30) {
+    Print (L"!!");
+    UiRenderResetColor ();
+    UiRenderColor (WS_COLOR_BRIGHT);
+    {
+      INT32 Pad;
+      Pad = (mScreenCols - 24) / 2;
+      while (Pad > 0) {
+        Print (L" ");
+        Pad--;
+      }
     }
+    Print (L"POST FAILURE DETECTED");
+    UiRenderResetColor ();
+    UiRenderColor (WS_COLOR_ERROR);
+    UiRenderPadTo (mScreenCols - 2);
+    UiRenderSetCursor (mScreenCols - 2, 1);
+    Print (L"!!");
+  } else {
+    UiRenderColor (WS_COLOR_BRIGHT);
+    Print (L"POST ERROR");
   }
-  Print (L"POST FAILURE DETECTED");
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_ERROR);
-  UiRenderPadTo (mScreenCols - 2);
-  UiRenderSetCursor (mScreenCols - 2, 1);
-  Print (L"!!");
   UiRenderResetColor ();
 
   UiRenderSetCursor (0, 2);
