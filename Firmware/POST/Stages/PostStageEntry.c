@@ -38,13 +38,3 @@ PostExecEntry (
   CopyMem (Record->Detail, L"POST initialized", sizeof (L"POST initialized"));
   return EFI_SUCCESS;
 }
-
-/**
-  Execute the FIRMWARE stage.
-
-  Validates the UEFI environment and reports firmware information.
-
-  @param[out] Record  Stage record to fill.
-
-  @retval EFI_SUCCESS  Stage completed.
-**/
