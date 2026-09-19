@@ -9,7 +9,6 @@
  */
 
 #include <Uefi.h>
-#include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -116,19 +115,6 @@ PostDisplayDrawVLine (
   }
 }
 
-STATIC
-VOID
-PostDisplayDrawVLineRange (
-  IN INT32 StartRow,
-  IN INT32 EndRow
-  )
-{
-  INT32 Row;
-  for (Row = StartRow; Row <= EndRow; Row++) {
-    PostDisplayDrawVLine (Row);
-  }
-}
-
 /* ===========================================================================
  *  NOISE / TRACE BUFFER
  * =========================================================================== */
@@ -196,38 +182,10 @@ PostDisplayGetSafeDimensions (
   *Columns = 80;
   *Rows = 25;
 
-  if (gST == NULL || gST->ConOut == NULL || gST->ConOut->Mode == NULL) {
-    return;
-  }
-
-  Cols = 0;
-  Rws = 0;
-  if (!EFI_ERROR (gST->ConOut->QueryMode (
-                    gST->ConOut,
-                    gST->ConOut->Mode->Mode,
-                    &Cols,
-                    &Rws)) &&
-      Cols > 0 && Rws > 0) {
+  if (!EFI_ERROR (UiRendererGetSize (&Cols, &Rws))) {
     *Columns = Cols;
     *Rows = Rws;
   }
-}
-
-STATIC
-INT32
-PostDisplayClampRange (
-  IN INT32 Value,
-  IN INT32 Minimum,
-  IN INT32 Maximum
-  )
-{
-  if (Value < Minimum) {
-    return Minimum;
-  }
-  if (Value > Maximum) {
-    return Maximum;
-  }
-  return Value;
 }
 
 STATIC
@@ -1516,12 +1474,9 @@ PostDisplayBurnInSummary (
   PostDisplayFormatDuration (Result->MaxDurationUs, MaxStr, sizeof (MaxStr));
   PostDisplayFormatDuration (Result->AverageDurationUs, AvgStr, sizeof (AvgStr));
 
-  BoxRow = 2;
-  if (gST != NULL && gST->ConOut != NULL && gST->ConOut->Mode != NULL) {
-    BoxRow = mScreenRows - 9;
-    if (BoxRow < 2) {
-      BoxRow = 2;
-    }
+  BoxRow = mScreenRows - 9;
+  if (BoxRow < 2) {
+    BoxRow = 2;
   }
 
   UiRenderDrawBoxTitle (BoxRow, 1, mScreenCols - 2, L"BURN-IN RESULT");
