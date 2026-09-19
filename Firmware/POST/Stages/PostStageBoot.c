@@ -156,7 +156,7 @@ PostExecBoot (
       UINT16  FilePathSize;
       CopyMem (&FilePathSize, BootOption + 4, sizeof (UINT16));
 
-      if (6 + FilePathSize < OptionSize) {
+      if ((FilePathSize % sizeof (CHAR16)) == 0 && 6 + FilePathSize < OptionSize) {
         //
         // Description starts after attributes + filepathsize + filepath.
         //
