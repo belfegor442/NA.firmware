@@ -3,7 +3,7 @@
 #
 # Finds the built firmware image and launches QEMU x86_64.
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WS_FIRMWARE_ROOT="$(dirname "$SCRIPT_DIR")"
@@ -42,15 +42,25 @@ echo "QEMU:     $QEMU"
 echo ""
 
 # Launch QEMU
-$QEMU \
-    -bios "$FIRMWARE_PATH" \
-    -machine q35 \
-    -m 256M \
-    -cpu qemu64 \
-    -vga std \
-    -monitor stdio \
-    -no-reboot \
-    "$@"
+QEMU_ARGS=(
+    -bios "$FIRMWARE_PATH"
+    -machine q35
+    -m 256M
+    -cpu qemu64
+    -vga std
+    -monitor stdio
+    -no-reboot
+)
+
+# Pass only additional QEMU arguments; do not pass the firmware-path positional argument again.
+if [ "$#" -gt 0 ]; then
+    if [ -n "${1:-}" ] && [ "${1:-}" = "$FIRMWARE_PATH" ]; then
+        shift
+    fi
+    QEMU_ARGS+=("$@")
+fi
+
+"$QEMU" "${QEMU_ARGS[@]}"
 
 echo ""
 echo "QEMU exited with code: $?"
