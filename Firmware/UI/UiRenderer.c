@@ -93,20 +93,9 @@ UiRenderSetCursor (
   )
 {
   if (gST == NULL || gST->ConOut == NULL ||
-      gST->ConOut->Mode == NULL || Row < 0 || Column < 0) {
+      Row < 0 || Column < 0 ||
+      Column >= mColumns || Row >= mRows) {
     return FALSE;
-  }
-
-  {
-    UINTN Cols = 0;
-    UINTN Rows = 0;
-    gST->ConOut->QueryMode (gST->ConOut, gST->ConOut->Mode->Mode, &Cols, &Rows);
-    if (Cols == 0 || Rows == 0) {
-      return FALSE;
-    }
-    if ((UINTN)Row >= Rows || (UINTN)Column >= Cols) {
-      return FALSE;
-    }
   }
 
   return !EFI_ERROR (gST->ConOut->SetCursorPosition (
@@ -196,10 +185,12 @@ UiRenderDrawHLine (
   IN CHAR16 RightChar
   )
 {
+  if (EndCol > mColumns) {
+    EndCol = mColumns;
+  }
   if (EndCol <= StartCol + 1 || !UiRenderSetCursor (StartCol, Row)) {
     return;
   }
-  if (EndCol > mColumns) EndCol = mColumns;
   UiRenderColor (WS_COLOR_DIM);
   Print (L"%c", LeftChar);
   UiRenderRepeatChar (FillChar, EndCol - StartCol - 2);
@@ -217,6 +208,9 @@ UiRenderDrawBoxTitle (
   INT32 TitleLen;
   INT32 Pad;
 
+  if (EndCol >= mColumns) {
+    EndCol = mColumns - 1;
+  }
   if (EndCol <= StartCol + 1 || Title == NULL || !UiRenderSetCursor (StartCol, Row)) {
     return;
   }
@@ -271,6 +265,12 @@ UiRenderDrawProgressBar (
   if (Width < 8) {
     Width = 8;
   }
+  if (Col + Width > mColumns) {
+    Width = mColumns - Col;
+  }
+  if (Width < 8) {
+    return;
+  }
   BarWidth = Width - 6;
   if (BarWidth < 4) {
     BarWidth = 4;
@@ -318,6 +318,12 @@ UiRenderDrawBarGraph (
 
   if (Width < 1) {
     Width = 1;
+  }
+  if (Col + Width > mColumns) {
+    Width = mColumns - Col;
+  }
+  if (Width < 1) {
+    return;
   }
   if (Width > 0 && Percent >= 100) {
     FillWidth = Width;
