@@ -10,7 +10,7 @@ WS_FIRMWARE_ROOT="$(dirname "$SCRIPT_DIR")"
 EDK2_ROOT="$(dirname "$WS_FIRMWARE_ROOT")/edk2"
 BUILD_TARGET="${1:-DEBUG}"
 BUILD_ARCH="X64"
-TOOL_CHAIN="GCC"
+TOOL_CHAIN="GCC5"
 
 echo "========================================"
 echo "  WS.firmware Build"
