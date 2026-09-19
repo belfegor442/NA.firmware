@@ -202,13 +202,3 @@ PostExecCpu (
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
-
-/**
-  Execute the MEMORY stage.
-
-  Analyzes the EFI memory map with typed breakdown.
-
-  @param[out] Record  Stage record to fill.
-
-  @retval EFI_SUCCESS  Stage completed.
-**/
