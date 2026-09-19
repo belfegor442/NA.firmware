@@ -76,6 +76,8 @@ STATIC WS_POST_MODE mPostDisplayMode = PostModeNormal;
 STATIC UINT8  mCurrentPostCode;
 STATIC UINT8  mCurrentStageNum;
 STATIC UINT8  mTotalStages;
+STATIC WS_POST_RESULT mPostDisplayStageResults[PostStageCount];
+STATIC BOOLEAN mPostDisplayStageKnown[PostStageCount];
 STATIC INT32  mDetailWriteRow;
 
 /* ===========================================================================
@@ -1019,6 +1021,8 @@ PostDisplayLiveFrame (
   mPostDisplayLive = TRUE;
   mDetailWriteRow = mCurrentOpStartRow + 1;
   ZeroMem (&mNoiseBuffer, sizeof (mNoiseBuffer));
+  ZeroMem (mPostDisplayStageResults, sizeof (mPostDisplayStageResults));
+  ZeroMem (mPostDisplayStageKnown, sizeof (mPostDisplayStageKnown));
 
   PostDisplayDrawHeader ();
   PostDisplayDrawVerticalDividers ();
@@ -1080,6 +1084,11 @@ PostDisplayStageHeader (
 
   mCurrentPostCode = PostCode;
   mCurrentStageNum = StageNumber;
+
+  if (StageNumber < PostStageCount) {
+    mPostDisplayStageResults[StageNumber] = PostResultNotPerformed;
+    mPostDisplayStageKnown[StageNumber] = TRUE;
+  }
 
   if (!mPostDisplayLive) {
     UiRenderColor (WS_COLOR_CYAN);
@@ -1186,6 +1195,11 @@ PostDisplayStageResult (
   CHAR16 DurationStr[32];
 
   PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
+
+  if (mCurrentStageNum < PostStageCount) {
+    mPostDisplayStageResults[mCurrentStageNum] = Result;
+    mPostDisplayStageKnown[mCurrentStageNum] = TRUE;
+  }
 
   if (mPostDisplayLive && mPostDisplayCurrentStageRow >= 0) {
     PostDisplayDrawSequenceRow (mPostDisplayCurrentStageRow, mCurrentStageNum,
