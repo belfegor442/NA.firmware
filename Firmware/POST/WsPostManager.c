@@ -22,6 +22,7 @@
 #include "PostEvents.h"
 #include "PostLogger.h"
 #include "PostDisplayEvents.h"
+#include "PostDisplay.h"
 
 ///
 /// Global POST Manager context.
