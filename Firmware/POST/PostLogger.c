@@ -31,8 +31,7 @@ STATIC UINTN              mLogCount = 0;
 /**
   Normalize a log level supplied by a caller.
 
-  Invalid values are clamped to the most verbose supported level instead of
-  being allowed to silently disable logging.
+  Invalid values fall back to the normal level.
 **/
 STATIC
 WS_POST_LOG_LEVEL
@@ -41,7 +40,7 @@ PostLoggerNormalizeLevel (
   )
 {
   if (Level >= PostLogLevelCount) {
-    return PostLogLevelTrace;
+    return PostLogLevelNormal;
   }
 
   return Level;
@@ -60,7 +59,7 @@ PostLoggerInit (
   )
 {
   mLogLevel   = PostLoggerNormalizeLevel (Level);
-  mDestFlags  = DestFlags;
+  mDestFlags  = DestFlags & (WS_LOG_DEST_CONSOLE | WS_LOG_DEST_DEBUG | WS_LOG_DEST_MEMORY | WS_LOG_DEST_SERIAL);
   mLogHead    = 0;
   mLogCount   = 0;
   ZeroMem (mLogBuffer, sizeof (mLogBuffer));
@@ -116,29 +115,35 @@ PostLoggerLog (
     return;
   }
 
-  //
-  // Store in memory buffer (circular). The memory destination is always
-  // available to the logger so that log history remains inspectable even
-  // when console/debug output is disabled.
-  //
-  if (mLogCount < WS_POST_LOG_MAX_ENTRIES) {
-    Entry = &mLogBuffer[mLogCount];
+  // Store in memory only when the memory destination is enabled.
+  if ((mDestFlags & WS_LOG_DEST_MEMORY) != 0) {
+    if (mLogCount < WS_POST_LOG_MAX_ENTRIES) {
+      Entry = &mLogBuffer[mLogCount];
+    } else {
+      Entry = &mLogBuffer[mLogHead];
+      mLogHead = (mLogHead + 1) % WS_POST_LOG_MAX_ENTRIES;
+    }
+
+    Counter = GetPerformanceCounter ();
+    Entry->TimestampUs = GetTimeInNanoSecond (Counter) / 1000;
+    Entry->Level       = Level;
+    Entry->PostCode    = PostCode;
+
+    VA_START (Args, Format);
+    UnicodeVSPrint (Entry->Message, sizeof (Entry->Message), Format, Args);
+    VA_END (Args);
+
+    if (mLogCount < WS_POST_LOG_MAX_ENTRIES) {
+      mLogCount++;
+    }
   } else {
-    Entry = &mLogBuffer[mLogHead];
-    mLogHead = (mLogHead + 1) % WS_POST_LOG_MAX_ENTRIES;
-  }
-
-  Counter = GetPerformanceCounter ();
-  Entry->TimestampUs = GetTimeInNanoSecond (Counter) / 1000;
-  Entry->Level       = Level;
-  Entry->PostCode    = PostCode;
-
-  VA_START (Args, Format);
-  UnicodeVSPrint (Entry->Message, sizeof (Entry->Message), Format, Args);
-  VA_END (Args);
-
-  if (mLogCount < WS_POST_LOG_MAX_ENTRIES) {
-    mLogCount++;
+    //
+    // The formatted message is still needed by console/debug output.
+    //
+    Entry = &mLogBuffer[0];
+    VA_START (Args, Format);
+    UnicodeVSPrint (Entry->Message, sizeof (Entry->Message), Format, Args);
+    VA_END (Args);
   }
 
   //
