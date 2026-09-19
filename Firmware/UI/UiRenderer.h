@@ -4,6 +4,7 @@
 VOID UiRendererSetSize(IN INT32 Columns, IN INT32 Rows);
 INT32 UiRendererColumns(VOID);
 INT32 UiRendererRows(VOID);
+EFI_STATUS UiRendererGetSize(OUT UINTN *Columns, OUT UINTN *Rows);
 EFI_STATUS UiRenderClearScreen(VOID);
 VOID UiRenderColor(IN UINTN Attribute);
 VOID UiRenderResetColor(VOID);
