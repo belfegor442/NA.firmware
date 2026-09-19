@@ -12,5 +12,4 @@ CONST CHAR16 *PostDisplayResultSymbol(IN WS_POST_RESULT Result);
 CONST CHAR16 *PostDisplayResultLabel(IN WS_POST_RESULT Result);
 CONST CHAR16 *PostDisplayResultBracket(IN WS_POST_RESULT Result);
 CONST CHAR16 *PostDisplayModeTag(IN WS_POST_MODE Mode);
-VOID PostDisplayFormatPercent(IN UINT64 Current, IN UINT64 Total, OUT CHAR16 *Buf, IN UINTN BufSize);
 #endif
