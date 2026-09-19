@@ -62,7 +62,7 @@ $buildCmd = Join-Path $Edk2Root "BaseTools\Bin\Win32\build.exe"
 if (-not (Test-Path $buildCmd)) {
     Write-Host "WARNING: build.exe not found, trying Python build..." -ForegroundColor Yellow
     $buildCmd = "python"
-    $buildArgs = @((Join-Path $Edk2Root "BaseTools\Bin\Build"), "-p", $DscPath, "-a", $BuildArch, "-t", $ToolChain, "-b", $BuildTarget)
+    $buildArgs = @("-p", $DscPath, "-a", $BuildArch, "-t", $ToolChain, "-b", $BuildTarget)
 } else {
     $buildArgs = @("-p", $DscPath, "-a", $BuildArch, "-t", $ToolChain, "-b", $BuildTarget)
 }
