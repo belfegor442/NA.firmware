@@ -3,11 +3,8 @@
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
 #include "UiRenderer.h"
+#include "UiTheme.h"
 
-#define WS_UI_COLOR_NORMAL EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK)
-#define WS_UI_COLOR_DIM EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK)
-#define WS_UI_COLOR_CYAN EFI_TEXT_ATTR (EFI_LIGHTCYAN, EFI_BLACK)
-#define WS_UI_COLOR_PASS EFI_TEXT_ATTR (EFI_LIGHTGREEN, EFI_BLACK)
 
 STATIC INT32 mColumns = 80;
 STATIC INT32 mRows = 25;
@@ -39,7 +36,7 @@ UiRenderResetColor (
   VOID
   )
 {
-  UiRenderColor (WS_UI_COLOR_NORMAL);
+  UiRenderColor (WS_COLOR_NORMAL);
 }
 BOOLEAN
 UiRenderSetCursor (
@@ -78,7 +75,7 @@ UiRenderClearRow (
     return;
   }
 
-  UiRenderColor (WS_UI_COLOR_NORMAL);
+  UiRenderColor (WS_COLOR_NORMAL);
   for (Index = 0; Index < mColumns; Index++) {
     Print (L" ");
   }
@@ -155,7 +152,7 @@ UiRenderDrawHLine (
     return;
   }
   if (EndCol > mColumns) EndCol = mColumns;
-  UiRenderColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"%c", LeftChar);
   UiRenderRepeatChar (FillChar, EndCol - StartCol - 2);
   Print (L"%c", RightChar);
@@ -181,13 +178,13 @@ UiRenderDrawBoxTitle (
     TitleLen = EndCol - StartCol - 4;
   }
 
-  UiRenderColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"+");
   if (TitleLen > 0) {
     Print (L" ");
-    UiRenderColor (WS_UI_COLOR_CYAN);
+    UiRenderColor (WS_COLOR_CYAN);
     Print (L"%s", Title);
-    UiRenderColor (WS_UI_COLOR_DIM);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L" ");
     TitleLen += 4;
   }
@@ -237,9 +234,9 @@ UiRenderDrawProgressBar (
     FillWidth = (BarWidth * (UINT32)Percent) / 100;
   }
 
-  UiRenderColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"[");
-  UiRenderColor (WS_UI_COLOR_CYAN);
+  UiRenderColor (WS_COLOR_CYAN);
   for (I = 0; I < FillWidth; I++) {
     Print (L"=");
   }
@@ -247,12 +244,12 @@ UiRenderDrawProgressBar (
     Print (L">");
     FillWidth++;
   }
-  UiRenderColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   for (I = FillWidth; I < BarWidth; I++) {
     Print (L" ");
   }
   Print (L"]");
-  UiRenderColor (WS_UI_COLOR_CYAN);
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L" %3u%%", Percent);
   UiRenderResetColor ();
 }
@@ -280,13 +277,13 @@ UiRenderDrawBarGraph (
     FillWidth = (Width * (UINT32)Percent) / 100;
   }
 
-  UiRenderColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"[");
-  UiRenderColor (WS_UI_COLOR_CYAN);
+  UiRenderColor (WS_COLOR_CYAN);
   for (I = 0; I < FillWidth; I++) {
     Print (L"=");
   }
-  UiRenderColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   for (I = FillWidth; I < Width; I++) {
     Print (L" ");
   }
