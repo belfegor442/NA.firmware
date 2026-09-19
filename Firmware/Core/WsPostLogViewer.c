@@ -63,7 +63,7 @@ FormatTimestamp (
 STATIC
 VOID
 FormatDuration (
-  IN  UINT32  DurationUs,
+  IN  UINT64  DurationUs,
   OUT CHAR16  *Buf,
   IN  UINTN   BufSize
   )
@@ -72,23 +72,23 @@ FormatDuration (
     UnicodeSPrint (
       Buf,
       BufSize,
-      L"%u.%03u s",
-      (UINT32)(DurationUs / 1000000),
-      (UINT32)((DurationUs % 1000000) / 1000)
+      L"%lu.%03lu s",
+      (UINT64)(DurationUs / 1000000),
+      (UINT64)((DurationUs % 1000000) / 1000)
       );
   } else if (DurationUs >= 1000) {
     UnicodeSPrint (
       Buf,
       BufSize,
-      L"%u.%02u ms",
-      (UINT32)(DurationUs / 1000),
-      (UINT32)((DurationUs % 1000) / 10)
+      L"%lu.%02lu ms",
+      (UINT64)(DurationUs / 1000),
+      (UINT64)((DurationUs % 1000) / 10)
       );
   } else {
     UnicodeSPrint (
       Buf,
       BufSize,
-      L"%u us",
+      L"%lu us",
       DurationUs
       );
   }
