@@ -1,3 +1,4 @@
+#include "UiRenderer.h"
 ﻿/** @file
  *  POST Display Implementation - WS.firmware Two-Column Industrial Layout
  *
@@ -113,212 +114,9 @@ STATIC WS_NOISE_BUFFER mNoiseBuffer;
  *  LOW-LEVEL HELPERS
  * =========================================================================== */
 
-STATIC
-VOID
-PostDisplayColor (
-  IN UINTN Attribute
-  )
-{
-  if (gST != NULL && gST->ConOut != NULL) {
-    gST->ConOut->SetAttribute (gST->ConOut, Attribute);
-  }
-}
-
-STATIC
-VOID
-PostDisplayResetColor (
-  VOID
-  )
-{
-  PostDisplayColor (WS_COLOR_NORMAL);
-}
-
-STATIC
-BOOLEAN
-PostDisplaySetCursor (
-  IN INT32 Column,
-  IN INT32 Row
-  )
-{
-  if (gST == NULL || gST->ConOut == NULL ||
-      gST->ConOut->Mode == NULL || Row < 0 || Column < 0) {
-    return FALSE;
-  }
-
-  {
-    UINTN Cols = 0;
-    UINTN Rows = 0;
-    gST->ConOut->QueryMode (gST->ConOut, gST->ConOut->Mode->Mode, &Cols, &Rows);
-    if (Cols == 0 || Rows == 0) {
-      return FALSE;
-    }
-    if ((UINTN)Row >= Rows || (UINTN)Column >= Cols) {
-      return FALSE;
-    }
-  }
-
-  return !EFI_ERROR (gST->ConOut->SetCursorPosition (
-    gST->ConOut, (UINTN)Column, (UINTN)Row));
-}
-
-STATIC
-VOID
-PostDisplayClearRow (
-  IN INT32 Row
-  )
-{
-  INT32 Index;
-
-  if (!PostDisplaySetCursor (0, Row)) {
-    return;
-  }
-
-  PostDisplayColor (WS_COLOR_NORMAL);
-  for (Index = 0; Index < mScreenCols; Index++) {
-    Print (L" ");
-  }
-  PostDisplaySetCursor (0, Row);
-}
-
-STATIC
-VOID
-PostDisplayClearRowRegion (
-  IN INT32 Row,
-  IN INT32 StartCol,
-  IN INT32 EndCol
-  )
-{
-  INT32 Index;
-
-  if (!PostDisplaySetCursor (StartCol, Row)) {
-    return;
-  }
-
-  if (EndCol <= StartCol) return;
-  EndCol = PostDisplayClampRange (EndCol, StartCol, mScreenCols);
-  for (Index = StartCol; Index < EndCol && Index < mScreenCols; Index++) {
-    Print (L" ");
-  }
-  PostDisplaySetCursor (StartCol, Row);
-}
-
-STATIC
-VOID
-PostDisplayRepeatChar (
-  IN CHAR16  Char,
-  IN INT32   Count
-  )
-{
-  INT32 Index;
-
-  for (Index = 0; Index < Count; Index++) {
-    Print (L"%c", Char);
-  }
-}
-
-STATIC
-VOID
-PostDisplayPadTo (
-  IN INT32 Col
-  )
-{
-  INT32 Current;
-  Current = Col;
-  while (Current < mScreenCols) {
-    Print (L" ");
-    Current++;
-  }
-}
-
-STATIC
-INT32
-PostDisplayStrLen (
-  IN CONST CHAR16 *Str
-  )
-{
-  INT32 Len = 0;
-  if (Str != NULL) {
-    while (Str[Len] != L'\0') {
-      Len++;
-    }
-  }
-  return Len;
-}
-
 /* ===========================================================================
  *  BOX DRAWING HELPERS
  * =========================================================================== */
-
-STATIC
-VOID
-PostDisplayDrawHLine (
-  IN INT32 Row,
-  IN INT32 StartCol,
-  IN INT32 EndCol,
-  IN CHAR16 LeftChar,
-  IN CHAR16 FillChar,
-  IN CHAR16 RightChar
-  )
-{
-  if (!PostDisplaySetCursor (StartCol, Row)) {
-    return;
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"%c", LeftChar);
-  PostDisplayRepeatChar (FillChar, EndCol - StartCol - 2);
-  Print (L"%c", RightChar);
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayDrawBoxTitle (
-  IN INT32 Row,
-  IN INT32 StartCol,
-  IN INT32 EndCol,
-  IN CONST CHAR16 *Title
-  )
-{
-  INT32 TitleLen;
-  INT32 Pad;
-
-  if (EndCol <= StartCol + 1 || Title == NULL || !PostDisplaySetCursor (StartCol, Row)) {
-    return;
-  }
-
-  TitleLen = PostDisplayStrLen (Title);
-  if (TitleLen > EndCol - StartCol - 4) {
-    TitleLen = EndCol - StartCol - 4;
-  }
-
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"+");
-  if (TitleLen > 0) {
-    Print (L" ");
-    PostDisplayColor (WS_COLOR_CYAN);
-    Print (L"%s", Title);
-    PostDisplayColor (WS_COLOR_DIM);
-    Print (L" ");
-    TitleLen += 4;
-  }
-  Pad = EndCol - StartCol - TitleLen - 2;
-  if (Pad > 0) {
-    PostDisplayRepeatChar (L'-', Pad);
-  }
-  Print (L"+");
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayDrawBoxEnd (
-  IN INT32 Row,
-  IN INT32 StartCol,
-  IN INT32 EndCol
-  )
-{
-  PostDisplayDrawHLine (Row, StartCol, EndCol, L'+', L'-', L'+');
-}
 
 STATIC
 VOID
@@ -327,10 +125,10 @@ PostDisplayDrawVLine (
   )
 {
   if (Row >= 0 && Row < mScreenRows) {
-    PostDisplaySetCursor (mLeftColEnd + 1, Row);
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderSetCursor (mLeftColEnd + 1, Row);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"|");
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
   }
 }
 
@@ -345,88 +143,6 @@ PostDisplayDrawVLineRange (
   for (Row = StartRow; Row <= EndRow; Row++) {
     PostDisplayDrawVLine (Row);
   }
-}
-
-STATIC
-VOID
-PostDisplayDrawProgressBar (
-  IN INT32 Row,
-  IN INT32 Col,
-  IN INT32 Width,
-  IN UINT8 Percent
-  )
-{
-  INT32 FillWidth;
-  INT32 I;
-  INT32 BarWidth;
-
-  if (!PostDisplaySetCursor (Col, Row)) {
-    return;
-  }
-
-  if (Width < 8) {
-    Width = 8;
-  }
-  BarWidth = Width - 6;
-  if (BarWidth < 4) {
-    BarWidth = 4;
-  }
-
-  FillWidth = (BarWidth * (UINT32)Percent) / 100;
-
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"[");
-  PostDisplayColor (WS_COLOR_CYAN);
-  for (I = 0; I < FillWidth; I++) {
-    Print (L"=");
-  }
-  if (Percent < 100 && FillWidth < BarWidth) {
-    Print (L">");
-    FillWidth++;
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  for (I = FillWidth; I < BarWidth; I++) {
-    Print (L" ");
-  }
-  Print (L"]");
-  PostDisplayColor (WS_COLOR_CYAN);
-  Print (L" %3u%%", Percent);
-  PostDisplayResetColor ();
-}
-
-STATIC
-VOID
-PostDisplayDrawBarGraph (
-  IN INT32 Row,
-  IN INT32 Col,
-  IN INT32 Width,
-  IN UINT8 Percent
-  )
-{
-  INT32 FillWidth;
-  INT32 I;
-
-  if (!PostDisplaySetCursor (Col, Row)) {
-    return;
-  }
-
-  if (Width < 1) {
-    Width = 1;
-  }
-  FillWidth = (Width * (UINT32)Percent) / 100;
-
-  PostDisplayColor (WS_COLOR_DIM);
-  Print (L"[");
-  PostDisplayColor (WS_COLOR_CYAN);
-  for (I = 0; I < FillWidth; I++) {
-    Print (L"=");
-  }
-  PostDisplayColor (WS_COLOR_DIM);
-  for (I = FillWidth; I < Width; I++) {
-    Print (L" ");
-  }
-  Print (L"]");
-  PostDisplayResetColor ();
 }
 
 /* ===========================================================================
@@ -634,39 +350,39 @@ PostDisplayDrawHeader (
   PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
   UnicodeSPrint (BadgeStr, sizeof (BadgeStr), L"POST 0x%02X", mCurrentPostCode);
 
-  PostDisplaySetCursor (0, 0);
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderSetCursor (0, 0);
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L" w ");
-  PostDisplayColor (WS_COLOR_BRIGHT);
+  UiRenderColor (WS_COLOR_BRIGHT);
   Print (L"WS.firmware");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplaySetCursor (20, 0);
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderSetCursor (20, 0);
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L"WS.FIRMWARE POST ENVIRONMENT");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplaySetCursor (mScreenCols - 45, 0);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderSetCursor (mScreenCols - 45, 0);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"v%d.%d.%d | %a",
     WS_POST_MANAGER_VERSION_MAJOR,
     WS_POST_MANAGER_VERSION_MINOR,
     0,
     WS_FIRMWARE_PLATFORM);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplaySetCursor (mScreenCols - 14, 0);
-  PostDisplayColor (WS_COLOR_BADGE);
+  UiRenderSetCursor (mScreenCols - 14, 0);
+  UiRenderColor (WS_COLOR_BADGE);
   Print (L" %s ", BadgeStr);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplaySetCursor (0, 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderSetCursor (0, 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"BOOT MODE: ");
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderColor (WS_COLOR_CYAN);
   PostDisplayModeTag (mPostDisplayMode);
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"   |   BUILD: %d.%d.%d   |   PLATFORM: %a",
     WS_POST_MANAGER_VERSION_MAJOR,
     WS_POST_MANAGER_VERSION_MINOR,
@@ -676,13 +392,13 @@ PostDisplayDrawHeader (
   {
     CHAR16 ElapsedStr[16];
     PostDisplayFormatElapsed (PostGetTimeUs (), ElapsedStr, sizeof (ElapsedStr));
-    PostDisplaySetCursor (mScreenCols - 16, 1);
-    PostDisplayColor (WS_COLOR_CYAN);
+    UiRenderSetCursor (mScreenCols - 16, 1);
+    UiRenderColor (WS_COLOR_CYAN);
     Print (L"%s", ElapsedStr);
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
   }
 
-  PostDisplayDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
+  UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
 }
 
 STATIC
@@ -703,14 +419,14 @@ PostDisplayDrawSequenceFrame (
   VOID
   )
 {
-  PostDisplayDrawBoxTitle (mSeqTableTitleRow, 0, mLeftColEnd, L"POST SEQUENCE");
+  UiRenderDrawBoxTitle (mSeqTableTitleRow, 0, mLeftColEnd, L"POST SEQUENCE");
 
   if (mSeqTableHeaderRow < mCurrentOpTitleRow) {
-    PostDisplayClearRowRegion (mSeqTableHeaderRow, 1, mLeftColEnd);
-    PostDisplaySetCursor (1, mSeqTableHeaderRow);
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderClearRowRegion (mSeqTableHeaderRow, 1, mLeftColEnd);
+    UiRenderSetCursor (1, mSeqTableHeaderRow);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L" #  STAGE               POST    TIME       STATUS");
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
   }
 }
 
@@ -733,41 +449,41 @@ PostDisplayDrawSequenceRow (
     return;
   }
 
-  PostDisplayClearRowRegion (Row, 1, mLeftColEnd);
+  UiRenderClearRowRegion (Row, 1, mLeftColEnd);
   Col = 1;
 
-  PostDisplaySetCursor (Col, Row);
+  UiRenderSetCursor (Col, Row);
   if (IsRunning) {
-    PostDisplayColor (WS_COLOR_BADGE);
+    UiRenderColor (WS_COLOR_BADGE);
     Print (L" ");
-    PostDisplayResetColor ();
-    PostDisplaySetCursor (Col, Row);
-    PostDisplayColor (WS_COLOR_HIGHLIGHT);
+    UiRenderResetColor ();
+    UiRenderSetCursor (Col, Row);
+    UiRenderColor (WS_COLOR_HIGHLIGHT);
     {
       INT32 C;
       for (C = 0; C < mLeftColEnd - 1; C++) {
         Print (L" ");
       }
     }
-    PostDisplayResetColor ();
-    PostDisplaySetCursor (Col, Row);
-    PostDisplayColor (WS_COLOR_BRIGHT);
+    UiRenderResetColor ();
+    UiRenderSetCursor (Col, Row);
+    UiRenderColor (WS_COLOR_BRIGHT);
     Print (L">%02X ", Index + 1);
   } else {
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L" %02X ", Index + 1);
   }
 
-  PostDisplaySetCursor (6, Row);
+  UiRenderSetCursor (6, Row);
   if (IsRunning) {
-    PostDisplayColor (WS_COLOR_BADGE);
+    UiRenderColor (WS_COLOR_BADGE);
   } else {
-    PostDisplayColor (WS_COLOR_CYAN);
+    UiRenderColor (WS_COLOR_CYAN);
   }
   {
     INT32 NameLen;
     INT32 Pad;
-    NameLen = PostDisplayStrLen (Name);
+    NameLen = UiRenderStrLen (Name);
     Print (L"%s", Name);
     Pad = 20 - NameLen;
     while (Pad > 0) {
@@ -776,38 +492,38 @@ PostDisplayDrawSequenceRow (
     }
   }
 
-  PostDisplaySetCursor (27, Row);
+  UiRenderSetCursor (27, Row);
   if (IsRunning) {
-    PostDisplayColor (WS_COLOR_BADGE);
+    UiRenderColor (WS_COLOR_BADGE);
   } else {
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderColor (WS_COLOR_DIM);
   }
   Print (L"  0x%02X  ", PostCode);
 
-  PostDisplaySetCursor (37, Row);
+  UiRenderSetCursor (37, Row);
   if (DurationUs > 0) {
     PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
     if (IsRunning) {
-      PostDisplayColor (WS_COLOR_BADGE);
+      UiRenderColor (WS_COLOR_BADGE);
     } else {
-      PostDisplayColor (WS_COLOR_DIM);
+      UiRenderColor (WS_COLOR_DIM);
     }
     Print (L"%-10s", DurationStr);
   } else {
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"  --:--   ");
   }
 
-  PostDisplaySetCursor (48, Row);
+  UiRenderSetCursor (48, Row);
   if (IsRunning) {
-    PostDisplayColor (WS_COLOR_BADGE);
+    UiRenderColor (WS_COLOR_BADGE);
     Print (L"[ RUNNING ]");
   } else {
-    PostDisplayColor (PostDisplayResultColor (Result));
+    UiRenderColor (PostDisplayResultColor (Result));
     Print (L"%s", PostDisplayResultBracket (Result));
   }
 
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 
 STATIC
@@ -816,12 +532,12 @@ PostDisplayDrawCurrentOpFrame (
   VOID
   )
 {
-  PostDisplayDrawBoxTitle (mCurrentOpTitleRow, 0, mLeftColEnd, L"CURRENT OPERATION");
+  UiRenderDrawBoxTitle (mCurrentOpTitleRow, 0, mLeftColEnd, L"CURRENT OPERATION");
 
-  PostDisplaySetCursor (mLeftColEnd - 14, mCurrentOpTitleRow);
-  PostDisplayColor (WS_COLOR_BADGE);
+  UiRenderSetCursor (mLeftColEnd - 14, mCurrentOpTitleRow);
+  UiRenderColor (WS_COLOR_BADGE);
   Print (L" RUNNING ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 
 STATIC
@@ -838,39 +554,39 @@ PostDisplayDrawCurrentOpContent (
   RightBadgeCol = mLeftColEnd - 14;
 
   Row = mCurrentOpStartRow;
-  PostDisplayClearRowRegion (Row, 1, mLeftColEnd);
-  PostDisplaySetCursor (1, Row);
-  PostDisplayColor (WS_COLOR_BRIGHT);
+  UiRenderClearRowRegion (Row, 1, mLeftColEnd);
+  UiRenderSetCursor (1, Row);
+  UiRenderColor (WS_COLOR_BRIGHT);
   Print (L"%s", Name != NULL ? Name : L"Unknown");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplaySetCursor (RightBadgeCol, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderSetCursor (RightBadgeCol, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"+----------+");
-  PostDisplaySetCursor (RightBadgeCol, Row + 1);
+  UiRenderSetCursor (RightBadgeCol, Row + 1);
   Print (L"| POST CODE|");
-  PostDisplaySetCursor (RightBadgeCol, Row + 2);
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderSetCursor (RightBadgeCol, Row + 2);
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L"|  0x%02X    |", PostCode);
-  PostDisplayResetColor ();
-  PostDisplaySetCursor (RightBadgeCol, Row + 3);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderSetCursor (RightBadgeCol, Row + 3);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"+----------+");
 
   {
     INT32 PRow;
     PRow = mCurrentOpEndRow;
     if (PRow < mTraceTitleRow - 1) {
-      PostDisplayClearRowRegion (PRow, 1, mLeftColEnd);
+      UiRenderClearRowRegion (PRow, 1, mLeftColEnd);
       {
         UINT8 Percent;
         Percent = (StageNum * 100) / mTotalStages;
-        PostDisplayDrawProgressBar (PRow, 2, RightBadgeCol - 3, Percent);
+        UiRenderDrawProgressBar (PRow, 2, RightBadgeCol - 3, Percent);
       }
     }
   }
 
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 
 STATIC
@@ -888,13 +604,13 @@ PostDisplayDrawCurrentOpDetails (
     return;
   }
 
-  PostDisplayClearRowRegion (mDetailWriteRow, 1, RightBadgeCol - 1);
-  PostDisplaySetCursor (1, mDetailWriteRow);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (mDetailWriteRow, 1, RightBadgeCol - 1);
+  UiRenderSetCursor (1, mDetailWriteRow);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"%s: ", Label);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"%s", Value != NULL ? Value : L"-");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
   mDetailWriteRow++;
 }
@@ -905,7 +621,7 @@ PostDisplayDrawTraceFrame (
   VOID
   )
 {
-  PostDisplayDrawBoxTitle (mTraceTitleRow, 0, mLeftColEnd, L"SYSTEM TRACE");
+  UiRenderDrawBoxTitle (mTraceTitleRow, 0, mLeftColEnd, L"SYSTEM TRACE");
 }
 
 STATIC
@@ -948,18 +664,18 @@ PostDisplayNoiseRender (
     if (BufIdx >= WS_NOISE_MAX_LINES) {
       BufIdx = 0;
     }
-    PostDisplayClearRowRegion (Row, 1, mLeftColEnd);
-    PostDisplaySetCursor (1, Row);
+    UiRenderClearRowRegion (Row, 1, mLeftColEnd);
+    UiRenderSetCursor (1, Row);
     PostDisplayFormatElapsed (mNoiseBuffer.Timestamps[BufIdx], TimeStr, sizeof (TimeStr));
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"[%s]  ", TimeStr);
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L"%s", mNoiseBuffer.Lines[BufIdx]);
     Row++;
     BufIdx++;
   }
 
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 
 /* Right column panel renderers */
@@ -970,7 +686,7 @@ PostDisplayDrawHwStatusFrame (
   VOID
   )
 {
-  PostDisplayDrawBoxTitle (mHwStatusTitleRow, mRightColStart, mScreenCols - 1, L"HARDWARE STATUS");
+  UiRenderDrawBoxTitle (mHwStatusTitleRow, mRightColStart, mScreenCols - 1, L"HARDWARE STATUS");
 }
 
 STATIC
@@ -992,44 +708,44 @@ PostDisplayDrawHwStatusDots (
     if (Row >= mSysInfoFirstRow) {
       break;
     }
-    PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-    PostDisplaySetCursor (mRightColStart + 1, Row);
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+    UiRenderSetCursor (mRightColStart + 1, Row);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"[*] ");
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L"%-8s", Names[I]);
 
     if (Context != NULL && StageIndices[I] < Context->StageCount) {
-      PostDisplaySetCursor (DotCol, Row);
+      UiRenderSetCursor (DotCol, Row);
       switch (Context->Stages[StageIndices[I]].Result) {
         case PostResultPass:
-          PostDisplayColor (WS_COLOR_PASS);
+          UiRenderColor (WS_COLOR_PASS);
           Print (L"*");
           break;
         case PostResultWarning:
-          PostDisplayColor (WS_COLOR_WARN);
+          UiRenderColor (WS_COLOR_WARN);
           Print (L"*");
           break;
         case PostResultError:
-          PostDisplayColor (WS_COLOR_ERROR);
+          UiRenderColor (WS_COLOR_ERROR);
           Print (L"*");
           break;
         default:
           if (StageIndices[I] == mCurrentStageNum && mPostDisplayLive) {
-            PostDisplayColor (WS_COLOR_CYAN);
+            UiRenderColor (WS_COLOR_CYAN);
             Print (L"*");
           } else {
-            PostDisplayColor (WS_COLOR_DIM);
+            UiRenderColor (WS_COLOR_DIM);
             Print (L".");
           }
           break;
       }
     } else {
-      PostDisplaySetCursor (DotCol, Row);
-      PostDisplayColor (WS_COLOR_DIM);
+      UiRenderSetCursor (DotCol, Row);
+      UiRenderColor (WS_COLOR_DIM);
       Print (L".");
     }
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
   }
 }
 
@@ -1042,62 +758,62 @@ PostDisplayDrawSysInfo (
   INT32 Row;
 
   Row = mSysInfoFirstRow;
-  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  PostDisplaySetCursor (mRightColStart + 1, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  UiRenderSetCursor (mRightColStart + 1, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"CPU        ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"N/A (see CPU POST)");
 
   Row++;
-  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  PostDisplaySetCursor (mRightColStart + 1, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  UiRenderSetCursor (mRightColStart + 1, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"MEMORY     ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"N/A (see MEMORY POST)");
 
   Row++;
-  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  PostDisplaySetCursor (mRightColStart + 1, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  UiRenderSetCursor (mRightColStart + 1, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"STORAGE    ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"N/A (see STORAGE POST)");
 
   Row++;
-  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  PostDisplaySetCursor (mRightColStart + 1, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  UiRenderSetCursor (mRightColStart + 1, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"DISPLAY    ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"N/A (see DISPLAY POST)");
 
   Row++;
-  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  PostDisplaySetCursor (mRightColStart + 1, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  UiRenderSetCursor (mRightColStart + 1, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"NETWORK    ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"N/A (see NETWORK POST)");
 
   Row++;
-  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  PostDisplaySetCursor (mRightColStart + 1, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  UiRenderSetCursor (mRightColStart + 1, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"POST API   ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"%d.%d.%d",
     WS_POST_MANAGER_VERSION_MAJOR,
     WS_POST_MANAGER_VERSION_MINOR,
     0);
 
   Row++;
-  PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  PostDisplaySetCursor (mRightColStart + 1, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+  UiRenderSetCursor (mRightColStart + 1, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"BUILD      ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"N/A");
 }
 
@@ -1107,27 +823,27 @@ PostDisplayDrawMetricsFrame (
   VOID
   )
 {
-  PostDisplayDrawBoxTitle (mMetricsTitleRow, mRightColStart, mScreenCols - 1, L"SYSTEM TELEMETRY");
+  UiRenderDrawBoxTitle (mMetricsTitleRow, mRightColStart, mScreenCols - 1, L"SYSTEM TELEMETRY");
 
-  PostDisplayClearRowRegion (mMetricsFirstRow, mRightColStart + 1, mScreenCols - 1);
-  PostDisplaySetCursor (mRightColStart + 1, mMetricsFirstRow);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (mMetricsFirstRow, mRightColStart + 1, mScreenCols - 1);
+  UiRenderSetCursor (mRightColStart + 1, mMetricsFirstRow);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"TEMP    ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" N/A   ");
 
-  PostDisplayClearRowRegion (mMetricsFirstRow + 1, mRightColStart + 1, mScreenCols - 1);
-  PostDisplaySetCursor (mRightColStart + 1, mMetricsFirstRow + 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (mMetricsFirstRow + 1, mRightColStart + 1, mScreenCols - 1);
+  UiRenderSetCursor (mRightColStart + 1, mMetricsFirstRow + 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"VOLTAGE ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"N/A   ");
 
-  PostDisplayClearRowRegion (mMetricsFirstRow + 2, mRightColStart + 1, mScreenCols - 1);
-  PostDisplaySetCursor (mRightColStart + 1, mMetricsFirstRow + 2);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (mMetricsFirstRow + 2, mRightColStart + 1, mScreenCols - 1);
+  UiRenderSetCursor (mRightColStart + 1, mMetricsFirstRow + 2);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"FAN     ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"N/A   ");
 }
 
@@ -1142,32 +858,32 @@ PostDisplayDrawModeFrame (
   WS_POST_MODE ModeIds[] = { PostModeNormal, PostModeDiagnostic, PostModeQuick, PostModeExtended };
   INT32 Row;
 
-  PostDisplayDrawBoxTitle (mModeTitleRow, mRightColStart, mScreenCols - 1, L"MODE");
+  UiRenderDrawBoxTitle (mModeTitleRow, mRightColStart, mScreenCols - 1, L"MODE");
 
   for (I = 0; I < 4; I++) {
     Row = mModeFirstRow + I;
     if (Row >= mQuickInfoTitleRow) {
       break;
     }
-    PostDisplayClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-    PostDisplaySetCursor (mRightColStart + 1, Row);
+    UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+    UiRenderSetCursor (mRightColStart + 1, Row);
 
     if (ModeIds[I] == mPostDisplayMode) {
-      PostDisplayColor (WS_COLOR_BADGE);
+      UiRenderColor (WS_COLOR_BADGE);
       {
         INT32 C;
         for (C = 0; C < mScreenCols - mRightColStart - 3; C++) {
           Print (L" ");
         }
       }
-      PostDisplaySetCursor (mRightColStart + 1, Row);
-      PostDisplayColor (WS_COLOR_BADGE);
+      UiRenderSetCursor (mRightColStart + 1, Row);
+      UiRenderColor (WS_COLOR_BADGE);
       Print (L" %s ", Modes[I]);
     } else {
-      PostDisplayColor (WS_COLOR_DIM);
+      UiRenderColor (WS_COLOR_DIM);
       Print (L"  %s", Modes[I]);
     }
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
   }
 }
 
@@ -1180,61 +896,61 @@ PostDisplayDrawQuickInfoFrame (
   INT32 Row;
   INT32 Col;
 
-  PostDisplayDrawBoxTitle (mQuickInfoTitleRow, mRightColStart, mScreenCols - 1, L"QUICK INFO");
+  UiRenderDrawBoxTitle (mQuickInfoTitleRow, mRightColStart, mScreenCols - 1, L"QUICK INFO");
 
   Col = mRightColStart + 1;
 
   Row = mQuickInfoFirstRow;
-  PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
-  PostDisplaySetCursor (Col, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
+  UiRenderSetCursor (Col, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"BOOT DEV    ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"--");
 
   Row++;
-  PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
-  PostDisplaySetCursor (Col, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
+  UiRenderSetCursor (Col, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"BOOT ORDER  ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"0000");
 
   Row++;
-  PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
-  PostDisplaySetCursor (Col, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
+  UiRenderSetCursor (Col, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"SPEED       ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"100 MHz");
 
   Row++;
   if (Row < mContentEndRow) {
-    PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
-    PostDisplaySetCursor (Col, Row);
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
+    UiRenderSetCursor (Col, Row);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"REVISION    ");
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L"03");
   }
 
   Row++;
   if (Row < mContentEndRow) {
-    PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
-    PostDisplaySetCursor (Col, Row);
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
+    UiRenderSetCursor (Col, Row);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"UEFI        ");
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L"2.10");
   }
 
   Row++;
   if (Row < mContentEndRow) {
-    PostDisplayClearRowRegion (Row, Col, mScreenCols - 1);
-    PostDisplaySetCursor (Col, Row);
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
+    UiRenderSetCursor (Col, Row);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"CONSOLE     ");
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L"%dx%d", mScreenCols, mScreenRows);
   }
 }
@@ -1250,42 +966,42 @@ PostDisplayDrawStatusBar (
 {
   CHAR16 DurationStr[16];
 
-  PostDisplayClearRow (mStatusRow);
-  PostDisplaySetCursor (0, mStatusRow);
-  PostDisplayColor (WS_COLOR_DIM);
-  PostDisplayRepeatChar (L'=', mScreenCols);
-  PostDisplayResetColor ();
+  UiRenderClearRow (mStatusRow);
+  UiRenderSetCursor (0, mStatusRow);
+  UiRenderColor (WS_COLOR_DIM);
+  UiRenderRepeatChar (L'=', mScreenCols);
+  UiRenderResetColor ();
 
-  PostDisplaySetCursor (0, mStatusRow);
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderSetCursor (0, mStatusRow);
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L" POST: 0x%02X  |  STAGE: %02u/%u  |  STATUS: ", PostCode, StageNum, mTotalStages);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplayColor (PostDisplayResultColor (Result));
+  UiRenderColor (PostDisplayResultColor (Result));
   Print (L"%-8s", PostDisplayResultLabel (Result));
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  |  MODE: ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   {
     CHAR16 ModeStr[16];
     PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
-    PostDisplayColor (WS_COLOR_CYAN);
+    UiRenderColor (WS_COLOR_CYAN);
     Print (L"%s", ModeStr);
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
   }
 
   PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
-  PostDisplaySetCursor (mScreenCols - 40, mStatusRow);
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderSetCursor (mScreenCols - 40, mStatusRow);
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L"%-12s", DurationStr);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplaySetCursor (mScreenCols - 24, mStatusRow);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderSetCursor (mScreenCols - 24, mStatusRow);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"WS.FIRMWARE");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 
 /* ===========================================================================
@@ -1320,7 +1036,7 @@ PostDisplayLiveFrame (
   {
     Row = mCurrentOpStartRow + 1;
     while (Row <= mCurrentOpEndRow) {
-      PostDisplayClearRowRegion (Row, 1, mLeftColEnd);
+      UiRenderClearRowRegion (Row, 1, mLeftColEnd);
       Row++;
     }
   }
@@ -1328,7 +1044,7 @@ PostDisplayLiveFrame (
   PostDisplayDrawTraceFrame ();
   Row = mTraceFirstRow;
   while (Row <= mTraceEndRow) {
-    PostDisplayClearRowRegion (Row, 1, mLeftColEnd);
+    UiRenderClearRowRegion (Row, 1, mLeftColEnd);
     Row++;
   }
 
@@ -1373,15 +1089,15 @@ PostDisplayStageHeader (
   mCurrentStageNum = StageNumber;
 
   if (!mPostDisplayLive) {
-    PostDisplayColor (WS_COLOR_CYAN);
+    UiRenderColor (WS_COLOR_CYAN);
     Print (L"  POST %02X", PostCode);
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L"  %-14s", Name != NULL ? Name : L"Unknown");
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"  STAGE %02u  ", StageNumber);
-    PostDisplayColor (WS_COLOR_CYAN);
+    UiRenderColor (WS_COLOR_CYAN);
     Print (L"[>> RUNNING]");
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L"\n");
     return;
   }
@@ -1443,9 +1159,9 @@ PostDisplayDetail (
     return;
   }
 
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"    %-22s", Label);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %s\n", Value != NULL ? Value : L"-");
 }
 
@@ -1491,13 +1207,13 @@ PostDisplayStageResult (
   }
 
   Print (L"    RESULT       ");
-  PostDisplayColor (PostDisplayResultColor (Result));
+  UiRenderColor (PostDisplayResultColor (Result));
   Print (L"[%s]", PostDisplayResultLabel (Result));
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  POST 0x%02X  %-14s  %10s", PostCode,
     Name != NULL ? Name : L"Unknown", DurationStr);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"\n\n");
 }
 
@@ -1516,12 +1232,12 @@ PostDisplayResult (
   PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
 
   Print (L"    RESULT       ");
-  PostDisplayColor (PostDisplayResultColor (Result));
+  UiRenderColor (PostDisplayResultColor (Result));
   Print (L"[%s]", PostDisplayResultLabel (Result));
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %10s", DurationStr);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"\n\n");
 }
 
@@ -1540,37 +1256,37 @@ PostDisplaySummaryStats (
 
   PostDisplayFormatDuration (Context->TotalDurationUs, TotalStr, sizeof (TotalStr));
 
-  PostDisplayDrawBoxTitle (StartRow, 1, mLeftColEnd - 1, L"RESULT");
+  UiRenderDrawBoxTitle (StartRow, 1, mLeftColEnd - 1, L"RESULT");
 
-  PostDisplayClearRowRegion (StartRow + 1, 2, mLeftColEnd - 2);
-  PostDisplaySetCursor (2, StartRow + 1);
+  UiRenderClearRowRegion (StartRow + 1, 2, mLeftColEnd - 2);
+  UiRenderSetCursor (2, StartRow + 1);
   Print (L"  %-16s", L"OVERALL");
-  PostDisplayColor (PostDisplayResultColor (Context->OverallResult));
+  UiRenderColor (PostDisplayResultColor (Context->OverallResult));
   Print (L"[%s]", PostDisplayResultLabel (Context->OverallResult));
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplayClearRowRegion (StartRow + 2, 2, mLeftColEnd - 2);
-  PostDisplaySetCursor (2, StartRow + 2);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (StartRow + 2, 2, mLeftColEnd - 2);
+  UiRenderSetCursor (2, StartRow + 2);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %-16s", L"Elapsed");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %s", TotalStr);
 
-  PostDisplayClearRowRegion (StartRow + 3, 2, mLeftColEnd - 2);
-  PostDisplaySetCursor (2, StartRow + 3);
-  PostDisplayColor (WS_COLOR_PASS);
+  UiRenderClearRowRegion (StartRow + 3, 2, mLeftColEnd - 2);
+  UiRenderSetCursor (2, StartRow + 3);
+  UiRenderColor (WS_COLOR_PASS);
   Print (L"PASS %u", Context->Stats.PassCount);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  ");
-  PostDisplayColor (WS_COLOR_WARN);
+  UiRenderColor (WS_COLOR_WARN);
   Print (L"WARN %u", Context->Stats.WarningCount);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  ");
-  PostDisplayColor (WS_COLOR_ERROR);
+  UiRenderColor (WS_COLOR_ERROR);
   Print (L"FAIL %u", Context->Stats.ErrorCount);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplayDrawBoxEnd (StartRow + 4, 1, mLeftColEnd - 1);
+  UiRenderDrawBoxEnd (StartRow + 4, 1, mLeftColEnd - 1);
 }
 
 VOID
@@ -1592,26 +1308,26 @@ PostDisplaySummary (
     mPostDisplayLive = FALSE;
   }
 
-  PostDisplaySetCursor (0, 0);
-  PostDisplayDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
+  UiRenderSetCursor (0, 0);
+  UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
 
-  PostDisplaySetCursor (0, 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderSetCursor (0, 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"| ");
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L"WS.FIRMWARE POST | POST SEQUENCE SUMMARY");
-  PostDisplayResetColor ();
-  PostDisplayPadTo (mScreenCols - 2);
-  PostDisplaySetCursor (mScreenCols - 2, 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderPadTo (mScreenCols - 2);
+  UiRenderSetCursor (mScreenCols - 2, 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"|");
 
-  PostDisplayDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
+  UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
 
-  PostDisplaySetCursor (0, 3);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderSetCursor (0, 3);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L" #  STAGE           POST    TIME       STATUS");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
   Row = 4;
   for (Index = 0; Index < Context->StageCount; Index++) {
@@ -1635,18 +1351,18 @@ PostDisplaySummary (
 
   if (Context->Stats.SlowestStageUs > 0 && Row + 7 < mStatusRow) {
     PostDisplayFormatDuration (Context->Stats.SlowestStageUs, SlowestStr, sizeof (SlowestStr));
-    PostDisplaySetCursor (2, Row + 7);
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderSetCursor (2, Row + 7);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"Slowest: %s", SlowestStr);
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
   }
 
   if (Context->Stats.FastestStageUs > 0 && Row + 8 < mStatusRow) {
     PostDisplayFormatDuration (Context->Stats.FastestStageUs, FastestStr, sizeof (FastestStr));
-    PostDisplaySetCursor (2, Row + 8);
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderSetCursor (2, Row + 8);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"Fastest: %s", FastestStr);
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
   }
 
   PostDisplayDrawStatusBar (
@@ -1673,22 +1389,22 @@ PostDisplayCompactSummary (
   }
 
   mPostDisplayLive = FALSE;
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"\n");
-  PostDisplayDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
+  UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
 
-  PostDisplaySetCursor (0, 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderSetCursor (0, 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"| ");
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L"WS.FIRMWARE POST | COMPACT DIAGNOSTICS");
-  PostDisplayResetColor ();
-  PostDisplayPadTo (mScreenCols - 2);
-  PostDisplaySetCursor (mScreenCols - 2, 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderPadTo (mScreenCols - 2);
+  UiRenderSetCursor (mScreenCols - 2, 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"|");
 
-  PostDisplayDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
+  UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
 
   for (Index = 0; Index < Context->StageCount; Index++) {
     if (Context->Stages[Index].Stage == PostStageEntry ||
@@ -1701,16 +1417,16 @@ PostDisplayCompactSummary (
       Context->Stages[Index].PostCode,
       PostGetStageName (Context->Stages[Index].Stage));
 
-    PostDisplayColor (PostDisplayResultColor (Context->Stages[Index].Result));
+    UiRenderColor (PostDisplayResultColor (Context->Stages[Index].Result));
     Print (L"[%s]", PostDisplayResultLabel (Context->Stages[Index].Result));
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L" %10s\n", DurationStr);
   }
 
   Print (L"\n  RESULT  ");
-  PostDisplayColor (PostDisplayResultColor (Context->OverallResult));
+  UiRenderColor (PostDisplayResultColor (Context->OverallResult));
   Print (L"[%s]", PostDisplayResultLabel (Context->OverallResult));
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"\n\n");
 }
 
@@ -1723,33 +1439,33 @@ PostDisplayModeSelection (
   IN WS_POST_MODE CurrentMode
   )
 {
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"\n  POST mode: ");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L"[D]iagnostic");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  ");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_INFO);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_INFO);
   Print (L"[N]ormal");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  ");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_INFO);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_INFO);
   Print (L"[E]xtended");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  ");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_INFO);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_INFO);
   Print (L"[Q]uick");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  (default in 1.5s) ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 
 /* ===========================================================================
@@ -1761,24 +1477,24 @@ PostDisplayDiagnosticHeader (
   IN CONST WS_POST_MANAGER_CONTEXT *Context
   )
 {
-  PostDisplayDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
-  PostDisplaySetCursor (0, 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
+  UiRenderSetCursor (0, 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"| ");
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L"WS.FIRMWARE POST | DIAGNOSTIC CONSOLE");
-  PostDisplayResetColor ();
-  PostDisplayPadTo (mScreenCols - 2);
-  PostDisplaySetCursor (mScreenCols - 2, 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderPadTo (mScreenCols - 2);
+  UiRenderSetCursor (mScreenCols - 2, 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"|");
-  PostDisplayDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
+  UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
 
   if (Context != NULL) {
     Print (L"\n  %-16s", L"Result");
-    PostDisplayColor (PostDisplayResultColor (Context->OverallResult));
+    UiRenderColor (PostDisplayResultColor (Context->OverallResult));
     Print (L"[%s]", PostDisplayResultLabel (Context->OverallResult));
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L"\n  %-16s %lu us\n\n", L"Elapsed", Context->TotalDurationUs);
   }
 }
@@ -1794,30 +1510,30 @@ PostDisplayBurnInHeader (
   IN CONST CHAR16 *StageName
   )
 {
-  PostDisplayDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
-  PostDisplaySetCursor (0, 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
+  UiRenderSetCursor (0, 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"| ");
-  PostDisplayColor (WS_COLOR_ERROR);
+  UiRenderColor (WS_COLOR_ERROR);
   Print (L"WS.FIRMWARE POST | BURN-IN ENGINE");
-  PostDisplayResetColor ();
-  PostDisplayPadTo (mScreenCols - 2);
-  PostDisplaySetCursor (mScreenCols - 2, 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderPadTo (mScreenCols - 2);
+  UiRenderSetCursor (mScreenCols - 2, 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"|");
-  PostDisplayDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
+  UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
 
-  PostDisplayColor (WS_COLOR_BRIGHT);
+  UiRenderColor (WS_COLOR_BRIGHT);
   Print (L"\n  RUN       %02u / %02u\n", CurrentRun, TotalRuns);
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  STAGE     %s\n", StageName != NULL ? StageName : L"-");
   Print (L"  CYCLE     ");
-  PostDisplayColor (WS_COLOR_CYAN);
+  UiRenderColor (WS_COLOR_CYAN);
   Print (L"...");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"\n  ERRORS    ");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L"\n");
 }
 
@@ -1833,15 +1549,15 @@ PostDisplayBurnInRunResult (
 
   PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
 
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  PASS %02u/%02u  ", Run, Total);
-  PostDisplayResetColor ();
-  PostDisplayColor (PostDisplayResultColor (Result));
+  UiRenderResetColor ();
+  UiRenderColor (PostDisplayResultColor (Result));
   Print (L"RESULT=%-4s", PostDisplayResultLabel (Result));
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  TIME=%s\n", DurationStr);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 
 VOID
@@ -1870,77 +1586,77 @@ PostDisplayBurnInSummary (
     }
   }
 
-  PostDisplayDrawBoxTitle (BoxRow, 1, mScreenCols - 2, L"BURN-IN RESULT");
+  UiRenderDrawBoxTitle (BoxRow, 1, mScreenCols - 2, L"BURN-IN RESULT");
 
-  PostDisplayClearRowRegion (BoxRow + 1, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, BoxRow + 1);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (BoxRow + 1, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, BoxRow + 1);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Requested");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %u", Result->RequestedRuns);
 
-  PostDisplayClearRowRegion (BoxRow + 2, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, BoxRow + 2);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (BoxRow + 2, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, BoxRow + 2);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Completed");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %u", Result->CompletedRuns);
 
-  PostDisplayClearRowRegion (BoxRow + 3, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, BoxRow + 3);
-  PostDisplayColor (WS_COLOR_PASS);
+  UiRenderClearRowRegion (BoxRow + 3, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, BoxRow + 3);
+  UiRenderColor (WS_COLOR_PASS);
   Print (L"  %-18s", L"Passed");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %u", Result->PassedRuns);
 
-  PostDisplayClearRowRegion (BoxRow + 4, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, BoxRow + 4);
-  PostDisplayColor (WS_COLOR_ERROR);
+  UiRenderClearRowRegion (BoxRow + 4, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, BoxRow + 4);
+  UiRenderColor (WS_COLOR_ERROR);
   Print (L"  %-18s", L"Failed");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %u", Result->FailedRuns);
 
-  PostDisplayClearRowRegion (BoxRow + 5, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, BoxRow + 5);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (BoxRow + 5, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, BoxRow + 5);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Aborted");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %s", Result->Aborted ? L"YES" : L"NO");
 
-  PostDisplayClearRowRegion (BoxRow + 6, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, BoxRow + 6);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (BoxRow + 6, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, BoxRow + 6);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Min duration");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %s", MinStr);
 
-  PostDisplayClearRowRegion (BoxRow + 7, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, BoxRow + 7);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (BoxRow + 7, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, BoxRow + 7);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Max duration");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %s", MaxStr);
 
-  PostDisplayClearRowRegion (BoxRow + 8, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, BoxRow + 8);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (BoxRow + 8, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, BoxRow + 8);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %-18s", L"Average duration");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %s", AvgStr);
 
   if (Result->FirstFailureRun != 0) {
-    PostDisplayClearRowRegion (BoxRow + 9, 2, mScreenCols - 3);
-    PostDisplaySetCursor (2, BoxRow + 9);
-    PostDisplayColor (WS_COLOR_ERROR);
+    UiRenderClearRowRegion (BoxRow + 9, 2, mScreenCols - 3);
+    UiRenderSetCursor (2, BoxRow + 9);
+    UiRenderColor (WS_COLOR_ERROR);
     Print (L"  %-18s", L"First failure");
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L" pass %u, stage %02X, POST %02X",
       Result->FirstFailureRun,
       Result->FirstFailureStage,
       Result->FirstFailurePostCode);
   }
 
-  PostDisplayDrawBoxEnd (BoxRow + 10, 1, mScreenCols - 2);
+  UiRenderDrawBoxEnd (BoxRow + 10, 1, mScreenCols - 2);
 }
 
 /* ===========================================================================
@@ -1961,16 +1677,16 @@ PostDisplayErrorScreen (
     gST->ConOut->ClearScreen (gST->ConOut);
   }
 
-  PostDisplaySetCursor (0, 0);
-  PostDisplayColor (WS_COLOR_ERROR);
-  PostDisplayRepeatChar (L'!', mScreenCols);
-  PostDisplayResetColor ();
+  UiRenderSetCursor (0, 0);
+  UiRenderColor (WS_COLOR_ERROR);
+  UiRenderRepeatChar (L'!', mScreenCols);
+  UiRenderResetColor ();
 
-  PostDisplaySetCursor (0, 1);
-  PostDisplayColor (WS_COLOR_ERROR);
+  UiRenderSetCursor (0, 1);
+  UiRenderColor (WS_COLOR_ERROR);
   Print (L"!!");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_BRIGHT);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_BRIGHT);
   {
     INT32 Pad;
     Pad = (mScreenCols - 24) / 2;
@@ -1980,86 +1696,86 @@ PostDisplayErrorScreen (
     }
   }
   Print (L"POST FAILURE DETECTED");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_ERROR);
-  PostDisplayPadTo (mScreenCols - 2);
-  PostDisplaySetCursor (mScreenCols - 2, 1);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_ERROR);
+  UiRenderPadTo (mScreenCols - 2);
+  UiRenderSetCursor (mScreenCols - 2, 1);
   Print (L"!!");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 
-  PostDisplaySetCursor (0, 2);
-  PostDisplayColor (WS_COLOR_ERROR);
-  PostDisplayRepeatChar (L'!', mScreenCols);
-  PostDisplayResetColor ();
+  UiRenderSetCursor (0, 2);
+  UiRenderColor (WS_COLOR_ERROR);
+  UiRenderRepeatChar (L'!', mScreenCols);
+  UiRenderResetColor ();
 
   Row = 4;
-  PostDisplayDrawBoxTitle (Row, 1, mScreenCols - 2, L"FAILURE DETAILS");
+  UiRenderDrawBoxTitle (Row, 1, mScreenCols - 2, L"FAILURE DETAILS");
   Row++;
 
-  PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %-16s", L"DEVICE");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Print (L" %s", DeviceName != NULL ? DeviceName : L"UNKNOWN");
   Row++;
 
-  PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %-16s", L"POST CODE");
-  PostDisplayResetColor ();
-  PostDisplayColor (WS_COLOR_ERROR);
+  UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_ERROR);
   Print (L" 0x%02X", PostCode);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Row++;
 
-  PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  %-16s", L"RESULT");
-  PostDisplayResetColor ();
-  PostDisplayColor (PostDisplayResultColor (Result));
+  UiRenderResetColor ();
+  UiRenderColor (PostDisplayResultColor (Result));
   Print (L" [%s]", PostDisplayResultLabel (Result));
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Row++;
 
   if (Message != NULL) {
-    PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
-    PostDisplaySetCursor (2, Row);
-    PostDisplayColor (WS_COLOR_DIM);
+    UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
+    UiRenderSetCursor (2, Row);
+    UiRenderColor (WS_COLOR_DIM);
     Print (L"  %-16s", L"MESSAGE");
-    PostDisplayResetColor ();
+    UiRenderResetColor ();
     Print (L" %s", Message);
     Row++;
   }
 
-  PostDisplayDrawBoxEnd (Row, 1, mScreenCols - 2);
+  UiRenderDrawBoxEnd (Row, 1, mScreenCols - 2);
   Row += 2;
 
-  PostDisplayDrawBoxTitle (Row, 1, mScreenCols - 2, L"SYSTEM STATUS");
+  UiRenderDrawBoxTitle (Row, 1, mScreenCols - 2, L"SYSTEM STATUS");
   Row++;
 
-  PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, Row);
-  PostDisplayColor (WS_COLOR_ERROR);
+  UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, Row);
+  UiRenderColor (WS_COLOR_ERROR);
   Print (L"  HALT -- Critical POST error.");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Row++;
 
-  PostDisplayClearRowRegion (Row, 2, mScreenCols - 3);
-  PostDisplaySetCursor (2, Row);
-  PostDisplayColor (WS_COLOR_DIM);
+  UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
+  UiRenderSetCursor (2, Row);
+  UiRenderColor (WS_COLOR_DIM);
   Print (L"  Check device connections and firmware configuration.");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
   Row++;
 
-  PostDisplayDrawBoxEnd (Row, 1, mScreenCols - 2);
+  UiRenderDrawBoxEnd (Row, 1, mScreenCols - 2);
 
-  PostDisplaySetCursor (0, mScreenRows - 1);
-  PostDisplayColor (WS_COLOR_ERROR);
-  PostDisplayRepeatChar (L'!', mScreenCols);
-  PostDisplayResetColor ();
+  UiRenderSetCursor (0, mScreenRows - 1);
+  UiRenderColor (WS_COLOR_ERROR);
+  UiRenderRepeatChar (L'!', mScreenCols);
+  UiRenderResetColor ();
 }
 
 /* ===========================================================================
