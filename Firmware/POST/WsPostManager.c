@@ -245,7 +245,9 @@ PostRecordStage (
   IN WS_POST_STAGE_RECORD *Record
   )
 {
-  if (!PostIsValidStage (Record->Stage) || !PostIsValidResult (Record->Result)) {
+  if (Record == NULL ||
+      !PostIsValidStage (Record->Stage) ||
+      !PostIsValidResult (Record->Result)) {
     return EFI_INVALID_PARAMETER;
   }
 
