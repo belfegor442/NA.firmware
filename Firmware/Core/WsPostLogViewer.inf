@@ -21,8 +21,10 @@
   WsPostLogViewer.c
   ../POST/PostHistory.c
   ../POST/WsPostManager.c
-  ../POST/PostStages.c
   ../POST/PostDisplay.c
+  ../POST/PostDisplayFormat.c
+  ../UI/UiRenderer.c
+  ../UI/UiLayout.c
   ../POST/PostBootPolicy.c
   ../POST/PostEvents.c
   ../POST/PostLogger.c
