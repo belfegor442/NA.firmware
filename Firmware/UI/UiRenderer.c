@@ -151,9 +151,10 @@ UiRenderDrawHLine (
   IN CHAR16 RightChar
   )
 {
-  if (!UiRenderSetCursor (StartCol, Row)) {
+  if (EndCol <= StartCol + 1 || !UiRenderSetCursor (StartCol, Row)) {
     return;
   }
+  if (EndCol > mColumns) EndCol = mColumns;
   UiRenderColor (WS_UI_COLOR_DIM);
   Print (L"%c", LeftChar);
   UiRenderRepeatChar (FillChar, EndCol - StartCol - 2);
@@ -230,7 +231,11 @@ UiRenderDrawProgressBar (
     BarWidth = 4;
   }
 
-  FillWidth = (BarWidth * (UINT32)Percent) / 100;
+  if (BarWidth > 0 && Percent >= 100) {
+    FillWidth = BarWidth;
+  } else {
+    FillWidth = (BarWidth * (UINT32)Percent) / 100;
+  }
 
   UiRenderColor (WS_UI_COLOR_DIM);
   Print (L"[");
@@ -269,7 +274,11 @@ UiRenderDrawBarGraph (
   if (Width < 1) {
     Width = 1;
   }
-  FillWidth = (Width * (UINT32)Percent) / 100;
+  if (Width > 0 && Percent >= 100) {
+    FillWidth = Width;
+  } else {
+    FillWidth = (Width * (UINT32)Percent) / 100;
+  }
 
   UiRenderColor (WS_UI_COLOR_DIM);
   Print (L"[");
