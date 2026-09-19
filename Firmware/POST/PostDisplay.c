@@ -799,10 +799,12 @@ PostDisplayDrawSysInfo (
   UINTN I;
 
   ZeroMem (&Context, sizeof (Context));
-  (VOID)WsPostManagerGetContext (&Context);
+  if (EFI_ERROR (WsPostManagerGetContext (&Context))) {
+    ZeroMem (&Context, sizeof (Context));
+  }
 
   for (I = 0; I < 5; I++) {
-    UINTN StageIndex;
+    WS_POST_RESULT StageResult;
     BOOLEAN Found;
 
     Row = mSysInfoFirstRow + (INT32)I;
@@ -812,17 +814,11 @@ PostDisplayDrawSysInfo (
     Print (L"%-9s", Labels[I]);
     UiRenderResetColor ();
 
-    Found = FALSE;
-    for (StageIndex = 0; StageIndex < Context.StageCount; StageIndex++) {
-      if (Context.Stages[StageIndex].Stage == Stages[I]) {
-        Found = TRUE;
-        break;
-      }
-    }
+    Found = PostDisplayGetStageResult (&Context, Stages[I], &StageResult);
 
     if (Found) {
-      UiRenderColor (PostDisplayResultColor (Context.Stages[StageIndex].Result));
-      Print (L"%s", PostDisplayResultLabel (Context.Stages[StageIndex].Result));
+      UiRenderColor (PostDisplayResultColor (StageResult));
+      Print (L"%s", PostDisplayResultLabel (StageResult));
       UiRenderResetColor ();
     } else {
       UiRenderColor (WS_COLOR_DIM);
