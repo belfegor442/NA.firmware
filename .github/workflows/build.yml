@@ -1,0 +1,23 @@
+name: Build firmware
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  edk2-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential nasm python3 uuid-dev libssl-dev iasl qemu-system-x86 git
+
+      - name: Setup EDK II
+        run: ./Scripts/setup.sh
+
+      - name: Build WS.firmware
+        run: ./Scripts/build.sh DEBUG
