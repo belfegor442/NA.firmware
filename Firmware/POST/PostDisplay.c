@@ -256,8 +256,9 @@ PostDisplayInitLayout (
     UINTN Cols;
     UINTN Rows;
     PostDisplayGetSafeDimensions (&Cols, &Rows);
-    mScreenCols = (Cols > MAX_INT32) ? MAX_INT32 : (INT32)Cols;
-    mScreenRows = (Rows > MAX_INT32) ? MAX_INT32 : (INT32)Rows;
+    mScreenCols = (Cols > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Cols;
+    mScreenRows = (Rows > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Rows;
+    UiRendererSetSize (mScreenCols, mScreenRows);
   }
 
   if (mScreenCols < 2) {
@@ -278,6 +279,9 @@ PostDisplayInitLayout (
   }
 
   mTotalStages = (PostStageCount > 255) ? 255 : (UINT8)PostStageCount;
+  if (mTotalStages == 0) {
+    mTotalStages = 1;
+  }
 
   {
     INT32 AvailRows;
