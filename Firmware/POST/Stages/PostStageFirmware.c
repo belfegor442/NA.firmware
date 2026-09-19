@@ -114,14 +114,3 @@ PostExecFirmware (
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
-
-/**
-  Execute the CPU stage.
-
-  Detects processor vendor, brand string, family, model, stepping,
-  logical processors, and feature flags.
-
-  @param[out] Record  Stage record to fill.
-
-  @retval EFI_SUCCESS  Stage completed.
-**/
