@@ -135,13 +135,3 @@ PostExecStorage (
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
-
-/**
-  Execute the DISPLAY stage.
-
-  Detects GOP with resolution, pixel format, mode information.
-
-  @param[out] Record  Stage record to fill.
-
-  @retval EFI_SUCCESS  Stage completed.
-**/
