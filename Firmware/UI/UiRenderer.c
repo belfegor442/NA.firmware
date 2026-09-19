@@ -288,9 +288,9 @@ UiRenderDrawProgressBar (
   if (Width < 8) {
     return;
   }
-  BarWidth = Width - 6;
-  if (BarWidth < 4) {
-    BarWidth = 4;
+  BarWidth = Width - 7;
+  if (BarWidth < 1) {
+    BarWidth = 1;
   }
 
   if (BarWidth > 0 && Percent >= 100) {
