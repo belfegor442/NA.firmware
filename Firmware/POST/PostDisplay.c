@@ -16,7 +16,7 @@
 #include <Library/TimerLib.h>
 
 #include "WsPostManager.h"
-#include "PostDiagnosticEngine.h"
+#include "PostDiagnosticTypes.h"
 #include "PostDisplayFormat.h"
 
 /* ===========================================================================
