@@ -3,7 +3,7 @@
 #
 # Clones EDK II, initializes submodules, and builds BaseTools.
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WS_FIRMWARE_ROOT="$(dirname "$SCRIPT_DIR")"
@@ -28,11 +28,12 @@ check_tool() {
     fi
 }
 
-check_tool gcc
-check_tool nasm
-check_tool python3
-check_tool qemu-system-x86_64
-check_tool git
+for tool in gcc nasm python3 qemu-system-x86_64 git; do
+    if ! check_tool "$tool"; then
+        echo "ERROR: required tool missing: $tool"
+        exit 1
+    fi
+done
 
 # Clone EDK II
 if [ ! -d "$EDK2_ROOT" ]; then
@@ -67,9 +68,11 @@ source "$EDK2_ROOT/edksetup.sh"
 # Build BaseTools
 echo ""
 echo "Building BaseTools ..."
-make -C "$EDK2_ROOT/BaseTools/Source/C" -j$(nproc) 2>/dev/null || \
-    python3 "$EDK2_ROOT/BaseTools/Setup.py" 2>/dev/null || \
-    echo "BaseTools setup skipped (may already be built)"
+if [ -x "$EDK2_ROOT/BaseTools/BinWrappers/PosixLike/build" ] || [ -f "$EDK2_ROOT/BaseTools/BinWrappers/PosixLike/build" ]; then
+    echo "[OK] BaseTools already available"
+else
+    make -C "$EDK2_ROOT/BaseTools/Source/C" -j"$(nproc)"
+fi
 
 echo ""
 echo "========================================"
