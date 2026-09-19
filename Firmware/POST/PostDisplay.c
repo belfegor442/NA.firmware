@@ -1406,15 +1406,45 @@ PostDisplayCompactSummary (
       continue;
     }
 
-    PostDisplayFormatDuration (Context->Stages[Index].DurationUs, DurationStr, sizeof (DurationStr));
-    Print (L"  %02X  %-14s  ",
-      Context->Stages[Index].PostCode,
-      PostGetStageName (Context->Stages[Index].Stage));
+    PostDisplayFormatDuration (
+      Context->Stages[Index].DurationUs,
+      DurationStr,
+      sizeof (DurationStr)
+      );
 
-    UiRenderColor (PostDisplayResultColor (Context->Stages[Index].Result));
-    Print (L"[%s]", PostDisplayResultLabel (Context->Stages[Index].Result));
-    UiRenderResetColor ();
-    Print (L" %10s\n", DurationStr);
+    if (mScreenCols >= 60) {
+      Print (L"  %02X  %-14s  ",
+        Context->Stages[Index].PostCode,
+        PostGetStageName (Context->Stages[Index].Stage));
+
+      UiRenderColor (PostDisplayResultColor (Context->Stages[Index].Result));
+      Print (L"[%s]", PostDisplayResultLabel (Context->Stages[Index].Result));
+      UiRenderResetColor ();
+      Print (L" %10s\\n", DurationStr);
+    } else {
+      INT32 NameLimit;
+      INT32 NameLen;
+      INT32 NameIndex;
+
+      NameLimit = mScreenCols - 16;
+      if (NameLimit < 1) {
+        NameLimit = 1;
+      }
+      NameLen = UiRenderStrLen (PostGetStageName (Context->Stages[Index].Stage));
+
+      Print (L"  %02X ", Context->Stages[Index].PostCode);
+      for (NameIndex = 0; NameIndex < NameLen && NameIndex < NameLimit; NameIndex++) {
+        Print (L"%c", PostGetStageName (Context->Stages[Index].Stage)[NameIndex]);
+      }
+      Print (L" ");
+      UiRenderColor (PostDisplayResultColor (Context->Stages[Index].Result));
+      Print (L"%s", PostDisplayResultLabel (Context->Stages[Index].Result));
+      UiRenderResetColor ();
+      if (mScreenCols >= 40) {
+        Print (L" %s", DurationStr);
+      }
+      Print (L"\\n");
+    }
   }
 
   Print (L"\n  RESULT  ");
