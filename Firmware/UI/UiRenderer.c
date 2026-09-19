@@ -1,6 +1,7 @@
 /** @file WS firmware UI renderer primitives. */
 #include <Uefi.h>
 #include <Library/UefiLib.h>
+#include <Library/UefiBootServicesTableLib.h>
 #include <Library/PrintLib.h>
 #include "UiRenderer.h"
 #include "UiTheme.h"
