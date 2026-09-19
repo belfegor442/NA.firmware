@@ -198,13 +198,3 @@ PostExecMemory (
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
-
-/**
-  Execute the PLATFORM stage.
-
-  Checks for SMBIOS and ACPI tables, extracts system information.
-
-  @param[out] Record  Stage record to fill.
-
-  @retval EFI_SUCCESS  Stage completed.
-**/
