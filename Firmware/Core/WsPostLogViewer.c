@@ -19,14 +19,10 @@
 #include <Guid/SmBios.h>
 
 #include "../POST/PostHistory.h"
+#include "../POST/PostStage.h"
 #include "../POST/WsPostManager.h"
 
 ///
-/// Number of POST stages in the execution table.
-/// Must match POST_STAGE_COUNT in WsPostManager.c.
-///
-#define WS_POST_STAGE_COUNT  11
-
 #define WS_LOG_VIEWER_TITLE  L"WS.firmware POST History Log"
 
 /**
@@ -261,7 +257,7 @@ WsPostLogViewerEntry (
   //
   // Summary of current system state.
   //
-  Print (L"  POST stages defined: %u\n", (UINT32)WS_POST_STAGE_COUNT);
+  Print (L"  POST stages defined: %u\n", (UINT32)PostStageCount);
   Print (L"  History slots used:  %u / %u\n", Count, WS_POST_HISTORY_MAX);
   Print (L"\n");
 
