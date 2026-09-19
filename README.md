@@ -35,7 +35,8 @@ WS.firmware/
 ├── Firmware/
 │   ├── WSFirmwarePkg.dec          # EDK II package declaration
 │   ├── Core/                      # Firmware core DXE driver
-│   └── POST/                      # POST initialization
+│   └── POST/                      # POST engine and diagnostics
+│       └── Stages/                # One executor module per POST stage
 ├── Platform/
 │   └── QEMU/                      # Platform DSC and FDF
 ├── Conf/
@@ -45,6 +46,38 @@ WS.firmware/
 └── Docs/                          # Documentation
 ```
 
+## POST Architecture
+
+The POST implementation is table-driven and modular. The manager owns execution order, context, statistics, and boot-policy input; each hardware check is isolated in its own stage module.
+
+```text
+Firmware/Core/WSFirmwareCore.c
+        │
+        ▼
+WsPostManager.c
+        │
+        ├── PostStageEntry.c
+        ├── PostStageFirmware.c
+        ├── PostStageCpu.c
+        ├── PostStageMemory.c
+        ├── PostStagePlatform.c
+        ├── PostStagePci.c
+        ├── PostStageStorage.c
+        ├── PostStageDisplay.c
+        ├── PostStageInput.c
+        ├── PostStageUsb.c
+        ├── PostStageNetwork.c
+        ├── PostStageBoot.c
+        └── PostStageComplete.c
+
+Shared services:
+  PostEvents.c       bounded event bus
+  PostLogger.c       leveled logging + optional memory buffer
+  PostHistory.c      persistent POST history
+  PostBootPolicy.c   diagnostic result → boot decision
+```
+
+The stage registry in `WsPostManager.c` is the single source of truth for stage order, POST codes, required/optional status, category, and executor function. Stage implementations must report real observations; unavailable hardware is not represented as a fabricated PASS.
 ## Requirements
 
 - Windows or Linux
