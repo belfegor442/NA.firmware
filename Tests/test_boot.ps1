@@ -55,7 +55,7 @@ Test-Check "Firmware image exists" {
 
 # Test 2: QEMU is available
 Test-Check "QEMU is available" {
-    $qemuPath = "C:\msys64\mingw64\bin\qemu-system-x86_64.exe"
+    if (Get-Command qemu-system-x86_64 -ErrorAction SilentlyContinue) { $qemuPath = (Get-Command qemu-system-x86_64).Source } else { if (Get-Command qemu-system-x86_64 -ErrorAction SilentlyContinue) { $qemuPath = (Get-Command qemu-system-x86_64).Source } else { $qemuPath = "C:\msys64\mingw64\bin\qemu-system-x86_64.exe" } }
     Test-Path $qemuPath
 }
 
