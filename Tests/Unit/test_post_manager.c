@@ -84,6 +84,15 @@ ResetContext (
 
 STATIC
 VOID
+TestRegistry_Integrity (
+  VOID
+  )
+{
+  TEST_ASSERT (PostValidateRegistry (), "Registry: stage table is internally consistent");
+}
+
+STATIC
+VOID
 TestLifecycle_DoubleInit (
   VOID
   )
@@ -917,6 +926,7 @@ PostManagerTestMain (
 {
   Print (L"\n=== WS.firmware POST Manager Unit Tests v1.0 ===\n\n");
 
+  TestRegistry_Integrity ();
   TestLifecycle_DoubleInit ();
   TestLifecycle_ResetAndReinit ();
   TestLifecycle_StageCount ();
