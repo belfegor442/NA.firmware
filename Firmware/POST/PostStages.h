@@ -13,7 +13,6 @@
 
 #include <Uefi.h>
 #include "WsPostManager.h"
-#include "PostDisplay.h"
 
 EFI_STATUS
 EFIAPI
