@@ -59,14 +59,15 @@ PostSmbiosGetString (
   IN  UINT8   *StringArea,
   IN  UINT8   StringNum,
   OUT CHAR16  *Buffer,
-  IN  UINTN   BufSize
+  IN  UINTN   BufSize,
+  IN  UINTN   StringAreaSize
   )
 {
   UINT8  *Current;
   UINT8  Num;
   UINTN  Len;
 
-  if (StringArea == NULL || StringNum == 0 || Buffer == NULL || BufSize == 0) {
+  if (StringArea == NULL || StringNum == 0 || Buffer == NULL || BufSize == 0 || StringAreaSize == 0) {
     return FALSE;
   }
 
@@ -74,24 +75,33 @@ PostSmbiosGetString (
   Num = 1;
 
   while (Num < StringNum) {
-    if (*Current == 0 && *(Current + 1) == 0) {
+    if ((UINTN)(Current - StringArea) >= StringAreaSize ||
+        StringAreaSize - (UINTN)(Current - StringArea) < 2) {
       return FALSE;
     }
-    while (*Current != 0) {
+    while ((UINTN)(Current - StringArea) < StringAreaSize && *Current != 0) {
       Current++;
+    }
+    if ((UINTN)(Current - StringArea) >= StringAreaSize) {
+      return FALSE;
     }
     Current++;
     Num++;
   }
 
-  if (*Current == 0 && *(Current + 1) == 0) {
+  if ((UINTN)(Current - StringArea) >= StringAreaSize || *Current == 0) {
     return FALSE;
   }
 
-  //
   // Bounded ASCII to Unicode conversion.
-  //
-  Len = AsciiStrLen ((CONST CHAR8 *)Current);
+  Len = 0;
+  while (Len < StringAreaSize - (UINTN)(Current - StringArea) &&
+         Current[Len] != 0) {
+    Len++;
+  }
+  if (Len == StringAreaSize - (UINTN)(Current - StringArea)) {
+    return FALSE;
+  }
   if (Len >= BufSize) {
     Len = BufSize - 1;
   }
@@ -714,13 +724,13 @@ PostExecPlatform (
           case 0: {
             SMBIOS_TABLE_TYPE0 *Bios = (SMBIOS_TABLE_TYPE0 *)Hdr;
             PostDisplayDetailInt (L"BIOS Size", (Bios->BiosSize + 1) * 64);
-            if (PostSmbiosGetString (StrPtr, Bios->Vendor, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Bios->Vendor, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"BIOS Vendor", Buf);
             }
-            if (PostSmbiosGetString (StrPtr, Bios->BiosVersion, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Bios->BiosVersion, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"BIOS Version", Buf);
             }
-            if (PostSmbiosGetString (StrPtr, Bios->BiosReleaseDate, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Bios->BiosReleaseDate, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"BIOS Release", Buf);
             }
             FoundBios = TRUE;
@@ -729,16 +739,16 @@ PostExecPlatform (
 
           case 1: {
             SMBIOS_TABLE_TYPE1 *Sys = (SMBIOS_TABLE_TYPE1 *)Hdr;
-            if (PostSmbiosGetString (StrPtr, Sys->Manufacturer, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Sys->Manufacturer, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"Manufacturer", Buf);
             }
-            if (PostSmbiosGetString (StrPtr, Sys->ProductName, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Sys->ProductName, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"Product Name", Buf);
             }
-            if (PostSmbiosGetString (StrPtr, Sys->Version, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Sys->Version, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"System Version", Buf);
             }
-            if (PostSmbiosGetString (StrPtr, Sys->SerialNumber, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Sys->SerialNumber, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"Serial Number", Buf);
             }
             //
@@ -761,10 +771,10 @@ PostExecPlatform (
 
           case 2: {
             SMBIOS_TABLE_TYPE2 *Board = (SMBIOS_TABLE_TYPE2 *)Hdr;
-            if (PostSmbiosGetString (StrPtr, Board->Manufacturer, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Board->Manufacturer, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"Board Manufacturer", Buf);
             }
-            if (PostSmbiosGetString (StrPtr, Board->ProductName, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Board->ProductName, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"Board Product", Buf);
             }
             break;
@@ -772,7 +782,7 @@ PostExecPlatform (
 
           case 4: {
             SMBIOS_TABLE_TYPE4 *Proc = (SMBIOS_TABLE_TYPE4 *)Hdr;
-            if (PostSmbiosGetString (StrPtr, Proc->ProcessorVersion, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Proc->ProcessorVersion, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"SMBIOS CPU", Buf);
             }
             if (Proc->CurrentSpeed > 0) {
@@ -794,7 +804,7 @@ PostExecPlatform (
                 PostDisplayDetail (L"Memory Slot", Buf);
               }
             }
-            if (PostSmbiosGetString (StrPtr, Mem->DeviceLocator, Buf, ARRAY_SIZE (Buf))) {
+            if (PostSmbiosGetString (StrPtr, Mem->DeviceLocator, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"Memory Locator", Buf);
             }
             break;
