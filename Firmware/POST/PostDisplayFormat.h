@@ -2,7 +2,8 @@
 #ifndef WS_POST_DISPLAY_FORMAT_H_
 #define WS_POST_DISPLAY_FORMAT_H_
 #include <Uefi.h>
-#include "WsPostManager.h"
+#include "PostStage.h"
+#include "PostResult.h"
 #define WS_COLOR_PASS     EFI_TEXT_ATTR (EFI_LIGHTGREEN, EFI_BLACK)
 #define WS_COLOR_WARN     EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK)
 #define WS_COLOR_ERROR    EFI_TEXT_ATTR (EFI_LIGHTRED, EFI_BLACK)
