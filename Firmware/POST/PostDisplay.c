@@ -708,7 +708,10 @@ PostDisplayDrawHwStatusDots (
   INT32 I;
   INT32 Row;
   INT32 DotCol;
-  UINT8 StageIndices[] = { 0, 2, 3, 5, 8, 6, 10 };
+  POST_STAGE StageIds[] = {
+    PostStageEntry, PostStageCpu, PostStageMemory, PostStagePci,
+    PostStageInput, PostStageStorage, PostStageNetwork
+  };
 
   DotCol = mRightColStart + 14;
 
@@ -724,9 +727,21 @@ PostDisplayDrawHwStatusDots (
     UiRenderResetColor ();
     Print (L"%-8s", Names[I]);
 
-    if (Context != NULL && StageIndices[I] < Context->StageCount) {
-      UiRenderSetCursor (DotCol, Row);
-      switch (Context->Stages[StageIndices[I]].Result) {
+    if (Context != NULL) {
+      UINTN StageIndex;
+      BOOLEAN Found;
+
+      Found = FALSE;
+      for (StageIndex = 0; StageIndex < Context->StageCount; StageIndex++) {
+        if (Context->Stages[StageIndex].Stage == StageIds[I]) {
+          Found = TRUE;
+          break;
+        }
+      }
+
+      if (Found) {
+        UiRenderSetCursor (DotCol, Row);
+        switch (Context->Stages[StageIndex].Result) {
         case PostResultPass:
           UiRenderColor (WS_COLOR_PASS);
           Print (L"*");
