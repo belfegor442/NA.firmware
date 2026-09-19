@@ -110,7 +110,7 @@ PostDiagnosticSelectMode (
   Status = gBS->WaitForEvent (2, Events, &EventIndex);
   if (!EFI_ERROR (Status) && EventIndex == 0) {
     ZeroMem (&Key, sizeof (Key));
-    if (!EFI_ERROR (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key))) {
+    if (!EFI_ERROR (UiInputReadKey (&Key))) {
       switch (Key.UnicodeChar) {
         case L'd':
         case L'D':
