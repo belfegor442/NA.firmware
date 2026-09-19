@@ -281,6 +281,7 @@ PostExecCpu (
   UINT32  Model;
   UINT32  Stepping;
   UINT32  MaxLeaf;
+  UINT32  MaxExtendedLeaf;
   UINT32  LogicalCpus;
   UINT32  BrandIndex;
   BOOLEAN HasLongMode;
@@ -303,6 +304,10 @@ PostExecCpu (
   // CPUID leaf 0: Vendor string
   //
   AsmCpuid (0, &MaxLeaf, &Ebx, &Ecx, &Edx);
+  MaxExtendedLeaf = 0;
+  if (MaxLeaf >= 0x80000000) {
+    AsmCpuid (0x80000000, &MaxExtendedLeaf, NULL, NULL, NULL);
+  }
   CopyMem (&Vendor[0], &Ebx, 4);
   CopyMem (&Vendor[4], &Edx, 4);
   CopyMem (&Vendor[8], &Ecx, 4);
@@ -315,7 +320,7 @@ PostExecCpu (
   // CPUID leaf 0x80000002-0x80000004: Brand string (if supported)
   //
   ZeroMem (Brand, sizeof (Brand));
-  if (MaxLeaf >= 0x80000004) {
+  if (MaxExtendedLeaf >= 0x80000004) {
     AsmCpuid (0x80000002, (UINT32 *)&Brand[0],  (UINT32 *)&Brand[4],  (UINT32 *)&Brand[8],  (UINT32 *)&Brand[12]);
     AsmCpuid (0x80000003, (UINT32 *)&Brand[16], (UINT32 *)&Brand[20], (UINT32 *)&Brand[24], (UINT32 *)&Brand[28]);
     AsmCpuid (0x80000004, (UINT32 *)&Brand[32], (UINT32 *)&Brand[36], (UINT32 *)&Brand[40], (UINT32 *)&Brand[44]);
@@ -373,7 +378,7 @@ PostExecCpu (
   HasSse41  = (Ecx >> 19) & 1;
   HasSse42  = (Ecx >> 20) & 1;
   HasAvx    = (Ecx >> 28) & 1;
-  HasNx     = (Edx >> 11) & 1;
+  HasNx     = FALSE;
 
   PostDisplayDetail (L"APIC",         HasApic   ? L"YES" : L"NO");
   PostDisplayDetail (L"SSE",          HasSse    ? L"YES" : L"NO");
@@ -386,12 +391,14 @@ PostExecCpu (
   PostDisplayDetail (L"NX (Execute Disable)", HasNx ? L"YES" : L"NO");
 
   //
-  // CPUID leaf 0x80000001: Long mode support
+  // CPUID extended leaf 0x80000001: NX and long-mode support.
   //
   HasLongMode = FALSE;
-  if (MaxLeaf >= 0x80000001) {
-    AsmCpuid (0x80000001, NULL, NULL, NULL, &Edx);
+  if (MaxExtendedLeaf >= 0x80000001) {
+    AsmCpuid (0x80000001, NULL, NULL, NULL, &Ecx, &Edx);
+    HasNx       = (Edx >> 20) & 1;
     HasLongMode = (Edx >> 29) & 1;
+    PostDisplayDetail (L"NX (Execute Disable)", HasNx ? L"YES" : L"NO");
     PostDisplayDetail (L"Long Mode (64-bit)", HasLongMode ? L"YES" : L"NO");
   }
 
@@ -483,7 +490,17 @@ PostExecMemory (
   Status   = gBS->GetMemoryMap (&MapSize, Map, &MapKey, &DescriptorSize, &DescriptorVersion);
 
   if (Status == EFI_BUFFER_TOO_SMALL) {
-    MapSize += EFI_SIZE_TO_PAGES (DescriptorSize) * DescriptorSize + 16;
+    // Leave room for descriptors added between the size query and the
+    // second GetMemoryMap call. Two descriptor-sized slots are sufficient
+    // for the normal growth case and avoid the previous unit-mixing bug.
+    if (DescriptorSize == 0 || MapSize > MAX_UINTN - (2 * DescriptorSize)) {
+      Record->Stage      = PostStageMemory;
+      Record->Result     = PostResultError;
+      Record->StatusCode = EFI_OUT_OF_RESOURCES;
+      Record->DurationUs = PostGetTimeUs () - StartUs;
+      return EFI_SUCCESS;
+    }
+    MapSize += 2 * DescriptorSize;
     Status = gBS->AllocatePool (EfiBootServicesData, MapSize, (VOID **)&Map);
     if (EFI_ERROR (Status)) {
       PostDisplayDetail (L"Memory Map", L"ALLOC FAILED");
