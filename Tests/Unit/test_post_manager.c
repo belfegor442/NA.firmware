@@ -472,6 +472,31 @@ TestIntegrity_NoFalsePass (
 
 STATIC
 VOID
+TestBootPolicy_RequiredCounts (
+  VOID
+  )
+{
+  WS_POST_MANAGER_CONTEXT Ctx;
+  WS_POST_BOOT_POLICY    Policy;
+
+  ZeroMem (&Ctx, sizeof (Ctx));
+  Ctx.StageCount = 3;
+  Ctx.Stages[0].Required = TRUE;
+  Ctx.Stages[0].Result   = PostResultPass;
+  Ctx.Stages[1].Required = TRUE;
+  Ctx.Stages[1].Result   = PostResultError;
+  Ctx.Stages[2].Required = FALSE;
+  Ctx.Stages[2].Result   = PostResultPass;
+  Ctx.OverallResult = PostResultError;
+  Ctx.RequiredStageFailed = TRUE;
+
+  PostBootPolicyEvaluate (&Ctx, &Policy);
+  TEST_ASSERT (Policy.RequiredTotal == 2, "BootPolicy: RequiredTotal counts required stages");
+  TEST_ASSERT (Policy.RequiredPassed == 1, "BootPolicy: RequiredPassed counts PASS stages");
+}
+
+STATIC
+VOID
 TestBootPolicy_AllResults (
   VOID
   )
@@ -632,6 +657,19 @@ TestMode_All (
     StrCmp (PostGetModeName ((WS_POST_MODE)0xFF), L"UNKNOWN") == 0,
     "Mode: Invalid = UNKNOWN"
     );
+}
+
+STATIC
+VOID
+TestMode_InvalidMode (
+  VOID
+  )
+{
+  EFI_STATUS Status;
+
+  ResetContext ();
+  Status = WsPostManagerInitializeMode ((WS_POST_MODE)0xFF);
+  TEST_ASSERT (Status == EFI_INVALID_PARAMETER, "Mode: invalid mode rejected");
 }
 
 STATIC
@@ -898,12 +936,14 @@ PostManagerTestMain (
 
   TestBootPolicy_AllResults ();
   TestBootPolicy_Null ();
+  TestBootPolicy_RequiredCounts ();
 
   TestStageExecutors ();
 
   TestTiming_Recorded ();
 
   TestMode_All ();
+  TestMode_InvalidMode ();
   TestMode_InitializeMode ();
 
   TestCategory_All ();
