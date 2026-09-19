@@ -1,7 +1,7 @@
 /** @file Shared firmware UI input helpers. */
 #include <Uefi.h>
 #include <Library/UefiBootServicesTableLib.h>
-#include "../UI/UiInput.h"
+#include "UiInput.h"
 
 EFI_STATUS
 EFIAPI
