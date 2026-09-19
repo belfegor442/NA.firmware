@@ -249,66 +249,103 @@ PostDisplayDrawHeader (
   )
 {
   CHAR16 BadgeStr[16];
+  CHAR16 ModeStr[16];
 
   UnicodeSPrint (BadgeStr, sizeof (BadgeStr), L"POST 0x%02X", mCurrentPostCode);
+  PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
 
-  UiRenderSetCursor (0, 0);
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L" w ");
-  UiRenderColor (WS_COLOR_BRIGHT);
-  Print (L"WS.firmware");
-  UiRenderResetColor ();
-
-  UiRenderSetCursor (20, 0);
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L"WS.FIRMWARE POST ENVIRONMENT");
-  UiRenderResetColor ();
+  UiRenderClearRow (0);
+  UiRenderClearRow (1);
 
   if (mScreenCols >= 60) {
-    UiRenderSetCursor (mScreenCols - 45, 0);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"v%d.%d.%d | %a",
-      WS_POST_MANAGER_VERSION_MAJOR,
-      WS_POST_MANAGER_VERSION_MINOR,
-      0,
-      WS_FIRMWARE_PLATFORM);
+    UiRenderSetCursor (0, 0);
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L" w ");
+    UiRenderColor (WS_COLOR_BRIGHT);
+    Print (L"WS.firmware");
     UiRenderResetColor ();
-  }
 
-  if (mScreenCols >= 16) {
-    UiRenderSetCursor (mScreenCols - 14, 0);
-    UiRenderColor (WS_COLOR_BADGE);
-    Print (L" %s ", BadgeStr);
+    UiRenderSetCursor (20, 0);
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L"WS.FIRMWARE POST ENVIRONMENT");
     UiRenderResetColor ();
-  }
 
-  UiRenderSetCursor (0, 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"BOOT MODE: ");
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L"%s", PostDisplayModeTag (mPostDisplayMode));
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"   |   BUILD: %d.%d.%d   |   PLATFORM: %a",
-    WS_POST_MANAGER_VERSION_MAJOR,
-    WS_POST_MANAGER_VERSION_MINOR,
-    0,
-    WS_FIRMWARE_PLATFORM);
-
-  {
-    CHAR16 ElapsedStr[16];
-    PostDisplayFormatElapsed (PostGetTimeUs (), ElapsedStr, sizeof (ElapsedStr));
-    if (mScreenCols >= 16) {
-      UiRenderSetCursor (mScreenCols - 16, 1);
-      UiRenderColor (WS_COLOR_CYAN);
-      Print (L"%s", ElapsedStr);
+    if (mScreenCols >= 50) {
+      UiRenderSetCursor (mScreenCols - 10, 0);
+      UiRenderColor (WS_COLOR_BADGE);
+      Print (L"0x%02X", mCurrentPostCode);
       UiRenderResetColor ();
     }
+
+    UiRenderSetCursor (0, 1);
+    UiRenderColor (WS_COLOR_DIM);
+    Print (L"BOOT MODE: ");
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L"%s", ModeStr);
+    UiRenderResetColor ();
+
+    if (mScreenCols >= 72) {
+      UiRenderColor (WS_COLOR_DIM);
+      Print (L"   |   BUILD: %d.%d.%d   |   PLATFORM: %a",
+        WS_POST_MANAGER_VERSION_MAJOR,
+        WS_POST_MANAGER_VERSION_MINOR,
+        0,
+        WS_FIRMWARE_PLATFORM);
+      UiRenderResetColor ();
+
+      {
+        CHAR16 ElapsedStr[16];
+        PostDisplayFormatElapsed (PostGetTimeUs (), ElapsedStr, sizeof (ElapsedStr));
+        UiRenderSetCursor (mScreenCols - 12, 1);
+        UiRenderColor (WS_COLOR_CYAN);
+        Print (L"%s", ElapsedStr);
+        UiRenderResetColor ();
+      }
+    } else {
+      UiRenderColor (WS_COLOR_DIM);
+      Print (L" | %d.%d.%d | %a",
+        WS_POST_MANAGER_VERSION_MAJOR,
+        WS_POST_MANAGER_VERSION_MINOR,
+        0,
+        WS_FIRMWARE_PLATFORM);
+      UiRenderResetColor ();
+    }
+  } else if (mScreenCols >= 32) {
+    UiRenderSetCursor (0, 0);
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L"WS.firmware");
+    UiRenderResetColor ();
+    UiRenderSetCursor (mScreenCols - 10, 0);
+    UiRenderColor (WS_COLOR_BADGE);
+    Print (L"0x%02X", mCurrentPostCode);
+    UiRenderResetColor ();
+
+    UiRenderSetCursor (0, 1);
+    UiRenderColor (WS_COLOR_DIM);
+    Print (L"POST %s | %d.%d.%d",
+      ModeStr,
+      WS_POST_MANAGER_VERSION_MAJOR,
+      WS_POST_MANAGER_VERSION_MINOR,
+      0);
+    UiRenderResetColor ();
+  } else {
+    UiRenderSetCursor (0, 0);
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L"POST");
+    UiRenderResetColor ();
+    if (mScreenCols >= 10) {
+      UiRenderSetCursor (5, 0);
+      Print (L"%02X", mCurrentPostCode);
+    }
+
+    UiRenderSetCursor (0, 1);
+    UiRenderColor (WS_COLOR_CYAN);
+    Print (L"%s", ModeStr);
+    UiRenderResetColor ();
   }
 
   UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
 }
-
 STATIC
 VOID
 PostDisplayDrawVerticalDividers (
