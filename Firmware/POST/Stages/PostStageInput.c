@@ -21,6 +21,7 @@
 #include <Guid/GlobalVariable.h>
 #include <Guid/Acpi.h>
 #include "WsPostManager.h"
+#include "PostDisplay.h"
 #include "PostStages.h"
 #include "PostStagesCommon.h"
 
