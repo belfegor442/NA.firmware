@@ -958,9 +958,7 @@ PostDisplayLiveFrame (
 
   PostDisplayInitLayout ();
 
-  if (gST != NULL && gST->ConOut != NULL) {
-    gST->ConOut->ClearScreen (gST->ConOut);
-  }
+  UiRenderClearScreen ();
 
   mPostDisplayCurrentStageRow = -1;
   mPostDisplayLive = TRUE;
@@ -1243,10 +1241,7 @@ PostDisplaySummary (
     return;
   }
 
-  if (mPostDisplayLive && gST != NULL && gST->ConOut != NULL) {
-    gST->ConOut->ClearScreen (gST->ConOut);
-    mPostDisplayLive = FALSE;
-  }
+  if (mPostDisplayLive) {\n    UiRenderClearScreen ();\n    mPostDisplayLive = FALSE;\n  }
 
   UiRenderSetCursor (0, 0);
   UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
@@ -1613,9 +1608,7 @@ PostDisplayErrorScreen (
 {
   INT32 Row;
 
-  if (gST != NULL && gST->ConOut != NULL) {
-    gST->ConOut->ClearScreen (gST->ConOut);
-  }
+  UiRenderClearScreen ();
 
   UiRenderSetCursor (0, 0);
   UiRenderColor (WS_COLOR_ERROR);
