@@ -822,8 +822,8 @@ PostDisplayDrawModeFrame (
   )
 {
   INT32 I;
-  CONST CHAR16 *Modes[] = { L"NORMAL", L"DIAGNOSTIC", L"BURN-IN", L"RECOVERY" };
-  WS_POST_MODE ModeIds[] = { PostModeNormal, PostModeDiagnostic, PostModeQuick, PostModeExtended };
+  CONST CHAR16 *Modes[] = { L"QUICK", L"NORMAL", L"EXTENDED", L"DIAGNOSTIC" };
+  WS_POST_MODE ModeIds[] = { PostModeQuick, PostModeNormal, PostModeExtended, PostModeDiagnostic };
   INT32 Row;
 
   UiRenderDrawBoxTitle (mModeTitleRow, mRightColStart, mScreenCols - 1, L"MODE");
@@ -872,9 +872,7 @@ PostDisplayDrawQuickInfoFrame (
   UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
   UiRenderSetCursor (Col, Row);
   UiRenderColor (WS_COLOR_DIM);
-  Print (L"BOOT DEV    ");
-  UiRenderResetColor ();
-  Print (L"--");
+  Print (L"BOOT DEV    N/A");
 
   Row++;
   UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
