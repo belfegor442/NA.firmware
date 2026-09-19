@@ -533,6 +533,7 @@ WsPostManagerInitializeMode (
   mPostContext.OverallResult = PostResultPass;
   mPostContext.Mode          = Mode;
   PostDisplaySetMode (Mode);
+  PostManagerEmitEvent (PostEventModeChanged, PostStageEntry, PostResultPass, WS_POST_CODE_ENTRY, PostGetModeName (Mode));
 
   //
   // Initialize logger.
