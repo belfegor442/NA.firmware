@@ -173,6 +173,6 @@ PostDisplayFormatPercent (
     return;
   }
 
-  Percent = (Current >= Total) ? 100 : ((Current * 100) / Total);
+  Percent = (Current >= Total) ? 100 : (Current > DivU64x64 (MAX_UINT64, 100, NULL) ? 99 : ((Current * 100) / Total));
   UnicodeSPrint (Buf, BufSize, L"%lu%%", Percent);
 }
