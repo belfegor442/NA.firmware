@@ -672,6 +672,37 @@ PostDisplayNoiseRender (
 /* Right column panel renderers */
 
 STATIC
+BOOLEAN
+PostDisplayGetStageResult (
+  IN WS_POST_MANAGER_CONTEXT *Context,
+  IN WS_POST_STAGE            Stage,
+  OUT WS_POST_RESULT          *Result
+  )
+{
+  UINTN Index;
+
+  if (Result == NULL) {
+    return FALSE;
+  }
+
+  if (Context != NULL) {
+    for (Index = 0; Index < Context->StageCount; Index++) {
+      if (Context->Stages[Index].Stage == Stage) {
+        *Result = Context->Stages[Index].Result;
+        return TRUE;
+      }
+    }
+  }
+
+  if ((UINTN)Stage < PostStageCount && mPostDisplayStageKnown[Stage]) {
+    *Result = mPostDisplayStageResults[Stage];
+    return TRUE;
+  }
+
+  return FALSE;
+}
+
+STATIC
 VOID
 PostDisplayDrawHwStatusFrame (
   VOID
@@ -687,27 +718,25 @@ PostDisplayDrawHwStatusDots (
   )
 {
   CONST CHAR16 *Names[] = { L"SYS", L"CPU", L"MEM", L"PCI", L"IO", L"STORAGE", L"NET" };
-  WS_POST_MANAGER_CONTEXT CurrentContext;
-  INT32 I;
-  INT32 Row;
-  INT32 DotCol;
   WS_POST_STAGE StageIds[] = {
     PostStageEntry, PostStageCpu, PostStageMemory, PostStagePci,
     PostStageInput, PostStageStorage, PostStageNetwork
   };
+  INT32 I;
+  INT32 Row;
+  INT32 DotCol;
 
   DotCol = mRightColStart + 14;
 
-  if (Context == NULL &&
-      !EFI_ERROR (WsPostManagerGetContext (&CurrentContext))) {
-    Context = &CurrentContext;
-  }
-
   for (I = 0; I < 7; I++) {
+    WS_POST_RESULT StageResult;
+    BOOLEAN Found;
+
     Row = mHwStatusFirstRow + I;
     if (Row >= mSysInfoFirstRow) {
       break;
     }
+
     UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
     UiRenderSetCursor (mRightColStart + 1, Row);
     UiRenderColor (WS_COLOR_DIM);
@@ -715,21 +744,14 @@ PostDisplayDrawHwStatusDots (
     UiRenderResetColor ();
     Print (L"%-8s", Names[I]);
 
-    if (Context != NULL) {
-      UINTN StageIndex;
-      BOOLEAN Found;
+    Found = PostDisplayGetStageResult (Context, StageIds[I], &StageResult);
+    UiRenderSetCursor (DotCol, Row);
 
-      Found = FALSE;
-      for (StageIndex = 0; StageIndex < Context->StageCount; StageIndex++) {
-        if (Context->Stages[StageIndex].Stage == StageIds[I]) {
-          Found = TRUE;
-          break;
-        }
-      }
-
-      if (Found) {
-        UiRenderSetCursor (DotCol, Row);
-        switch (Context->Stages[StageIndex].Result) {
+    if (!Found) {
+      UiRenderColor (WS_COLOR_DIM);
+      Print (L".");
+    } else {
+      switch (StageResult) {
         case PostResultPass:
           UiRenderColor (WS_COLOR_PASS);
           Print (L"*");
@@ -743,25 +765,15 @@ PostDisplayDrawHwStatusDots (
           Print (L"*");
           break;
         default:
-          if (Found && mPostDisplayLive) {
-            UiRenderColor (WS_COLOR_CYAN);
-            Print (L"*");
-          } else {
-            UiRenderColor (WS_COLOR_DIM);
-            Print (L".");
-          }
+          UiRenderColor (WS_COLOR_DIM);
+          Print (L".");
           break;
       }
-    } else {
-      UiRenderSetCursor (DotCol, Row);
-      UiRenderColor (WS_COLOR_DIM);
-      Print (L".");
     }
+
     UiRenderResetColor ();
   }
-  }
 }
-
 STATIC
 VOID
 PostDisplayDrawSysInfo (
