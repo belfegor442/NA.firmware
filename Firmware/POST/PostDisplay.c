@@ -766,53 +766,62 @@ PostDisplayDrawSysInfo (
   VOID
   )
 {
+  CONST CHAR16 *Labels[] = {
+    L"CPU",
+    L"MEMORY",
+    L"STORAGE",
+    L"DISPLAY",
+    L"NETWORK"
+  };
+  WS_POST_STAGE Stages[] = {
+    PostStageCpu,
+    PostStageMemory,
+    PostStageStorage,
+    PostStageDisplay,
+    PostStageNetwork
+  };
+  WS_POST_MANAGER_CONTEXT Context;
   INT32 Row;
+  UINTN I;
 
-  Row = mSysInfoFirstRow;
+  ZeroMem (&Context, sizeof (Context));
+  (VOID)WsPostManagerGetContext (&Context);
+
+  for (I = 0; I < 5; I++) {
+    UINTN StageIndex;
+    BOOLEAN Found;
+
+    Row = mSysInfoFirstRow + (INT32)I;
+    UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
+    UiRenderSetCursor (mRightColStart + 1, Row);
+    UiRenderColor (WS_COLOR_DIM);
+    Print (L"%-9s", Labels[I]);
+    UiRenderResetColor ();
+
+    Found = FALSE;
+    for (StageIndex = 0; StageIndex < Context.StageCount; StageIndex++) {
+      if (Context.Stages[StageIndex].Stage == Stages[I]) {
+        Found = TRUE;
+        break;
+      }
+    }
+
+    if (Found) {
+      UiRenderColor (PostDisplayResultColor (Context.Stages[StageIndex].Result));
+      Print (L"%s", PostDisplayResultLabel (Context.Stages[StageIndex].Result));
+      UiRenderResetColor ();
+    } else {
+      UiRenderColor (WS_COLOR_DIM);
+      Print (L"N/A");
+      UiRenderResetColor ();
+    }
+  }
+
+  Row = mSysInfoFirstRow + 5;
   UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
   UiRenderSetCursor (mRightColStart + 1, Row);
   UiRenderColor (WS_COLOR_DIM);
-  Print (L"CPU        ");
-  UiRenderResetColor ();
-  Print (L"N/A (see CPU POST)");
-
-  Row++;
-  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  UiRenderSetCursor (mRightColStart + 1, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"MEMORY     ");
-  UiRenderResetColor ();
-  Print (L"N/A (see MEMORY POST)");
-
-  Row++;
-  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  UiRenderSetCursor (mRightColStart + 1, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"STORAGE    ");
-  UiRenderResetColor ();
-  Print (L"N/A (see STORAGE POST)");
-
-  Row++;
-  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  UiRenderSetCursor (mRightColStart + 1, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"DISPLAY    ");
-  UiRenderResetColor ();
-  Print (L"N/A (see DISPLAY POST)");
-
-  Row++;
-  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  UiRenderSetCursor (mRightColStart + 1, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"NETWORK    ");
-  UiRenderResetColor ();
-  Print (L"N/A (see NETWORK POST)");
-
-  Row++;
-  UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-  UiRenderSetCursor (mRightColStart + 1, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"POST API   ");
+  Print (L"POST API  ");
   UiRenderResetColor ();
   Print (L"%d.%d.%d",
     WS_POST_MANAGER_VERSION_MAJOR,
@@ -823,11 +832,9 @@ PostDisplayDrawSysInfo (
   UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
   UiRenderSetCursor (mRightColStart + 1, Row);
   UiRenderColor (WS_COLOR_DIM);
-  Print (L"BUILD      ");
+  Print (L"BUILD     N/A");
   UiRenderResetColor ();
-  Print (L"N/A");
 }
-
 STATIC
 VOID
 PostDisplayDrawMetricsFrame (
