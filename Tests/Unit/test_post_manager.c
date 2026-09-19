@@ -42,6 +42,7 @@ void __chkstk(void) { }
 #include "../../Firmware/POST/Stages/PostStageNetwork.c"
 #include "../../Firmware/POST/Stages/PostStageBoot.c"
 #include "../../Firmware/POST/Stages/PostStageComplete.c"
+#include "../../Firmware/POST/PostDisplayFormat.c"
 #include "../../Firmware/POST/PostDisplay.c"
 #include "../../Firmware/POST/PostBootPolicy.c"
 #include "../../Firmware/POST/PostHistory.c"
