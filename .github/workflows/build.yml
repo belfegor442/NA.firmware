@@ -21,7 +21,7 @@ jobs:
           sudo apt-get install -y build-essential nasm python3 uuid-dev libssl-dev iasl qemu-system-x86 git
 
       - name: Setup EDK II
-        run: ./Scripts/setup.sh
+        run: bash ./Scripts/setup.sh
 
       - name: Build WS.firmware
-        run: ./Scripts/build.sh DEBUG
+        run: bash ./Scripts/build.sh DEBUG
