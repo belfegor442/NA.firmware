@@ -203,13 +203,3 @@ PostExecPci (
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
-
-/**
-  Execute the STORAGE stage.
-
-  Detects block I/O devices with media information.
-
-  @param[out] Record  Stage record to fill.
-
-  @retval EFI_SUCCESS  Stage completed.
-**/
