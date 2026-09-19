@@ -46,7 +46,7 @@ PostExecCpu (
   UINT32  MaxLeaf;
   UINT32  MaxExtendedLeaf;
   UINT32  LogicalCpus;
-  UINT32  BrandIndex;
+  UINT32  InitialApicId;
   BOOLEAN HasLongMode;
   BOOLEAN HasNx;
   BOOLEAN HasSse;
@@ -120,12 +120,10 @@ PostExecCpu (
   PostDisplayDetailInt (L"Logical CPUs", LogicalCpus);
 
   //
-  // Brand index from EAX[31:24] (leaf 1)
+  // Initial APIC ID from EBX[31:24] (leaf 1).
   //
-  BrandIndex = (Eax >> 24) & 0xFF;
-  if (BrandIndex > 0) {
-    PostDisplayDetailInt (L"Brand Index", BrandIndex);
-  }
+  InitialApicId = (Ebx >> 24) & 0xFF;
+  PostDisplayDetailInt (L"Initial APIC ID", InitialApicId);
 
   //
   // Feature detection from ECX and EDX of leaf 1.
