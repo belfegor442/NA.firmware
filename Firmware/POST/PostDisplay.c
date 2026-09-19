@@ -287,6 +287,9 @@ PostDisplayDrawBoxTitle (
   }
 
   TitleLen = PostDisplayStrLen (Title);
+  if (TitleLen > EndCol - StartCol - 4) {
+    TitleLen = EndCol - StartCol - 4;
+  }
 
   PostDisplayColor (WS_COLOR_DIM);
   Print (L"+");
