@@ -112,10 +112,15 @@ PostExecMemory (
   BspPages        = 0;
   DescriptorCount = 0;
 
-  if (Map != NULL && DescriptorSize >= sizeof (EFI_MEMORY_DESCRIPTOR)) {
+  if (Map != NULL && DescriptorSize >= sizeof (EFI_MEMORY_DESCRIPTOR) &&
+      (MapSize % DescriptorSize) == 0) {
     for (Index = 0; Index < (MapSize / DescriptorSize); Index++) {
       EFI_MEMORY_DESCRIPTOR *Desc = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + (Index * DescriptorSize));
-      TotalPages += Desc->NumberOfPages;
+      if (Desc->NumberOfPages > (MAX_UINTN - TotalPages)) {
+        Status = EFI_COMPROMISED_DATA;
+        break;
+      }
+      TotalPages += (UINTN)Desc->NumberOfPages;
       DescriptorCount++;
 
       switch (Desc->Type) {
@@ -153,6 +158,17 @@ PostExecMemory (
           break;
       }
     }
+  }
+
+  if (EFI_ERROR (Status)) {
+    if (Map != NULL) {
+      gBS->FreePool (Map);
+    }
+    Record->Stage      = PostStageMemory;
+    Record->Result     = PostResultError;
+    Record->StatusCode = Status;
+    Record->DurationUs = PostGetTimeUs () - StartUs;
+    return EFI_SUCCESS;
   }
 
   PostDisplayDetailInt (L"Total Memory (MB)", TotalPages * EFI_PAGE_SIZE / 1024 / 1024);
