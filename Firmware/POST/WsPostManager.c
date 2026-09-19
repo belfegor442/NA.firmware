@@ -551,11 +551,26 @@ WsPostManagerInitializeMode (
     Record.Required   = Desc->Required;
     Record.Category   = Desc->Category;
 
-    Status = Desc->Execute (&Record);
-    if (EFI_ERROR (Status)) {
-      Record.Stage      = Desc->Stage;
-      Record.Result     = PostResultError;
-      Record.StatusCode = Status;
+    //
+    // QUICK mode executes only required stages. Optional hardware probes are
+    // explicitly recorded as SKIPPED rather than silently omitted.
+    //
+    if (Mode == PostModeQuick && !Desc->Required) {
+      Record.Result     = PostResultSkipped;
+      Record.StatusCode = EFI_SUCCESS;
+      CopyMem (
+        Record.Detail,
+        L"Skipped in QUICK mode",
+        sizeof (L"Skipped in QUICK mode")
+        );
+      Status = EFI_SUCCESS;
+    } else {
+      Status = Desc->Execute (&Record);
+      if (EFI_ERROR (Status)) {
+        Record.Stage      = Desc->Stage;
+        Record.Result     = PostResultError;
+        Record.StatusCode = Status;
+      }
     }
 
     //
@@ -601,6 +616,16 @@ WsPostManagerInitializeMode (
 
   mPostContext.TotalDurationUs = PostGetTimeUs () - PostStartUs;
   mPostContext.Stats.TotalDurationUs = mPostContext.TotalDurationUs;
+
+  //
+  // QUICK mode intentionally omits optional probes. Do not let those
+  // expected SKIPPED results turn an otherwise healthy quick POST into a
+  // misleading non-PASS overall result.
+  //
+  if (Mode == PostModeQuick && !mPostContext.RequiredStageFailed) {
+    mPostContext.OverallResult = PostResultPass;
+  }
+
   mPostContext.Initialized     = TRUE;
 
   //
