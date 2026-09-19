@@ -1,4 +1,5 @@
 #include "UiRenderer.h"
+#include "../UI/UiTheme.h"
 ﻿/** @file
  *  POST Display Implementation - WS.firmware Two-Column Industrial Layout
  *
@@ -20,24 +21,6 @@
 #include "PostDiagnosticTypes.h"
 #include "PostDisplayFormat.h"
 #include "PostDisplayEvents.h"
-
-/* ===========================================================================
- *  COLOR PALETTE
- * =========================================================================== */
-
-#define WS_COLOR_NORMAL   EFI_TEXT_ATTR (EFI_LIGHTGRAY,  EFI_BLACK)
-#define WS_COLOR_HEADER   EFI_TEXT_ATTR (EFI_WHITE,      EFI_BLUE)
-#define WS_COLOR_ACCENT   EFI_TEXT_ATTR (EFI_LIGHTCYAN,  EFI_BLACK)
-#define WS_COLOR_INFO     EFI_TEXT_ATTR (EFI_LIGHTCYAN,  EFI_BLACK)
-#define WS_COLOR_PASS     EFI_TEXT_ATTR (EFI_LIGHTGREEN, EFI_BLACK)
-#define WS_COLOR_WARN     EFI_TEXT_ATTR (EFI_YELLOW,     EFI_BLACK)
-#define WS_COLOR_ERROR    EFI_TEXT_ATTR (EFI_LIGHTRED,   EFI_BLACK)
-#define WS_COLOR_MUTED    EFI_TEXT_ATTR (EFI_DARKGRAY,   EFI_BLACK)
-#define WS_COLOR_DIM      EFI_TEXT_ATTR (EFI_DARKGRAY,   EFI_BLACK)
-#define WS_COLOR_BRIGHT   EFI_TEXT_ATTR (EFI_WHITE,      EFI_BLACK)
-#define WS_COLOR_CYAN     EFI_TEXT_ATTR (EFI_LIGHTCYAN,  EFI_BLACK)
-#define WS_COLOR_HIGHLIGHT EFI_TEXT_ATTR (EFI_BLACK,     EFI_CYAN)
-#define WS_COLOR_BADGE    EFI_TEXT_ATTR (EFI_BLACK,      EFI_CYAN)
 
 /* ===========================================================================
  *  LAYOUT CONSTANTS
