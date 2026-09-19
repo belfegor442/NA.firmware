@@ -530,6 +530,10 @@ WsPostManagerInitializeMode (
     return EFI_INVALID_PARAMETER;
   }
 
+  if (POST_STAGE_COUNT > WS_POST_MAX_STAGES) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
   ZeroMem (&mPostContext, sizeof (mPostContext));
   mPostContext.Version       = (WS_POST_MANAGER_VERSION_MAJOR << 16) |
                                 WS_POST_MANAGER_VERSION_MINOR;
