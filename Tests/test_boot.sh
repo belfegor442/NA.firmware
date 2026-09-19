@@ -1,7 +1,7 @@
 #!/bin/bash
 # WS.firmware Boot Validation Tests for Linux
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WS_FIRMWARE_ROOT="$(dirname "$SCRIPT_DIR")"
@@ -64,7 +64,7 @@ fi
 
 echo ""
 echo "========================================"
-echo "  Results: $PASSED PASSED, $Failed FAILED, $BLOCKED BLOCKED"
+echo "  Results: $PASSED PASSED, $FAILED FAILED, $BLOCKED BLOCKED"
 echo "========================================"
 
-[ $FAILED -eq 0 ]
+[ "$FAILED" -eq 0 ]
