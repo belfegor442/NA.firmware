@@ -16,6 +16,7 @@
 #include "PostDiagnostic.h"
 #include "PostDiagnosticEngine.h"
 #include "PostHistory.h"
+#include "PostDisplay.h"
 
 #define WS_DIAG_MODE_TIMEOUT_100NS  15000000ULL
 #define CHAR_ESC 0x1B
