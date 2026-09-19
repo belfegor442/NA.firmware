@@ -1420,7 +1420,7 @@ PostDisplayCompactSummary (
       UiRenderColor (PostDisplayResultColor (Context->Stages[Index].Result));
       Print (L"[%s]", PostDisplayResultLabel (Context->Stages[Index].Result));
       UiRenderResetColor ();
-      Print (L" %10s\\n", DurationStr);
+      Print (L" %10s\n", DurationStr);
     } else {
       INT32 NameLimit;
       INT32 NameLen;
@@ -1443,7 +1443,7 @@ PostDisplayCompactSummary (
       if (mScreenCols >= 40) {
         Print (L" %s", DurationStr);
       }
-      Print (L"\\n");
+      Print (L"\n");
     }
   }
 
