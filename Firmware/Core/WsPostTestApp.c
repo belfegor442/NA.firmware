@@ -16,6 +16,7 @@
 #include <Library/BaseMemoryLib.h>
 
 #include "../POST/WsPostManager.h"
+#include "../POST/PostStage.h"
 #include "../POST/PostHistory.h"
 #include "../POST/PostEvents.h"
 #include "../POST/PostLogger.h"
@@ -188,7 +189,7 @@ TestInitializeAndReset (
   Status = WsPostManagerGetContext (&Context);
   TestResult (!EFI_ERROR (Status), L"GetContext after init succeeds");
   TestResult (Context.Version == ((WS_POST_MANAGER_VERSION_MAJOR << 16) | WS_POST_MANAGER_VERSION_MINOR), L"Version == 1.0");
-  TestResult (Context.StageCount == 13, L"StageCount = 13");
+  TestResult (Context.StageCount == PostStageCount, L"StageCount = 13");
   TestResult (Context.TotalDurationUs > 0, L"TotalDurationUs > 0");
 
   Status = WsPostManagerInitialize ();
@@ -370,7 +371,7 @@ TestHistory (
     Status = PostHistoryGetEntry (0, &Entry);
     TestResult (!EFI_ERROR (Status), L"History: GetEntry(0) succeeds");
     TestResult (
-      Entry.StageCount == 13,
+      Entry.StageCount == PostStageCount,
       L"History: Entry StageCount = 13"
       );
     TestResult (
