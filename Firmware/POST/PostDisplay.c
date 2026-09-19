@@ -678,6 +678,7 @@ PostDisplayDrawHwStatusDots (
   )
 {
   CONST CHAR16 *Names[] = { L"SYS", L"CPU", L"MEM", L"PCI", L"IO", L"STORAGE", L"NET" };
+  WS_POST_MANAGER_CONTEXT CurrentContext;
   INT32 I;
   INT32 Row;
   INT32 DotCol;
@@ -687,6 +688,11 @@ PostDisplayDrawHwStatusDots (
   };
 
   DotCol = mRightColStart + 14;
+
+  if (Context == NULL &&
+      !EFI_ERROR (WsPostManagerGetContext (&CurrentContext))) {
+    Context = &CurrentContext;
+  }
 
   for (I = 0; I < 7; I++) {
     Row = mHwStatusFirstRow + I;
