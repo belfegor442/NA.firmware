@@ -282,7 +282,7 @@ PostDisplayDrawHeader (
     Print (L"%s", ModeStr);
     UiRenderResetColor ();
 
-    if (mScreenCols >= 72) {
+    if (mScreenCols >= 80) {
       UiRenderColor (WS_COLOR_DIM);
       Print (L"   |   BUILD: %d.%d.%d   |   PLATFORM: %a",
         WS_POST_MANAGER_VERSION_MAJOR,
