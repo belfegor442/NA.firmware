@@ -4,7 +4,7 @@
 
 #include <Uefi.h>
 #include "WsPostManager.h"
-#include "PostDiagnosticEngine.h"
+#include "PostDiagnosticTypes.h"
 
 VOID PostDisplayBanner(VOID);
 VOID PostDisplayStageHeader(IN UINT8 StageNumber, IN CONST CHAR16 *Name, IN UINT8 PostCode);
