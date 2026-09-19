@@ -25,15 +25,15 @@ PostDisplayFormatDuration (
   }
 
   if (DurationUs >= 1000000) {
-    UnicodeSPrint (Buf, BufSize, L"%u.%03u s",
-      (UINT32)(DurationUs / 1000000),
-      (UINT32)((DurationUs % 1000000) / 1000));
+    UnicodeSPrint (Buf, BufSize, L"%lu.%03lu s",
+      (UINT64)(DurationUs / 1000000),
+      (UINT64)((DurationUs % 1000000) / 1000));
   } else if (DurationUs >= 1000) {
-    UnicodeSPrint (Buf, BufSize, L"%u.%02u ms",
-      (UINT32)(DurationUs / 1000),
-      (UINT32)((DurationUs % 1000) / 10));
+    UnicodeSPrint (Buf, BufSize, L"%lu.%02lu ms",
+      (UINT64)(DurationUs / 1000),
+      (UINT64)((DurationUs % 1000) / 10));
   } else {
-    UnicodeSPrint (Buf, BufSize, L"%u us", (UINT32)DurationUs);
+    UnicodeSPrint (Buf, BufSize, L"%lu us", DurationUs);
   }
 }
 
@@ -44,20 +44,20 @@ PostDisplayFormatElapsed (
   IN  UINTN   BufSize
   )
 {
-  UINT32 TotalSec;
-  UINT32 Hour;
-  UINT32 Min;
-  UINT32 Sec;
+  UINT64 TotalSec;
+  UINT64 Hour;
+  UINT64 Min;
+  UINT64 Sec;
 
   if (Buf == NULL || BufSize == 0) {
     return;
   }
 
-  TotalSec = (UINT32)(ElapsedUs / 1000000);
+  TotalSec = ElapsedUs / 1000000;
   Hour = TotalSec / 3600;
   Min = (TotalSec % 3600) / 60;
   Sec = TotalSec % 60;
-  UnicodeSPrint (Buf, BufSize, L"%02u:%02u:%02u", Hour, Min, Sec);
+  UnicodeSPrint (Buf, BufSize, L"%02lu:%02lu:%02lu", Hour, Min, Sec);
 }
 
 VOID
