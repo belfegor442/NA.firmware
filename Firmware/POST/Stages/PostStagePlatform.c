@@ -27,6 +27,29 @@
 
 STATIC EFI_GUID mAcpiTableGuid = { 0x8868E874, 0xE3F5, 0x11D3, { 0xBF, 0x21, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81 } };
 
+STATIC
+BOOLEAN
+PostPlatformChecksumValid (
+  IN CONST UINT8 *Buffer,
+  IN UINTN       Length
+  )
+{
+  UINTN Index;
+  UINT8 Sum;
+
+  if (Buffer == NULL || Length == 0) {
+    return FALSE;
+  }
+
+  Sum = 0;
+  for (Index = 0; Index < Length; Index++) {
+    Sum = (UINT8)(Sum + Buffer[Index]);
+  }
+
+  return (Sum == 0);
+}
+
+
 EFI_STATUS
 EFIAPI
 PostExecPlatform (
@@ -38,7 +61,9 @@ PostExecPlatform (
   UINTN        Index;
   BOOLEAN      FoundSmbios;
   BOOLEAN      FoundAcpi;
+  BOOLEAN      AcpiValid;
   VOID         *SmbiosTable;
+  VOID         *AcpiTable;
   SMBIOS_TABLE_ENTRY_POINT *Smbios;
   SMBIOS_STRUCTURE *Hdr;
   UINT8        *StrPtr;
@@ -48,7 +73,9 @@ PostExecPlatform (
   Result      = PostResultPass;
   FoundSmbios = FALSE;
   FoundAcpi   = FALSE;
+  AcpiValid   = FALSE;
   SmbiosTable = NULL;
+  AcpiTable   = NULL;
   Smbios      = NULL;
 
   PostDisplayDetail (L"Checking platform data", L"...");
@@ -68,9 +95,32 @@ PostExecPlatform (
       SmbiosTable = gST->ConfigurationTable[Index].VendorTable;
       Smbios = (SMBIOS_TABLE_ENTRY_POINT *)SmbiosTable;
     }
-    if (CompareGuid (&gST->ConfigurationTable[Index].VendorGuid, &mAcpiTableGuid)) {
+    if (CompareGuid (&gST->ConfigurationTable[Index].VendorGuid, &mAcpiTableGuid) ||
+        CompareGuid (&gST->ConfigurationTable[Index].VendorGuid, &gEfiAcpiTableGuid)) {
       FoundAcpi = TRUE;
+      AcpiTable = gST->ConfigurationTable[Index].VendorTable;
     }
+  }
+
+  if (FoundAcpi && AcpiTable != NULL) {
+    EFI_ACPI_2_0_ROOT_SYSTEM_DESCRIPTION_POINTER *Rsdp;
+
+    Rsdp = (EFI_ACPI_2_0_ROOT_SYSTEM_DESCRIPTION_POINTER *)AcpiTable;
+    AcpiValid = (CompareMem (Rsdp->Signature, "RSD PTR ", 8) == 0) &&
+                PostPlatformChecksumValid ((CONST UINT8 *)Rsdp, 20);
+
+    if (AcpiValid && Rsdp->Revision >= 2) {
+      if (Rsdp->Length < sizeof (EFI_ACPI_2_0_ROOT_SYSTEM_DESCRIPTION_POINTER) ||
+          Rsdp->Length > 4096) {
+        AcpiValid = FALSE;
+      } else {
+        AcpiValid = PostPlatformChecksumValid ((CONST UINT8 *)Rsdp, Rsdp->Length);
+      }
+    }
+  }
+
+  if (FoundAcpi && !AcpiValid) {
+    Result = PostResultError;
   }
 
   if (FoundSmbios && Smbios == NULL) {
@@ -80,7 +130,7 @@ PostExecPlatform (
   }
 
   PostDisplayDetail (L"SMBIOS", FoundSmbios ? L"PRESENT" : L"NOT FOUND");
-  PostDisplayDetail (L"ACPI", FoundAcpi ? L"PRESENT" : L"NOT FOUND");
+  PostDisplayDetail (L"ACPI", FoundAcpi ? (AcpiValid ? L"VALID" : L"INVALID") : L"NOT FOUND");
 
   if (!FoundSmbios || !FoundAcpi) {
     Result = PostResultWarning;
@@ -247,7 +297,7 @@ PostExecPlatform (
     UnicodeSPrint (Noise, sizeof (Noise),
       L"SMBIOS=%s ACPI=%s  CFG=%lu",
       FoundSmbios ? L"OK" : L"NO",
-      FoundAcpi ? L"OK" : L"NO",
+      FoundAcpi ? (AcpiValid ? L"OK" : L"BAD") : L"NO",
       gST != NULL ? gST->NumberOfTableEntries : 0);
     PostDisplayNoiseUpdate (Noise);
   }
