@@ -18,6 +18,7 @@
 #include "WsPostManager.h"
 #include "PostDiagnosticTypes.h"
 #include "PostDisplayFormat.h"
+#include "PostDisplayEvents.h"
 
 /* ===========================================================================
  *  COLOR PALETTE
@@ -442,7 +443,7 @@ PostDisplayNoiseUpdate (
   UINTN Src;
   UINT64 Now;
 
-  if (Line == NULL) {
+  if (Line == NULL || mScreenCols < 1) {
     return;
   }
 
@@ -475,30 +476,67 @@ PostDisplayNoiseUpdate (
 
 STATIC
 VOID
+PostDisplayGetSafeDimensions (
+  OUT UINTN *Columns,
+  OUT UINTN *Rows
+  )
+{
+  UINTN Cols;
+  UINTN Rws;
+
+  if (Columns == NULL || Rows == NULL) {
+    return;
+  }
+
+  *Columns = 80;
+  *Rows = 25;
+
+  if (gST == NULL || gST->ConOut == NULL || gST->ConOut->Mode == NULL) {
+    return;
+  }
+
+  Cols = 0;
+  Rws = 0;
+  if (!EFI_ERROR (gST->ConOut->QueryMode (
+                    gST->ConOut,
+                    gST->ConOut->Mode->Mode,
+                    &Cols,
+                    &Rws)) &&
+      Cols > 0 && Rws > 0) {
+    *Columns = Cols;
+    *Rows = Rws;
+  }
+}
+
+STATIC
+VOID
 PostDisplayInitLayout (
   VOID
   )
 {
-  if (gST != NULL && gST->ConOut != NULL && gST->ConOut->Mode != NULL) {
-    UINTN Cols = 0;
-    UINTN Rows = 0;
-    gST->ConOut->QueryMode (gST->ConOut, gST->ConOut->Mode->Mode, &Cols, &Rows);
-    if (Cols >= WS_MIN_COLUMNS && Rows >= WS_MIN_ROWS) {
-      mScreenCols = (INT32)Cols;
-      mScreenRows = (INT32)Rows;
-    } else if (Cols > 0 && Rows > 0) {
-      mScreenCols = (INT32)Cols;
-      mScreenRows = (INT32)Rows;
-    }
+  {
+    UINTN Cols;
+    UINTN Rows;
+    PostDisplayGetSafeDimensions (&Cols, &Rows);
+    mScreenCols = (Cols > MAX_INT32) ? MAX_INT32 : (INT32)Cols;
+    mScreenRows = (Rows > MAX_INT32) ? MAX_INT32 : (INT32)Rows;
   }
 
-  mLeftColEnd     = (mScreenCols * 60) / 100;
-  mRightColStart  = mLeftColEnd + WS_COL_DIV_GAP + 1;
+  if (mScreenCols < 2) {
+    mLeftColEnd = 0;
+    mRightColStart = 1;
+  } else {
+    mLeftColEnd = (mScreenCols * 60) / 100;
+    if (mLeftColEnd < 1) mLeftColEnd = 1;
+    if (mLeftColEnd >= mScreenCols) mLeftColEnd = mScreenCols - 1;
+    mRightColStart = mLeftColEnd + WS_COL_DIV_GAP + 1;
+    if (mRightColStart >= mScreenCols) mRightColStart = mScreenCols - 1;
+  }
   mContentStartRow = WS_HEADER_ROWS + 1;
   mContentEndRow   = mScreenRows - WS_STATUS_ROWS - 1;
   mStatusRow       = mScreenRows - 1;
 
-  mTotalStages = (UINT8)PostStageCount;
+  mTotalStages = (PostStageCount > 255) ? 255 : (UINT8)PostStageCount;
 
   {
     INT32 AvailRows;
