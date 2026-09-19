@@ -83,7 +83,12 @@ if (-not (Test-Path $Edk2Root)) {
 Write-Host ""
 Write-Host "Initializing EDK II submodules ..." -ForegroundColor Yellow
 Push-Location $Edk2Root
-git submodule update --init --recursive 2>&1 | Out-Null
+git submodule update --init --recursive
+if ($LASTEXITCODE -ne 0) {
+    Pop-Location
+    Write-Host "ERROR: Failed to initialize EDK II submodules" -ForegroundColor Red
+    exit $LASTEXITCODE
+}
 Pop-Location
 
 # Setup environment variables
