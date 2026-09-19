@@ -533,13 +533,13 @@ WsPostManagerInitializeMode (
   mPostContext.OverallResult = PostResultPass;
   mPostContext.Mode          = Mode;
   PostDisplaySetMode (Mode);
-  PostManagerEmitEvent (PostEventModeChanged, PostStageEntry, PostResultPass, WS_POST_CODE_ENTRY, PostGetModeName (Mode));
 
   //
   // Initialize logger.
   //
   PostLoggerInit (PostLogLevelNormal, WS_LOG_DEST_CONSOLE | WS_LOG_DEST_MEMORY);
   PostDisplayRegisterEventHandler ();
+  PostManagerEmitEvent (PostEventModeChanged, PostStageEntry, PostResultPass, WS_POST_CODE_ENTRY, PostGetModeName (Mode));
   PostManagerEmitEvent (PostEventStarted, PostStageEntry, PostResultNotPerformed, WS_POST_CODE_ENTRY, L"POST sequence started");
 
   //
