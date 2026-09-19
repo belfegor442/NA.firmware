@@ -12,6 +12,12 @@
 STATIC INT32 mColumns = 80;
 STATIC INT32 mRows = 25;
 
+STATIC INT32 UiRenderClamp(IN INT32 Value, IN INT32 Minimum, IN INT32 Maximum) {
+  if (Value < Minimum) return Minimum;
+  if (Value > Maximum) return Maximum;
+  return Value;
+}
+
 VOID UiRendererSetSize(IN INT32 Columns, IN INT32 Rows) {
   if (Columns > 0) mColumns = Columns;
   if (Rows > 0) mRows = Rows;
@@ -33,7 +39,7 @@ UiRenderResetColor (
   VOID
   )
 {
-  PostDisplayColor (WS_UI_COLOR_NORMAL);
+  UiRenderColor (WS_UI_COLOR_NORMAL);
 }
 BOOLEAN
 UiRenderSetCursor (
@@ -68,15 +74,15 @@ UiRenderClearRow (
 {
   INT32 Index;
 
-  if (!PostDisplaySetCursor (0, Row)) {
+  if (!UiRenderSetCursor (0, Row)) {
     return;
   }
 
-  PostDisplayColor (WS_UI_COLOR_NORMAL);
+  UiRenderColor (WS_UI_COLOR_NORMAL);
   for (Index = 0; Index < mColumns; Index++) {
     Print (L" ");
   }
-  PostDisplaySetCursor (0, Row);
+  UiRenderSetCursor (0, Row);
 }
 VOID
 UiRenderClearRowRegion (
@@ -87,16 +93,16 @@ UiRenderClearRowRegion (
 {
   INT32 Index;
 
-  if (!PostDisplaySetCursor (StartCol, Row)) {
+  if (!UiRenderSetCursor (StartCol, Row)) {
     return;
   }
 
   if (EndCol <= StartCol) return;
-  EndCol = PostDisplayClampRange (EndCol, StartCol, mColumns);
+  EndCol = UiRenderClamp (EndCol, StartCol, mColumns);
   for (Index = StartCol; Index < EndCol && Index < mColumns; Index++) {
     Print (L" ");
   }
-  PostDisplaySetCursor (StartCol, Row);
+  UiRenderSetCursor (StartCol, Row);
 }
 VOID
 UiRenderRepeatChar (
@@ -145,14 +151,14 @@ UiRenderDrawHLine (
   IN CHAR16 RightChar
   )
 {
-  if (!PostDisplaySetCursor (StartCol, Row)) {
+  if (!UiRenderSetCursor (StartCol, Row)) {
     return;
   }
-  PostDisplayColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_UI_COLOR_DIM);
   Print (L"%c", LeftChar);
-  PostDisplayRepeatChar (FillChar, EndCol - StartCol - 2);
+  UiRenderRepeatChar (FillChar, EndCol - StartCol - 2);
   Print (L"%c", RightChar);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 VOID
 UiRenderDrawBoxTitle (
@@ -165,31 +171,31 @@ UiRenderDrawBoxTitle (
   INT32 TitleLen;
   INT32 Pad;
 
-  if (EndCol <= StartCol + 1 || Title == NULL || !PostDisplaySetCursor (StartCol, Row)) {
+  if (EndCol <= StartCol + 1 || Title == NULL || !UiRenderSetCursor (StartCol, Row)) {
     return;
   }
 
-  TitleLen = PostDisplayStrLen (Title);
+  TitleLen = UiRenderStrLen (Title);
   if (TitleLen > EndCol - StartCol - 4) {
     TitleLen = EndCol - StartCol - 4;
   }
 
-  PostDisplayColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_UI_COLOR_DIM);
   Print (L"+");
   if (TitleLen > 0) {
     Print (L" ");
-    PostDisplayColor (WS_UI_COLOR_CYAN);
+    UiRenderColor (WS_UI_COLOR_CYAN);
     Print (L"%s", Title);
-    PostDisplayColor (WS_UI_COLOR_DIM);
+    UiRenderColor (WS_UI_COLOR_DIM);
     Print (L" ");
     TitleLen += 4;
   }
   Pad = EndCol - StartCol - TitleLen - 2;
   if (Pad > 0) {
-    PostDisplayRepeatChar (L'-', Pad);
+    UiRenderRepeatChar (L'-', Pad);
   }
   Print (L"+");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 VOID
 UiRenderDrawBoxEnd (
@@ -198,7 +204,7 @@ UiRenderDrawBoxEnd (
   IN INT32 EndCol
   )
 {
-  PostDisplayDrawHLine (Row, StartCol, EndCol, L'+', L'-', L'+');
+  UiRenderDrawHLine (Row, StartCol, EndCol, L'+', L'-', L'+');
 }
 VOID
 UiRenderDrawProgressBar (
@@ -212,7 +218,7 @@ UiRenderDrawProgressBar (
   INT32 I;
   INT32 BarWidth;
 
-  if (!PostDisplaySetCursor (Col, Row)) {
+  if (!UiRenderSetCursor (Col, Row)) {
     return;
   }
 
@@ -226,9 +232,9 @@ UiRenderDrawProgressBar (
 
   FillWidth = (BarWidth * (UINT32)Percent) / 100;
 
-  PostDisplayColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_UI_COLOR_DIM);
   Print (L"[");
-  PostDisplayColor (WS_UI_COLOR_CYAN);
+  UiRenderColor (WS_UI_COLOR_CYAN);
   for (I = 0; I < FillWidth; I++) {
     Print (L"=");
   }
@@ -236,14 +242,14 @@ UiRenderDrawProgressBar (
     Print (L">");
     FillWidth++;
   }
-  PostDisplayColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_UI_COLOR_DIM);
   for (I = FillWidth; I < BarWidth; I++) {
     Print (L" ");
   }
   Print (L"]");
-  PostDisplayColor (WS_UI_COLOR_CYAN);
+  UiRenderColor (WS_UI_COLOR_CYAN);
   Print (L" %3u%%", Percent);
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 VOID
 UiRenderDrawBarGraph (
@@ -256,7 +262,7 @@ UiRenderDrawBarGraph (
   INT32 FillWidth;
   INT32 I;
 
-  if (!PostDisplaySetCursor (Col, Row)) {
+  if (!UiRenderSetCursor (Col, Row)) {
     return;
   }
 
@@ -265,17 +271,17 @@ UiRenderDrawBarGraph (
   }
   FillWidth = (Width * (UINT32)Percent) / 100;
 
-  PostDisplayColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_UI_COLOR_DIM);
   Print (L"[");
-  PostDisplayColor (WS_UI_COLOR_CYAN);
+  UiRenderColor (WS_UI_COLOR_CYAN);
   for (I = 0; I < FillWidth; I++) {
     Print (L"=");
   }
-  PostDisplayColor (WS_UI_COLOR_DIM);
+  UiRenderColor (WS_UI_COLOR_DIM);
   for (I = FillWidth; I < Width; I++) {
     Print (L" ");
   }
   Print (L"]");
-  PostDisplayResetColor ();
+  UiRenderResetColor ();
 }
 VOID UiRendererReset(VOID) { UiRenderResetColor(); }
