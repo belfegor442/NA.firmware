@@ -64,7 +64,7 @@ PostSmbiosGetString (
   )
 {
   UINT8  *Current;
-  UINT8  Num;
+  UINTN  Num;
   UINTN  Len;
 
   if (StringArea == NULL || StringNum == 0 || Buffer == NULL || BufSize == 0 || StringAreaSize == 0) {
