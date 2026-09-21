@@ -4,6 +4,7 @@
 #include <Uefi.h>
 #include "PostStage.h"
 #include "PostResult.h"
+#include "WsPostManager.h"
 VOID PostDisplayFormatDuration(IN UINT64 DurationUs, OUT CHAR16 *Buf, IN UINTN BufSize);
 VOID PostDisplayFormatElapsed(IN UINT64 ElapsedUs, OUT CHAR16 *Buf, IN UINTN BufSize);
 VOID PostDisplayModeString(IN WS_POST_MODE Mode, OUT CHAR16 *Buf, IN UINTN BufSize);

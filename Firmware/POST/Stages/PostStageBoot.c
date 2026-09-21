@@ -226,11 +226,3 @@ PostExecBoot (
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
-
-/**
-  Execute the POST COMPLETE stage.
-
-  @param[out] Record  Stage record to fill.
-
-  @retval EFI_SUCCESS  Stage completed.
-**/

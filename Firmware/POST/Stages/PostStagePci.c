@@ -166,7 +166,7 @@ PostExecPci (
           }
 
           //
-          // Detect PCI-to-PCI bridge (Class 0x04, SubClass 0x00 or 0x01).
+          // Detect PCI-to-PCI bridge (Class 0x06/0x04 = PCI Bridge).
           //
           if (ClassCode == 0x06 && SubClass == 0x04) {
             BridgeCount++;

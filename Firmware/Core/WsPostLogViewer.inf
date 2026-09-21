@@ -19,15 +19,31 @@
 
 [Sources]
   WsPostLogViewer.c
-  ../POST/PostHistory.c
   ../POST/WsPostManager.c
+  ../POST/Stages/PostStagesCommon.c
+  ../POST/Stages/PostStageEntry.c
+  ../POST/Stages/PostStageFirmware.c
+  ../POST/Stages/PostStageCpu.c
+  ../POST/Stages/PostStageMemory.c
+  ../POST/Stages/PostStagePlatform.c
+  ../POST/Stages/PostStagePci.c
+  ../POST/Stages/PostStageStorage.c
+  ../POST/Stages/PostStageDisplay.c
+  ../POST/Stages/PostStageInput.c
+  ../POST/Stages/PostStageUsb.c
+  ../POST/Stages/PostStageNetwork.c
+  ../POST/Stages/PostStageBoot.c
+  ../POST/Stages/PostStageComplete.c
   ../POST/PostDisplay.c
   ../POST/PostDisplayFormat.c
-  ../UI/UiRenderer.c
-  ../UI/UiLayout.c
+  ../POST/PostDisplayEvents.c
+  ../POST/PostHistory.c
   ../POST/PostBootPolicy.c
   ../POST/PostEvents.c
   ../POST/PostLogger.c
+  ../UI/UiRenderer.c
+  ../UI/UiLayout.c
+  ../UI/UiInput.c
   ../POST/StackCheckStub.nasm
 
 [Packages]

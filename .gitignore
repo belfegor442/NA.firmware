@@ -26,3 +26,15 @@ qemu_ovmf/
 test_efi/
 tools/nasm.exe
 tools/ndisasm.exe
+
+# Screenshots and temp capture files
+*.ppm
+*.png
+*.obj
+build2.txt
+tools/edk2-BaseTools-win32/
+tools/iasl/
+tools/GenFv.exe
+tools/GenFw.exe
+tools/GenSec.exe
+tools/VolInfo.exe

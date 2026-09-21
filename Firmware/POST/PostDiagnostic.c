@@ -332,7 +332,7 @@ PostDiagnosticRunBurnIn (
   }
 
   Print (L"\n");
-  PostDisplayBurnInHeader ((UINT8)RunCount, 0, L"INITIALIZING");
+  PostDisplayBurnInHeader (1, (UINT8)RunCount, L"INITIALIZING");
   Print (L"\n");
   Status = PostDiagnosticBurnInDetailed (PostModeDiagnostic, RunCount, &Result);
 

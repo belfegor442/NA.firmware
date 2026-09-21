@@ -14,26 +14,37 @@
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
+#include <Library/BaseMemoryLib.h>
 
 #include "WSFirmwareCore.h"
 #include "../POST/WsPostManager.h"
 #include "../POST/PostDiagnostic.h"
+#include "../POST/PostDisplay.h"
+
+STATIC WS_POST_MANAGER_CONTEXT  mFinalContext;
+STATIC WS_POST_BOOT_POLICY      mFinalPolicy;
+STATIC BOOLEAN                  mPostComplete = FALSE;
+STATIC EFI_EVENT                mRefreshTimer = NULL;
 
 STATIC
 VOID
-CorePrintBanner (
-  VOID
+EFIAPI
+CoreRedraw (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
   )
 {
+  if (!mPostComplete || gST->ConOut == NULL) {
+    return;
+  }
+
+  gST->ConOut->ClearScreen (gST->ConOut);
+  PostDisplayBanner ();
+  PostDisplaySummary (&mFinalContext);
   Print (L"\n");
-  Print (L"  ========================================\n");
-  Print (L"  WS.firmware  v%d.%d.%d\n",
-    WS_FIRMWARE_VERSION_MAJOR,
-    WS_FIRMWARE_VERSION_MINOR,
-    WS_FIRMWARE_VERSION_PATCH);
-  Print (L"  Platform: %a\n", WS_FIRMWARE_PLATFORM);
-  Print (L"  DXE Phase\n");
-  Print (L"  ========================================\n\n");
+  Print (L"  Boot Policy : %s\n", mFinalPolicy.Action);
+  Print (L"  Required    : %d/%d passed\n", mFinalPolicy.RequiredPassed, mFinalPolicy.RequiredTotal);
+  Print (L"\n  Press any key to continue...\n");
 }
 
 EFI_STATUS
@@ -48,11 +59,9 @@ WSFirmwareCoreEntryPoint (
   WS_POST_BOOT_POLICY      Policy;
   WS_POST_MODE             PostMode;
 
-  if (SystemTable == NULL) {
-    return EFI_INVALID_PARAMETER;
+  if (SystemTable == NULL || SystemTable->ConOut == NULL) {
+    return EFI_NOT_READY;
   }
-
-  CorePrintBanner ();
 
   PostMode = PostModeNormal;
   Status = PostDiagnosticSelectMode (PostModeNormal, &PostMode);
@@ -62,40 +71,38 @@ WSFirmwareCoreEntryPoint (
 
   Status = WsPostManagerInitializeMode (PostMode);
   if (EFI_ERROR (Status)) {
-    Print (L"[CORE] ERROR: POST initialization failed: %r\n", Status);
     return Status;
   }
 
   Status = WsPostManagerGetContext (&PostContext);
   if (EFI_ERROR (Status)) {
-    Print (L"[CORE] ERROR: Failed to retrieve POST context: %r\n", Status);
     return Status;
   }
 
   if (PostMode == PostModeDiagnostic) {
     Status = PostDiagnosticConsole (&PostContext);
-    if (EFI_ERROR (Status)) {
-      Print (L"[CORE] Diagnostic console exited with: %r\n", Status);
-    }
-
     Status = WsPostManagerGetContext (&PostContext);
     if (EFI_ERROR (Status)) {
-      Print (L"[CORE] ERROR: Failed to refresh POST context: %r\n", Status);
       return Status;
     }
   }
 
   PostBootPolicyEvaluate (&PostContext, &Policy);
 
-  Print (L"[CORE] Boot Policy: %s\n", Policy.Action);
-  Print (L"[CORE] Required: %d/%d passed\n", Policy.RequiredPassed, Policy.RequiredTotal);
+  CopyMem (&mFinalContext, &PostContext, sizeof (mFinalContext));
+  CopyMem (&mFinalPolicy, &Policy, sizeof (mFinalPolicy));
+  mPostComplete = TRUE;
 
-  if (Policy.ShouldHalt) {
-    Print (L"[CORE] HALT: Critical POST error. System halted.\n");
-  } else {
-    Print (L"[CORE] System ready.\n");
+  Status = gBS->CreateEvent (
+    EVT_TIMER | EVT_NOTIFY_SIGNAL,
+    TPL_NOTIFY,
+    CoreRedraw,
+    NULL,
+    &mRefreshTimer
+    );
+  if (!EFI_ERROR (Status)) {
+    gBS->SetTimer (mRefreshTimer, TimerPeriodic, 2000000);
   }
 
-  Print (L"\n");
-  return Policy.OverallStatus;
+  return EFI_SUCCESS;
 }

@@ -270,7 +270,7 @@ INF  FatPkg/EnhancedFatDxe/Fat.inf
 INF  MdeModulePkg/Universal/Disk/UdfDxe/UdfDxe.inf
 INF  OvmfPkg/VirtioFsDxe/VirtioFsDxe.inf
 
-INF MdeModulePkg/Logo/LogoDxe.inf
+# INF MdeModulePkg/Logo/LogoDxe.inf
 
 INF OvmfPkg/TdxDxe/TdxDxe.inf
 
@@ -297,7 +297,7 @@ INF OvmfPkg/TdxDxe/TdxDxe.inf
 #
 # WS.firmware Custom Module
 #
-INF ../Firmware/Core/WSFirmwareCore.inf
+INF Firmware/Core/WSFirmwareCore.inf
 
 #
 # Usb Support

@@ -79,4 +79,4 @@
   gEfiAcpiTableGuid
 
 [Depex]
-  TRUE
+  gEfiSimpleTextOutProtocolGuid

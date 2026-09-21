@@ -116,13 +116,3 @@ PostExecNetwork (
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }
-
-/**
-  Execute the BOOT stage.
-
-  Inspects BootOrder and Boot#### variables for diagnostic purposes.
-
-  @param[out] Record  Stage record to fill.
-
-  @retval EFI_SUCCESS  Stage completed.
-**/

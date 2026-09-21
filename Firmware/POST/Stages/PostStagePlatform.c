@@ -106,7 +106,7 @@ PostExecPlatform (
     EFI_ACPI_2_0_ROOT_SYSTEM_DESCRIPTION_POINTER *Rsdp;
 
     Rsdp = (EFI_ACPI_2_0_ROOT_SYSTEM_DESCRIPTION_POINTER *)AcpiTable;
-    AcpiValid = (CompareMem (Rsdp->Signature, "RSD PTR ", 8) == 0) &&
+    AcpiValid = (CompareMem ((CONST VOID *)Rsdp->Signature, "RSD PTR ", 8) == 0) &&
                 PostPlatformChecksumValid ((CONST UINT8 *)Rsdp, 20);
 
     if (AcpiValid && Rsdp->Revision >= 2) {

@@ -23,7 +23,7 @@
   SUPPORTED_ARCHITECTURES        = X64
   BUILD_TARGETS                  = NOOPT|DEBUG|RELEASE
   SKUID_IDENTIFIER               = DEFAULT
-  FLASH_DEFINITION               = ../Platform/QEMU/WSFirmwareQemu.fdf
+  FLASH_DEFINITION               = Platform/QEMU/WSFirmwareQemu.fdf
 
   #
   # Defines for default states.  These can be changed on the command line.
@@ -1202,16 +1202,15 @@
   #
   # WS.firmware Custom Module
   #
-  ../Firmware/Core/WSFirmwareCore.inf
-  ../Firmware/Core/WsmTimerLib.inf
-  ../Firmware/Core/WsPostTestApp.inf {
+  Firmware/Core/WSFirmwareCore.inf
+  Firmware/Core/WsmTimerLib.inf
+  Firmware/Core/WsPostTestApp.inf {
     <LibraryClasses>
-      TimerLib|../Firmware/Core/WsmTimerLib.inf
+      TimerLib|Firmware/Core/WsmTimerLib.inf
   }
-  ../Tests/Unit/WsPostManagerTest.inf
-  ../Firmware/Core/WsPostLogViewer.inf {
+  Firmware/Core/WsPostLogViewer.inf {
     <LibraryClasses>
-      TimerLib|../Firmware/Core/WsmTimerLib.inf
+      TimerLib|Firmware/Core/WsmTimerLib.inf
   }
 
   MdeModulePkg/Bus/Isa/Ps2MouseDxe/Ps2MouseDxe.inf
