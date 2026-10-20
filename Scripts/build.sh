@@ -1,57 +1,86 @@
 #!/bin/bash
 # WS.firmware Build Script for Linux
 #
-# Builds the WS.firmware platform for QEMU x86_64 using EDK II GCC5 toolchain.
+# Builds the WS.firmware platform for QEMU x86_64 with EDK II.
+# Mirrors Scripts/build.ps1: WORKSPACE is the repository root, not edk2.
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-WS_FIRMWARE_ROOT="$(dirname "$SCRIPT_DIR")"
-EDK2_ROOT="$(dirname "$WS_FIRMWARE_ROOT")/edk2"
+WS_ROOT="$(dirname "$SCRIPT_DIR")"
+
+resolve_edk2() {
+    if [ -n "${EDK2_ROOT:-}" ] && [ -f "$EDK2_ROOT/edksetup.sh" ]; then
+        echo "$EDK2_ROOT"
+    elif [ -f "$WS_ROOT/edk2/edksetup.sh" ]; then
+        echo "$WS_ROOT/edk2"
+    elif [ -f "$(dirname "$WS_ROOT")/edk2/edksetup.sh" ]; then
+        echo "$(dirname "$WS_ROOT")/edk2"
+    else
+        echo ""
+    fi
+}
+
+EDK2_ROOT="$(resolve_edk2)"
 BUILD_TARGET="${1:-DEBUG}"
 BUILD_ARCH="X64"
-TOOL_CHAIN="GCC5"
+TOOLCHAIN="${WS_TOOLCHAIN:-GCC}"
+JOBS="${WS_BUILD_JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
 echo "========================================"
 echo "  WS.firmware Build"
 echo "========================================"
 echo "Target:     $BUILD_TARGET"
 echo "Arch:       $BUILD_ARCH"
-echo "Toolchain:  $TOOL_CHAIN"
+echo "Toolchain:  $TOOLCHAIN"
 echo ""
 
-# Verify EDK II
-if [ ! -d "$EDK2_ROOT" ]; then
-    echo "ERROR: EDK II not found at $EDK2_ROOT"
+if [ -z "$EDK2_ROOT" ]; then
+    echo "ERROR: EDK II not found (looked in \$EDK2_ROOT, $WS_ROOT/edk2 and a sibling checkout)."
     echo "Run ./Scripts/setup.sh first."
     exit 1
 fi
 
-# Setup environment
-export WORKSPACE="$EDK2_ROOT"
-export EDK_TOOLS_PATH="$EDK2_ROOT/BaseTools"
-export PACKAGES_PATH="$WS_FIRMWARE_ROOT/Firmware:$EDK2_ROOT"
-
-# Source EDK II environment
-source "$EDK2_ROOT/edksetup.sh"
-
-# DSC path
-DSC_PATH="$WS_FIRMWARE_ROOT/Platform/QEMU/WSFirmwareQemu.dsc"
+DSC_PATH="$WS_ROOT/Platform/QEMU/WSFirmwareQemu.dsc"
 if [ ! -f "$DSC_PATH" ]; then
     echo "ERROR: DSC file not found at $DSC_PATH"
     exit 1
 fi
 
+if [ ! -f "$WS_ROOT/Conf/target.txt" ]; then
+    echo "ERROR: Conf/target.txt missing. Run ./Scripts/setup.sh first."
+    exit 1
+fi
+
+# Layout contract shared with Scripts/ws-env.ps1.
+export WORKSPACE="$WS_ROOT"
+export PACKAGES_PATH="$WS_ROOT:$EDK2_ROOT"
+export EDK_TOOLS_PATH="$EDK2_ROOT/BaseTools"
+export CONF_PATH="$WS_ROOT/Conf"
+export PYTHON_COMMAND="python3"
+export PYTHONPATH="$EDK2_ROOT/BaseTools/Source/Python"
+export PATH="$WS_ROOT/tools:$EDK2_ROOT/BaseTools/BinWrappers/PosixLike:$EDK2_ROOT/BaseTools/Source/C/bin:$PATH"
+
 echo "Building WS.firmware ..."
 echo "DSC: $DSC_PATH"
 echo ""
 
-# Run build
-build -p "$DSC_PATH" -a $BUILD_ARCH -t $TOOL_CHAIN -b $BUILD_TARGET
+python3 "$EDK2_ROOT/BaseTools/Source/Python/build/build.py" \
+    -p "$DSC_PATH" \
+    -a "$BUILD_ARCH" \
+    -t "$TOOLCHAIN" \
+    -b "$BUILD_TARGET" \
+    -n "$JOBS"
 
-# Find output firmware
-OUTPUT_DIR="$EDK2_ROOT/Build/WSFirmwareQemu/${BUILD_TARGET}_${BUILD_ARCH}"
-FD_FILE=$(find "$OUTPUT_DIR" -name "WSFirmwareQemu*.fd" -type f 2>/dev/null | head -1)
+OUTPUT_DIR="$WS_ROOT/Build/WSFirmwareQemu/${BUILD_TARGET}_${TOOLCHAIN}"
+FD_FILE=""
+if [ -d "$OUTPUT_DIR/FV" ]; then
+    if [ -f "$OUTPUT_DIR/FV/OVMF_CODE.fd" ]; then
+        FD_FILE="$OUTPUT_DIR/FV/OVMF_CODE.fd"
+    else
+        FD_FILE="$(find "$OUTPUT_DIR/FV" -maxdepth 1 -name '*.fd' -type f 2>/dev/null | head -1 || true)"
+    fi
+fi
 
 if [ -n "$FD_FILE" ]; then
     echo ""
@@ -66,8 +95,6 @@ if [ -n "$FD_FILE" ]; then
 else
     echo ""
     echo "ERROR: Build completed without producing a firmware image."
-    if [ -d "$OUTPUT_DIR" ]; then
-        find "$OUTPUT_DIR" -name "*.fd" -type f -print
-    fi
+    [ -d "$OUTPUT_DIR" ] && find "$OUTPUT_DIR" -name '*.fd' -type f -print
     exit 1
 fi

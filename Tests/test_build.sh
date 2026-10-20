@@ -1,105 +1,104 @@
-#Requires -Version 5.1
-<#
-.SYNOPSIS
-    Validates that WS.firmware builds successfully.
-.DESCRIPTION
-    Tests: configuration exists, build completes, firmware image generated.
-#>
+#!/bin/bash
+# WS.firmware Build Tests
+#
+# Validates that WS.firmware builds successfully on Linux and that the
+# expected artifacts are produced. Mirrors Tests/test_build.ps1.
 
-$ErrorActionPreference = "Stop"
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$WsFirmwareRoot = Split-Path -Parent $ScriptDir
-$Edk2Root = Join-Path (Split-Path -Parent $WsFirmwareRoot) "edk2"
-$Passed = 0
-$Failed = 0
-$Blocked = 0
+set -uo pipefail
 
-function Test-Check {
-    param([string]$Name, [scriptblock]$Test)
-    Write-Host "  Testing: $Name ... " -NoNewline
-    try {
-        $result = & $Test
-        if ($result -eq $true) {
-            Write-Host "[PASS]" -ForegroundColor Green
-            $script:Passed++
-        } else {
-            Write-Host "[FAIL]" -ForegroundColor Red
-            $script:Failed++
-        }
-    } catch {
-        Write-Host "[BLOCKED] $($_.Exception.Message)" -ForegroundColor Yellow
-        $script:Blocked++
-    }
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+WS_ROOT="$(dirname "$SCRIPT_DIR")"
+TOOLCHAIN="${WS_TOOLCHAIN:-GCC}"
+PASSED=0
+FAILED=0
+BUILD_LOG="$WS_ROOT/Build/test-build.log"
+
+resolve_edk2() {
+    if [ -n "${EDK2_ROOT:-}" ] && [ -f "$EDK2_ROOT/edksetup.sh" ]; then
+        echo "$EDK2_ROOT"
+    elif [ -f "$WS_ROOT/edk2/edksetup.sh" ]; then
+        echo "$WS_ROOT/edk2"
+    elif [ -f "$(dirname "$WS_ROOT")/edk2/edksetup.sh" ]; then
+        echo "$(dirname "$WS_ROOT")/edk2"
+    else
+        echo ""
+    fi
+}
+EDK2_ROOT="$(resolve_edk2)"
+
+check() {
+    local name="$1"; shift
+    printf "  Testing: %s ... " "$name"
+    if "$@" >/dev/null 2>&1; then
+        echo "[PASS]"
+        PASSED=$((PASSED + 1))
+    else
+        echo "[FAIL]"
+        FAILED=$((FAILED + 1))
+    fi
 }
 
-Write-Host "========================================" -ForegroundColor Cyan
-Write-Host "  WS.firmware Build Tests" -ForegroundColor Cyan
-Write-Host "========================================" -ForegroundColor Cyan
-Write-Host ""
+echo "========================================"
+echo "  WS.firmware Build Tests"
+echo "========================================"
+echo ""
 
-# Test 1: DSC file exists
-Test-Check "DSC configuration exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Platform\QEMU\WSFirmwareQemu.dsc")
+check "DSC configuration exists"  test -f "$WS_ROOT/Platform/QEMU/WSFirmwareQemu.dsc"
+check "FDF configuration exists"  test -f "$WS_ROOT/Platform/QEMU/WSFirmwareQemu.fdf"
+check "DEC package exists"        test -f "$WS_ROOT/Firmware/WSFirmwarePkg.dec"
+check "Core module INF exists"    test -f "$WS_ROOT/Firmware/Core/WSFirmwareCore.inf"
+check "Core source file exists"   test -f "$WS_ROOT/Firmware/Core/WSFirmwareCore.c"
+check "POST source file exists"   test -f "$WS_ROOT/Firmware/POST/WsPostManager.c"
+check "EDK II is available"       test -n "$EDK2_ROOT"
+check "Toolchain is available"    command -v gcc
+check "QEMU is available"         command -v qemu-system-x86_64
+
+build_firmware() {
+    mkdir -p "$WS_ROOT/Build"
+    if ! "$WS_ROOT/Scripts/build.sh" DEBUG > "$BUILD_LOG" 2>&1; then
+        return 1
+    fi
+    return 0
 }
 
-# Test 2: FDF file exists
-Test-Check "FDF configuration exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Platform\QEMU\WSFirmwareQemu.fdf")
+printf "  Testing: Build completes successfully ... "
+if build_firmware; then
+    echo "[PASS]"
+    PASSED=$((PASSED + 1))
+else
+    echo "[FAIL]"
+    FAILED=$((FAILED + 1))
+    echo "      Build output (tail):"
+    tail -n 30 "$BUILD_LOG" 2>/dev/null | sed 's/^/      /'
+fi
+
+find_image() {
+    local fv
+    for fv in "$WS_ROOT"/Build/WSFirmwareQemu/*/FV; do
+        [ -d "$fv" ] || continue
+        if [ -f "$fv/OVMF_CODE.fd" ]; then
+            return 0
+        fi
+        if ls "$fv"/*.fd >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    return 1
 }
 
-# Test 3: DEC package exists
-Test-Check "DEC package exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Firmware\WSFirmwarePkg.dec")
+find_test_app() {
+    ls "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/WsPostTestApp.efi >/dev/null 2>&1
 }
 
-# Test 4: Core module INF exists
-Test-Check "Core module INF exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Firmware\Core\WSFirmwareCore.inf")
-}
+check "Firmware image (.fd) is generated" find_image
+check "Unit test application is generated" find_test_app
 
-# Test 5: Core source exists
-Test-Check "Core source file exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Firmware\Core\WSFirmwareCore.c")
-}
+echo ""
+echo "========================================"
+echo "  Results: $PASSED PASSED, $FAILED FAILED"
+echo "========================================"
 
-# Test 6: POST source exists
-Test-Check "POST source file exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Firmware\POST\WsPostManager.c")
-}
-
-# Test 7: EDK II is available
-Test-Check "EDK II is cloned" {
-    Test-Path $Edk2Root
-}
-
-# Test 8: QEMU is available
-Test-Check "QEMU is available" {
-    $qemuPath = "C:\msys64\mingw64\bin\qemu-system-x86_64.exe"
-    Test-Path $qemuPath
-}
-
-# Test 9: Build completes (if EDK II is available)
-Test-Check "Build completes successfully" {
-    if (-not (Test-Path $Edk2Root)) { return $false }
-    & "$ScriptDir\..\Scripts\build.ps1" 2>&1 | Out-Null
-    $LASTEXITCODE -eq 0
-}
-
-# Test 10: Firmware image is generated
-Test-Check "Firmware image (.fd) is generated" {
-    $searchDir = Join-Path $Edk2Root "Build\WSFirmwareQemu"
-    if (-not (Test-Path $searchDir)) { return $false }
-    $fdFiles = Get-ChildItem -Path $searchDir -Recurse -Filter "*.fd" -ErrorAction SilentlyContinue |
-               Where-Object { $_.Name -like "WSFirmwareQemu*" }
-    $fdFiles.Count -gt 0
-}
-
-Write-Host ""
-Write-Host "========================================" -ForegroundColor Cyan
-Write-Host "  Results: $Passed PASSED, $Failed FAILED, $Blocked BLOCKED" -ForegroundColor Cyan
-Write-Host "========================================" -ForegroundColor Cyan
-
-if ($Failed -gt 0) {
+if [ "$FAILED" -gt 0 ]; then
     exit 1
-}
+fi
 exit 0

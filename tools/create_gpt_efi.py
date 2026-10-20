@@ -1,8 +1,12 @@
 import struct, os
+from pathlib import Path
 
-shell_path = r'C:\Users\orimu\Desktop\WS.firmware\Tools\edk2-stable202605-r1-bin\x64\shell.efi'
-img_path = r'C:\Users\orimu\Desktop\WS.firmware\Tools\efiboot.img'
-shell_data = open(shell_path, 'rb').read()
+ROOT = Path(__file__).resolve().parents[1]
+shell_path = Path(os.environ.get('WS_SHELL_EFI', ROOT / 'tools' / 'shell.efi'))
+img_path = Path(os.environ.get('WS_GPT_IMG', ROOT / 'tools' / 'efiboot.img'))
+if not shell_path.is_file():
+    raise SystemExit(f'Shell image not found: {shell_path}. Set WS_SHELL_EFI to a valid shell.efi.')
+shell_data = shell_path.read_bytes()
 
 sector_size = 512
 disk_sectors = 204800  # 100MB

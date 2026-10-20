@@ -22,7 +22,7 @@ The firmware builds as an EDK II DXE driver targeting QEMU x86_64. It executes a
 ### What Works
 
 - EDK II integration as external workspace
-- Platform configuration for QEMU x86_64 (GCC5 toolchain)
+- Platform configuration for QEMU x86_64 (VS2022 on Windows, GCC on Linux)
 - Firmware Core DXE driver with POST Manager
 - 13-stage POST tracking (ENTRY → FIRMWARE → CPU → MEMORY → PLATFORM → PCI → STORAGE → DISPLAY → INPUT → USB → NETWORK → BOOT → COMPLETE)
 - Build/run/clean scripts for Windows and Linux
@@ -81,9 +81,9 @@ The stage registry in `WsPostManager.c` is the single source of truth for stage 
 ## Requirements
 
 - Windows or Linux
-- EDK II with BaseTools
-- Windows: MSYS2/UCRT64 with GCC, NASM, Python, and QEMU
-- Linux: GCC, NASM, Python 3, QEMU, and Git
+- EDK II with BaseTools (cloned and prepared automatically by the setup script)
+- Windows: Visual Studio 2022 (or Build Tools 2022), Python 3, Git, QEMU
+- Linux: GCC, make, NASM, Python 3, QEMU, Git, and iASL (`sudo apt-get install build-essential nasm qemu-system-x86 python3 git acpica-tools`)
 - ~2 GB disk for EDK II
 
 ## Quick Start
@@ -106,6 +106,11 @@ The stage registry in `WsPostManager.c` is the single source of truth for stage 
 .\Scripts\run.ps1
 # Linux:
 ./Scripts/run.sh
+
+# Useful run options (Windows run.ps1 and Linux run.sh share the flags):
+./Scripts/run.sh --headless                 # no window, returns after POST handoff
+./Scripts/run.sh --disk tools/test-disk.img # attach a disk image
+./Scripts/run.sh --help
 ```
 
 ## Development
@@ -127,9 +132,26 @@ The stage registry in `WsPostManager.c` is the single source of truth for stage 
 ### Run Tests
 
 ```powershell
+# Windows
 .\Tests\test_build.ps1
 .\Tests\test_boot.ps1
 ```
+
+```bash
+# Linux
+./Tests/test_build.sh
+./Tests/test_boot.sh
+```
+
+`test_build` validates the platform sources, toolchain and firmware build
+(outputs are written to `Build/test-build.log`). `test_boot` launches the
+firmware headless in QEMU and asserts that POST ran all stages, reported a
+summary and handed off to the boot manager (`Build/QemuState/*.log`).
+
+## Continuous Integration
+
+- `.github/workflows/validate.yml` — shell/Python syntax and repository consistency checks.
+- `.github/workflows/build.yml` — full Linux build (`Scripts/setup.sh`, `Scripts/build.sh`), the build and boot tests, and uploads the firmware images plus QEMU logs as artifacts.
 
 ## Documentation
 
@@ -141,4 +163,4 @@ Do not flash experimental builds to physical hardware. The initial development a
 
 ## License
 
-TBD.
+BSD-2-Clause-Patent. See [LICENSE](LICENSE).

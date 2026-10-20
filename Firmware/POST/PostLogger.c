@@ -14,9 +14,8 @@
 #include <Library/PrintLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
-#include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
-
+#include "PostDisplay.h"
 #include "PostLogger.h"
 
 ///
@@ -109,7 +108,6 @@ PostLoggerLog (
 {
   VA_LIST             Args;
   WS_POST_LOG_ENTRY   *Entry;
-  UINT64              Counter;
 
   if (Level >= PostLogLevelCount || Level > mLogLevel || Format == NULL) {
     return;
@@ -124,8 +122,7 @@ PostLoggerLog (
       mLogHead = (mLogHead + 1) % WS_POST_LOG_MAX_ENTRIES;
     }
 
-    Counter = GetPerformanceCounter ();
-    Entry->TimestampUs = GetTimeInNanoSecond (Counter) / 1000;
+    Entry->TimestampUs = PostGetTimeUs ();
     Entry->Level       = Level;
     Entry->PostCode    = PostCode;
 

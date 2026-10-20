@@ -67,11 +67,7 @@ PostDiagnosticSelectMode (
   OUT WS_POST_MODE *SelectedMode
   )
 {
-  EFI_STATUS Status;
-  EFI_EVENT KeyEvent;
-  EFI_EVENT TimerEvent;
-  EFI_EVENT Events[2];
-  UINTN EventIndex;
+  EFI_STATUS    Status;
   EFI_INPUT_KEY Key;
 
   if (SelectedMode == NULL) {
@@ -79,61 +75,40 @@ PostDiagnosticSelectMode (
   }
 
   *SelectedMode = DefaultMode;
-  KeyEvent = NULL;
-  TimerEvent = NULL;
 
   if (gST == NULL || gST->ConIn == NULL || gBS == NULL) {
     return EFI_NOT_READY;
   }
 
-  KeyEvent = gST->ConIn->WaitForKey;
-  if (KeyEvent == NULL) {
-    return EFI_NOT_READY;
-  }
-
-  Status = gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, NULL, NULL, &TimerEvent);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  Status = gBS->SetTimer (TimerEvent, TimerRelative, WS_DIAG_MODE_TIMEOUT_100NS);
-  if (EFI_ERROR (Status)) {
-    gBS->CloseEvent (TimerEvent);
-    return Status;
-  }
-
-  Events[0] = KeyEvent;
-  Events[1] = TimerEvent;
-
   PostDisplayModeSelection (DefaultMode);
 
-  Status = gBS->WaitForEvent (2, Events, &EventIndex);
-  if (!EFI_ERROR (Status) && EventIndex == 0) {
-    ZeroMem (&Key, sizeof (Key));
-    if (!EFI_ERROR (UiInputReadKey (&Key))) {
-      switch (Key.UnicodeChar) {
-        case L'd':
-        case L'D':
-          *SelectedMode = PostModeDiagnostic;
-          break;
-        case L'e':
-        case L'E':
-          *SelectedMode = PostModeExtended;
-          break;
-        case L'q':
-        case L'Q':
-          *SelectedMode = PostModeQuick;
-          break;
-        case L'n':
-        case L'N':
-        default:
-          *SelectedMode = PostModeNormal;
-          break;
-      }
+  //
+  // Polling is used instead of WaitForEvent so this also works when POST is
+  // invoked from a TPL_CALLBACK notification such as EndOfDxe.
+  //
+  Status = UiInputWaitKeyTimeout (&Key, WS_DIAG_MODE_TIMEOUT_100NS);
+  if (Status == EFI_SUCCESS) {
+    switch (Key.UnicodeChar) {
+      case L'd':
+      case L'D':
+        *SelectedMode = PostModeDiagnostic;
+        break;
+      case L'e':
+      case L'E':
+        *SelectedMode = PostModeExtended;
+        break;
+      case L'q':
+      case L'Q':
+        *SelectedMode = PostModeQuick;
+        break;
+      case L'n':
+      case L'N':
+      default:
+        *SelectedMode = PostModeNormal;
+        break;
     }
   }
 
-  gBS->CloseEvent (TimerEvent);
   Print (L"%s\n", PostDiagnosticModeName (*SelectedMode));
   return EFI_SUCCESS;
 }

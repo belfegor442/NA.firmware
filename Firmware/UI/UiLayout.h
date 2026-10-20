@@ -23,6 +23,7 @@ typedef struct {
   INT32 TraceRowCount;
   INT32 HwStatusTitleRow;
   INT32 HwStatusFirstRow;
+  INT32 SysInfoTitleRow;
   INT32 SysInfoFirstRow;
   INT32 MetricsTitleRow;
   INT32 MetricsFirstRow;

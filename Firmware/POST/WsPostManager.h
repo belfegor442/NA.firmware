@@ -20,10 +20,6 @@
 #define WS_POST_MANAGER_VERSION_MAJOR  1
 #define WS_POST_MANAGER_VERSION_MINOR  0
 
-#ifndef WS_FIRMWARE_PLATFORM
-#define WS_FIRMWARE_PLATFORM           "Unknown Platform"
-#endif
-
 ///
 /// Maximum number of POST stages tracked.
 ///

@@ -1,7 +1,8 @@
 @echo off
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" x86
+if not defined VSCMD_VER call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" x86
 
-set "WORKSPACE=C:\Users\belfegor442\Desktop\WS.firmware\edk2"
+set "WS_ROOT=%~dp0.."
+set "WORKSPACE=%WS_ROOT%\edk2"
 set "EDK_TOOLS_PATH=%WORKSPACE%\BaseTools"
 set "BASE_TOOLS_PATH=%WORKSPACE%\BaseTools"
 set "HOST_ARCH=IA32"
@@ -25,8 +26,8 @@ echo === Building GenFfs.exe ===
 nmake -nologo -f Makefile 2>&1
 if errorlevel 1 (echo FAILED: GenFfs.exe & exit /b 1)
 
-copy /Y "%BASE_TOOLS_PATH%\Bin\Win32\GenFfs.exe" "C:\Users\belfegor442\Desktop\WS.firmware\tools\GenFfs.exe"
+copy /Y "%BASE_TOOLS_PATH%\Bin\Win32\GenFfs.exe" "%~dp0GenFfs.exe"
 
 echo === Testing ===
-"C:\Users\belfegor442\Desktop\WS.firmware\tools\GenFfs.exe" --version 2>&1
+"%~dp0GenFfs.exe" --version 2>&1
 echo EXITCODE=%ERRORLEVEL%

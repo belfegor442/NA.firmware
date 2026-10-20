@@ -29,6 +29,16 @@
 ///
 STATIC WS_POST_MANAGER_CONTEXT  mPostContext;
 
+///
+/// Defined in Stages/PostStagePlatform.c. Resolves the platform identity from
+/// SMBIOS so the banner can show the real machine instead of a constant.
+///
+VOID
+PostPlatformDetectName (
+  VOID
+  );
+
+
 STATIC
 VOID
 PostManagerEmitEvent (
@@ -569,6 +579,12 @@ WsPostManagerInitializeMode (
   PostDisplaySetMode (Mode);
 
   //
+  // Resolve the platform identity before anything is drawn so the banner and
+  // status header show the real machine.
+  //
+  PostPlatformDetectName ();
+
+  //
   // Initialize logger.
   //
   PostLoggerInit (PostLogLevelNormal, WS_LOG_DEST_CONSOLE | WS_LOG_DEST_MEMORY);
@@ -644,7 +660,8 @@ WsPostManagerInitializeMode (
       Record.PostCode = Desc->PostCode;
     }
 
-    PostDisplayResult (Record.Result, Record.DurationUs);
+    PostDisplayStageResult ((UINT8)Index, Record.PostCode, Desc->Name,
+      Record.Result, Record.DurationUs);
 
 
     Status = PostRecordStage (&Record);
@@ -696,15 +713,16 @@ WsPostManagerInitializeMode (
   mPostContext.Stats.TotalDurationUs = mPostContext.TotalDurationUs;
 
   //
-  // QUICK mode intentionally omits optional probes. Do not let those
-  // expected SKIPPED results turn an otherwise healthy quick POST into a
-  // misleading non-PASS overall result.
+  // Derive the overall result from blocking conditions only. Optional stages
+  // that cannot run (no disk, no USB controller, no NIC) report UNAVAILABLE
+  // and must not mask an otherwise healthy POST. QUICK mode also reports
+  // SKIPPED for probes it intentionally omits, so the same rule applies.
   //
-  if (Mode == PostModeQuick &&
-      !mPostContext.RequiredStageFailed &&
-      !mPostContext.HasWarnings &&
-      !mPostContext.HasUnavailable &&
-      mPostContext.OverallResult == PostResultSkipped) {
+  if (mPostContext.RequiredStageFailed || mPostContext.Stats.ErrorCount > 0) {
+    mPostContext.OverallResult = PostResultError;
+  } else if (mPostContext.HasWarnings || mPostContext.Stats.WarningCount > 0) {
+    mPostContext.OverallResult = PostResultWarning;
+  } else {
     mPostContext.OverallResult = PostResultPass;
   }
 

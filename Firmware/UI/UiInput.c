@@ -1,7 +1,13 @@
 /** @file Shared firmware UI input helpers. */
 #include <Uefi.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/BaseMemoryLib.h>
 #include "UiInput.h"
+
+///
+/// Polling granularity for UiInputWaitKeyTimeout, in microseconds.
+///
+#define WS_INPUT_POLL_SLICE_US  100000
 
 EFI_STATUS
 EFIAPI
@@ -22,13 +28,14 @@ UiInputReadKey (
 
 EFI_STATUS
 EFIAPI
-UiInputWaitKey (
-  OUT EFI_INPUT_KEY *Key
+UiInputWaitKeyTimeout (
+  OUT EFI_INPUT_KEY *Key,
+  IN  UINT64        Timeout100Ns
   )
 {
-  EFI_STATUS Status;
-  EFI_EVENT Event;
-  UINTN Index;
+  UINT64      Remaining;
+  UINT64      SliceNs;
+  EFI_STATUS  Status;
 
   if (Key == NULL) {
     return EFI_INVALID_PARAMETER;
@@ -38,15 +45,40 @@ UiInputWaitKey (
     return EFI_NOT_READY;
   }
 
-  Event = gST->ConIn->WaitForKey;
-  if (Event == NULL) {
+  ZeroMem (Key, sizeof (*Key));
+
+  if (gST->ConIn->WaitForKey == NULL) {
     return EFI_NOT_READY;
   }
 
-  Status = gBS->WaitForEvent (1, &Event, &Index);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
+  Remaining = Timeout100Ns;
+  SliceNs   = (UINT64)WS_INPUT_POLL_SLICE_US * 10;
 
-  return gST->ConIn->ReadKeyStroke (gST->ConIn, Key);
+  for (;;) {
+    Status = gST->ConIn->ReadKeyStroke (gST->ConIn, Key);
+    if (!EFI_ERROR (Status)) {
+      return EFI_SUCCESS;
+    }
+
+    if (Timeout100Ns == 0) {
+      gBS->Stall (WS_INPUT_POLL_SLICE_US);
+      continue;
+    }
+
+    if (Remaining <= SliceNs) {
+      return EFI_TIMEOUT;
+    }
+
+    Remaining -= SliceNs;
+    gBS->Stall (WS_INPUT_POLL_SLICE_US);
+  }
+}
+
+EFI_STATUS
+EFIAPI
+UiInputWaitKey (
+  OUT EFI_INPUT_KEY *Key
+  )
+{
+  return UiInputWaitKeyTimeout (Key, 0);
 }

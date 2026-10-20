@@ -27,6 +27,120 @@
 
 STATIC EFI_GUID mAcpiTableGuid = { 0x8868E874, 0xE3F5, 0x11D3, { 0xBF, 0x21, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81 } };
 
+///
+/// Human-readable platform identity, resolved from SMBIOS type 1 at runtime.
+///
+STATIC CHAR16 mPlatformName[64] = L"Unknown Platform";
+
+CONST CHAR16 *
+PostPlatformGetName (
+  VOID
+  )
+{
+  return mPlatformName;
+}
+
+/**
+  Locate the SMBIOS entry point in the UEFI configuration tables.
+
+  @param[out] Smbios  Receives the entry point when found.
+
+  @retval TRUE   SMBIOS entry point found and usable.
+  @retval FALSE  SMBIOS unavailable.
+**/
+STATIC
+BOOLEAN
+PostPlatformLocateSmbios (
+  OUT SMBIOS_TABLE_ENTRY_POINT **Smbios
+  )
+{
+  UINTN Index;
+
+  *Smbios = NULL;
+
+  if (gST == NULL || gST->ConfigurationTable == NULL) {
+    return FALSE;
+  }
+
+  for (Index = 0; Index < gST->NumberOfTableEntries; Index++) {
+    if (CompareGuid (&gST->ConfigurationTable[Index].VendorGuid, &gEfiSmbiosTableGuid) &&
+        gST->ConfigurationTable[Index].VendorTable != NULL) {
+      *Smbios = (SMBIOS_TABLE_ENTRY_POINT *)gST->ConfigurationTable[Index].VendorTable;
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+VOID
+PostPlatformDetectName (
+  VOID
+  )
+{
+  SMBIOS_TABLE_ENTRY_POINT *Smbios;
+  SMBIOS_STRUCTURE         *Hdr;
+  UINT8                    *TableEnd;
+  UINT8                    *StrPtr;
+  CHAR16                   Manufacturer[32];
+  CHAR16                   Product[32];
+
+  CopyMem (mPlatformName, L"Unknown Platform", sizeof (L"Unknown Platform"));
+
+  if (!PostPlatformLocateSmbios (&Smbios) ||
+      Smbios->EntryPointLength < sizeof (SMBIOS_TABLE_ENTRY_POINT) ||
+      Smbios->TableAddress == 0 ||
+      Smbios->TableLength == 0) {
+    return;
+  }
+
+  Hdr      = (SMBIOS_STRUCTURE *)(UINTN)Smbios->TableAddress;
+  TableEnd = (UINT8 *)(UINTN)Smbios->TableAddress + Smbios->TableLength;
+
+  while ((UINT8 *)Hdr < TableEnd) {
+    if ((UINTN)(TableEnd - (UINT8 *)Hdr) < sizeof (SMBIOS_STRUCTURE) ||
+        Hdr->Length < sizeof (SMBIOS_STRUCTURE) ||
+        (UINT8 *)Hdr + Hdr->Length > TableEnd ||
+        Hdr->Type == 127) {
+      return;
+    }
+
+    StrPtr = (UINT8 *)Hdr + Hdr->Length;
+
+    if (Hdr->Type == 1 && Hdr->Length >= sizeof (SMBIOS_TABLE_TYPE1)) {
+      SMBIOS_TABLE_TYPE1 *Sys = (SMBIOS_TABLE_TYPE1 *)Hdr;
+
+      ZeroMem (Manufacturer, sizeof (Manufacturer));
+      ZeroMem (Product, sizeof (Product));
+
+      PostSmbiosGetString (StrPtr, Sys->Manufacturer, Manufacturer, ARRAY_SIZE (Manufacturer), (UINTN)(TableEnd - StrPtr));
+      PostSmbiosGetString (StrPtr, Sys->ProductName, Product, ARRAY_SIZE (Product), (UINTN)(TableEnd - StrPtr));
+
+      if (Manufacturer[0] != L'\0' && Product[0] != L'\0' &&
+          StrCmp (Manufacturer, Product) == 0) {
+        UnicodeSPrint (mPlatformName, sizeof (mPlatformName), L"%s", Product);
+      } else if (Manufacturer[0] != L'\0' && Product[0] != L'\0') {
+        UnicodeSPrint (mPlatformName, sizeof (mPlatformName), L"%s %s", Manufacturer, Product);
+      } else if (Product[0] != L'\0') {
+        UnicodeSPrint (mPlatformName, sizeof (mPlatformName), L"%s", Product);
+      } else if (Manufacturer[0] != L'\0') {
+        UnicodeSPrint (mPlatformName, sizeof (mPlatformName), L"%s", Manufacturer);
+      }
+      return;
+    }
+
+    while ((StrPtr + 1) < TableEnd && (*StrPtr != 0 || *(StrPtr + 1) != 0)) {
+      StrPtr++;
+    }
+    if ((StrPtr + 1) < TableEnd) {
+      StrPtr += 2;
+    } else {
+      return;
+    }
+    Hdr = (SMBIOS_STRUCTURE *)StrPtr;
+  }
+}
+
 STATIC
 BOOLEAN
 PostPlatformChecksumValid (
@@ -106,7 +220,7 @@ PostExecPlatform (
     EFI_ACPI_2_0_ROOT_SYSTEM_DESCRIPTION_POINTER *Rsdp;
 
     Rsdp = (EFI_ACPI_2_0_ROOT_SYSTEM_DESCRIPTION_POINTER *)AcpiTable;
-    AcpiValid = (CompareMem ((CONST VOID *)Rsdp->Signature, "RSD PTR ", 8) == 0) &&
+    AcpiValid = (Rsdp->Signature == EFI_ACPI_2_0_ROOT_SYSTEM_DESCRIPTION_POINTER_SIGNATURE) &&
                 PostPlatformChecksumValid ((CONST UINT8 *)Rsdp, 20);
 
     if (AcpiValid && Rsdp->Revision >= 2) {
@@ -198,6 +312,13 @@ PostExecPlatform (
             if (PostSmbiosGetString (StrPtr, Sys->SerialNumber, Buf, ARRAY_SIZE (Buf), (UINTN)(TableEnd - StrPtr))) {
               PostDisplayDetail (L"Serial Number", Buf);
             }
+
+            //
+            // Cache the platform identity for the banner/status header.
+            //
+            PostPlatformDetectName ();
+            PostDisplayDetail (L"Platform", PostPlatformGetName ());
+
             //
             // UUID display.
             //

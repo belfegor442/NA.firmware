@@ -2,17 +2,18 @@
 <#
 .SYNOPSIS
     Validates that WS.firmware builds successfully.
-.DESCRIPTION
-    Tests: configuration exists, build completes, firmware image generated.
 #>
 
 $ErrorActionPreference = "Stop"
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$WsFirmwareRoot = Split-Path -Parent $ScriptDir
-$Edk2Root = Join-Path (Split-Path -Parent $WsFirmwareRoot) "edk2"
-$Passed = 0
-$Failed = 0
-$Blocked = 0
+
+. (Join-Path (Split-Path -Parent $PSScriptRoot) "Scripts\ws-env.ps1")
+
+$WsRoot    = Get-WsRoot
+$Edk2Root  = Find-WsEdk2Root -WsRoot $WsRoot
+$ToolChain = $null
+$Passed    = 0
+$Failed    = 0
+$Blocked   = 0
 
 function Test-Check {
     param([string]$Name, [scriptblock]$Test)
@@ -37,61 +38,64 @@ Write-Host "  WS.firmware Build Tests" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host ""
 
-# Test 1: DSC file exists
 Test-Check "DSC configuration exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Platform\QEMU\WSFirmwareQemu.dsc")
+    Test-Path (Join-Path $WsRoot "Platform\QEMU\WSFirmwareQemu.dsc")
 }
 
-# Test 2: FDF file exists
 Test-Check "FDF configuration exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Platform\QEMU\WSFirmwareQemu.fdf")
+    Test-Path (Join-Path $WsRoot "Platform\QEMU\WSFirmwareQemu.fdf")
 }
 
-# Test 3: DEC package exists
 Test-Check "DEC package exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Firmware\WSFirmwarePkg.dec")
+    Test-Path (Join-Path $WsRoot "Firmware\WSFirmwarePkg.dec")
 }
 
-# Test 4: Core module INF exists
 Test-Check "Core module INF exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Firmware\Core\WSFirmwareCore.inf")
+    Test-Path (Join-Path $WsRoot "Firmware\Core\WSFirmwareCore.inf")
 }
 
-# Test 5: Core source exists
 Test-Check "Core source file exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Firmware\Core\WSFirmwareCore.c")
+    Test-Path (Join-Path $WsRoot "Firmware\Core\WSFirmwareCore.c")
 }
 
-# Test 6: POST source exists
 Test-Check "POST source file exists" {
-    Test-Path (Join-Path $WsFirmwareRoot "Firmware\POST\WsPostManager.c")
+    Test-Path (Join-Path $WsRoot "Firmware\POST\WsPostManager.c")
 }
 
-# Test 7: EDK II is available
-Test-Check "EDK II is cloned" {
-    Test-Path $Edk2Root
+Test-Check "EDK II is available" {
+    [bool]$Edk2Root
 }
 
-# Test 8: QEMU is available
+Test-Check "Toolchain is available" {
+    try {
+        $script:ToolChain = Find-WsToolchain -Edk2Root $Edk2Root
+        [bool]$script:ToolChain
+    } catch {
+        $false
+    }
+}
+
 Test-Check "QEMU is available" {
-    $qemuPath = "C:\msys64\mingw64\bin\qemu-system-x86_64.exe"
-    Test-Path $qemuPath
+    [bool](Find-WsQemu)
 }
 
-# Test 9: Build completes (if EDK II is available)
 Test-Check "Build completes successfully" {
-    if (-not (Test-Path $Edk2Root)) { return $false }
-    & "$ScriptDir\..\Scripts\build.ps1" 2>&1 | Out-Null
-    $LASTEXITCODE -eq 0
+    if (-not $Edk2Root -or -not $ToolChain) { return $false }
+    $result = Invoke-WsEdkBuild -WsRoot $WsRoot -Edk2Root $Edk2Root -ToolChain $ToolChain -PassThru
+    if ($result.ExitCode -ne 0) {
+        $result.Output | Select-Object -Last 30 | ForEach-Object { Write-Host "      $_" -ForegroundColor DarkGray }
+    }
+    $result.ExitCode -eq 0
 }
 
-# Test 10: Firmware image is generated
 Test-Check "Firmware image (.fd) is generated" {
-    $searchDir = Join-Path $Edk2Root "Build\WSFirmwareQemu"
-    if (-not (Test-Path $searchDir)) { return $false }
-    $fdFiles = Get-ChildItem -Path $searchDir -Recurse -Filter "*.fd" -ErrorAction SilentlyContinue |
-               Where-Object { $_.Name -like "WSFirmwareQemu*" }
-    $fdFiles.Count -gt 0
+    [bool](Find-WsFirmwareImage -WsRoot $WsRoot -BuildTarget DEBUG -ToolChain $ToolChain)
+}
+
+Test-Check "Unit test application is generated" {
+    if (-not $ToolChain) { return $false }
+    $buildDir = Get-WsBuildDir -WsRoot $WsRoot -BuildTarget DEBUG -ToolChain $ToolChain
+    Test-Path (Join-Path $buildDir "X64\WsPostTestApp.efi")
 }
 
 Write-Host ""

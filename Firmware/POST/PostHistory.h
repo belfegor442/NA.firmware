@@ -18,7 +18,11 @@
 
 #define WS_POST_HISTORY_MAGIC   0x504F5354  // "POST"
 #define WS_POST_HISTORY_VERSION 0x00000101  // 1.0
-#define WS_POST_HISTORY_MAX     8
+///
+/// 8 entries push the payload past the OVMF variable store limit
+/// (MaxVariableSize 0x8400); 4 entries keeps the NV write valid.
+///
+#define WS_POST_HISTORY_MAX     4
 
 ///
 /// NV variable name and GUID for persistence.

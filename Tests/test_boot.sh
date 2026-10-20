@@ -1,130 +1,114 @@
-#Requires -Version 5.1
-<#
-.SYNOPSIS
-    Validates that WS.firmware boots in QEMU and produces expected output.
-.DESCRIPTION
-    Launches QEMU with the firmware and captures serial output to verify
-    that WS.firmware code is executing.
-#>
+#!/bin/bash
+# WS.firmware Boot Tests
+#
+# Validates that WS.firmware boots in QEMU and completes POST.
+# Launches the firmware headless, captures serial/debug output, then checks
+# that POST executed, produced real stage results and handed control to the
+# boot manager. Mirrors Tests/test_boot.ps1.
 
-$ErrorActionPreference = "Stop"
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$WsFirmwareRoot = Split-Path -Parent $ScriptDir
-$Edk2Root = Join-Path (Split-Path -Parent $WsFirmwareRoot) "edk2"
-$Passed = 0
-$Failed = 0
-$Blocked = 0
+set -uo pipefail
 
-function Test-Check {
-    param([string]$Name, [scriptblock]$Test)
-    Write-Host "  Testing: $Name ... " -NoNewline
-    try {
-        $result = & $Test
-        if ($result -eq $true) {
-            Write-Host "[PASS]" -ForegroundColor Green
-            $script:Passed++
-        } else {
-            Write-Host "[FAIL]" -ForegroundColor Red
-            $script:Failed++
-        }
-    } catch {
-        Write-Host "[BLOCKED] $($_.Exception.Message)" -ForegroundColor Yellow
-        $script:Blocked++
-    }
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+WS_ROOT="$(dirname "$SCRIPT_DIR")"
+BOOT_TIMEOUT="${WS_BOOT_TIMEOUT:-25}"
+PASSED=0
+FAILED=0
+STATE_DIR="$WS_ROOT/Build/QemuState"
+SERIAL_LOG="$STATE_DIR/test-serial.log"
+DEBUG_LOG="$STATE_DIR/test-debugcon.log"
+
+check() {
+    local name="$1"; shift
+    printf "  Testing: %s ... " "$name"
+    if "$@" >/dev/null 2>&1; then
+        echo "[PASS]"
+        PASSED=$((PASSED + 1))
+    else
+        echo "[FAIL]"
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
 }
 
-Write-Host "========================================" -ForegroundColor Cyan
-Write-Host "  WS.firmware Boot Tests" -ForegroundColor Cyan
-Write-Host "========================================" -ForegroundColor Cyan
-Write-Host ""
-
-# Test 1: Firmware image exists
-$firmwarePath = $null
-Test-Check "Firmware image exists" {
-    $searchDir = Join-Path $Edk2Root "Build\WSFirmwareQemu"
-    $fdFiles = Get-ChildItem -Path $searchDir -Recurse -Filter "*.fd" -ErrorAction SilentlyContinue |
-               Where-Object { $_.Name -like "WSFirmwareQemu*" } |
-               Sort-Object LastWriteTime -Descending |
-               Select-Object -First 1
-    if ($fdFiles) {
-        $script:firmwarePath = $fdFiles.FullName
-        return $true
-    }
-    return $false
+find_image() {
+    local fv
+    for fv in "$WS_ROOT"/Build/WSFirmwareQemu/*/FV; do
+        [ -d "$fv" ] || continue
+        [ -f "$fv/OVMF_CODE.fd" ] || continue
+        [ -f "$fv/OVMF_VARS.fd" ] || continue
+        CODE_FD="$fv/OVMF_CODE.fd"
+        return 0
+    done
+    return 1
 }
 
-# Test 2: QEMU is available
-Test-Check "QEMU is available" {
-    $qemu = Get-Command qemu-system-x86_64 -ErrorAction SilentlyContinue
-    if ($qemu) {
-        $script:qemuPath = $qemu.Source
-    } else {
-        $fallback = "C:\msys64\mingw64\bin\qemu-system-x86_64.exe"
-        if (Test-Path $fallback) {
-            $script:qemuPath = $fallback
-        } else {
-            $script:qemuPath = $null
-        }
-    }
-    return [bool]$script:qemuPath
-}
+echo "========================================"
+echo "  WS.firmware Boot Tests"
+echo "========================================"
+echo ""
 
-# Test 3: QEMU boots (with timeout)
-Test-Check "QEMU boots firmware (10s timeout)" {
-    if (-not $script:firmwarePath) { return $false }
-    $qemuPath = $script:qemuPath
-    if (-not $qemuPath) { return $false }
+CODE_FD=""
+have_image=1
+have_qemu=1
+check "Firmware image exists" find_image || have_image=0
+check "QEMU is available" command -v qemu-system-x86_64 || have_qemu=0
 
-    # Create a serial output log file
-    $logFile = Join-Path $env:TEMP "wsfirmware_boot_test.log"
-    if (Test-Path $logFile) { Remove-Item $logFile -Force }
-
-    # Launch QEMU with serial output redirected to file, kill after timeout
-    $proc = Start-Process -FilePath $qemuPath -ArgumentList @(
-        "-bios", $script:firmwarePath,
-        "-machine", "q35",
-        "-m", "256M",
-        "-cpu", "qemu64",
-        "-nographic",
-        "-serial", "file:$logFile",
-        "-no-reboot"
-    ) -PassThru -WindowStyle Hidden
-
-    # Wait up to 10 seconds
-    $waited = 0
-    while (-not $proc.HasExited -and $waited -lt 10) {
-        Start-Sleep -Seconds 1
-        $waited++
-    }
-
-    # Kill QEMU if still running
-    if (-not $proc.HasExited) {
-        $proc.Kill()
-        $proc.WaitForExit()
-    }
-
-    # Check if log file has content (firmware produced output)
-    if (Test-Path $logFile) {
-        $logContent = Get-Content $logFile -Raw
-        $hasOutput = $logContent.Length -gt 10
-        if ($hasOutput) {
-            Write-Host ""
-            Write-Host "  Serial output:" -ForegroundColor Gray
-            $logContent -split "`n" | Select-Object -First 20 | ForEach-Object {
-                Write-Host "    $_" -ForegroundColor DarkGray
-            }
-        }
-        return $hasOutput
-    }
-    return $false
-}
-
-Write-Host ""
-Write-Host "========================================" -ForegroundColor Cyan
-Write-Host "  Results: $Passed PASSED, $Failed FAILED, $Blocked BLOCKED" -ForegroundColor Cyan
-Write-Host "========================================" -ForegroundColor Cyan
-
-if ($Failed -gt 0) {
+if [ "$have_image" -eq 0 ] || [ "$have_qemu" -eq 0 ]; then
+    echo ""
+    echo "Cannot boot: firmware image or QEMU missing."
+    echo "Run ./Scripts/build.sh first."
     exit 1
+fi
+
+mkdir -p "$STATE_DIR"
+rm -f "$SERIAL_LOG" "$DEBUG_LOG"
+
+boot_test() {
+    "$WS_ROOT/Scripts/run.sh" \
+        --headless \
+        --timeout "$BOOT_TIMEOUT" \
+        --serial-log "$SERIAL_LOG" \
+        --debug-log "$DEBUG_LOG" >/dev/null 2>&1
 }
+
+check "QEMU boots firmware and POST completes" boot_test
+
+summary_ok() {
+    grep -qE "POST SEQUENCE( SUMMARY)?" "$SERIAL_LOG" 2>/dev/null
+}
+check "POST summary reported on console" summary_ok
+
+stages_ok() {
+    local stage
+    for stage in FIRMWARE CPU MEMORY PLATFORM PCI STORAGE DISPLAY INPUT USB NETWORK BOOT; do
+        if ! grep -q "$stage" "$SERIAL_LOG" 2>/dev/null; then
+            echo "      Missing stage: $stage" >&2
+            return 1
+        fi
+    done
+    return 0
+}
+check "POST ran the full stage sequence" stages_ok
+
+no_fail() {
+    ! grep -qE "OVERALL[[:space:]]+\[FAIL\]" "$SERIAL_LOG" 2>/dev/null
+}
+check "No POST stage reported an unexpected failure" no_fail
+
+echo ""
+if [ -f "$SERIAL_LOG" ]; then
+    echo "  Serial output tail:"
+    tail -n 15 "$SERIAL_LOG" 2>/dev/null \
+        | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' \
+        | sed 's/^/    /'
+fi
+
+echo ""
+echo "========================================"
+echo "  Results: $PASSED PASSED, $FAILED FAILED"
+echo "========================================"
+
+if [ "$FAILED" -gt 0 ]; then
+    exit 1
+fi
 exit 0

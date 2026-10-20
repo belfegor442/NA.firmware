@@ -10,7 +10,7 @@ VOID PostDisplayBanner(VOID);
 VOID PostDisplayStageHeader(IN UINT8 StageNumber, IN CONST CHAR16 *Name, IN UINT8 PostCode);
 VOID PostDisplayDetail(IN CONST CHAR16 *Label, IN CONST CHAR16 *Value);
 VOID PostDisplayDetailInt(IN CONST CHAR16 *Label, IN UINT64 Value);
-VOID PostDisplayStageResult(IN UINT8 PostCode, IN CONST CHAR16 *Name, IN WS_POST_RESULT Result, IN UINT64 DurationUs);
+VOID PostDisplayStageResult(IN UINT8 StageNumber, IN UINT8 PostCode, IN CONST CHAR16 *Name, IN WS_POST_RESULT Result, IN UINT64 DurationUs);
 VOID PostDisplayResult(IN WS_POST_RESULT Result, IN UINT64 DurationUs);
 VOID PostDisplaySummary(IN WS_POST_MANAGER_CONTEXT *Context);
 VOID PostDisplayCompactSummary(IN WS_POST_MANAGER_CONTEXT *Context);

@@ -29,6 +29,9 @@
   PcdLib
   MemoryAllocationLib
   TimerLib
+  IoLib
+  UefiBootManagerLib
+  DevicePathLib
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
@@ -73,10 +76,23 @@
   gEfiUsbIoProtocolGuid
   gEfiUsb2HcProtocolGuid
   gEfiSimpleNetworkProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiSimpleTextOutProtocolGuid
+  gEfiSimpleTextInProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gEfiPciIoProtocolGuid
+  gEfiSerialIoProtocolGuid
 
 [Guids]
   gEfiSmbiosTableGuid
   gEfiAcpiTableGuid
+  gEfiEndOfDxeEventGroupGuid
+  gEfiEventReadyToBootGuid
 
+#
+# POST runs from the EndOfDxe notification, so the driver itself must be
+# dispatched as early as possible. A constant TRUE depex removes any ordering
+# constraint and avoids racing the hardware drivers it inspects.
+#
 [Depex]
-  gEfiSimpleTextOutProtocolGuid
+  TRUE

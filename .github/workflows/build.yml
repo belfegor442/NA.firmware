@@ -18,10 +18,34 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential nasm python3 uuid-dev libssl-dev iasl qemu-system-x86 git
+          sudo apt-get install -y build-essential nasm python3 uuid-dev libssl-dev acpica-tools qemu-system-x86 git
 
       - name: Setup EDK II
         run: bash ./Scripts/setup.sh
 
       - name: Build WS.firmware
         run: bash ./Scripts/build.sh DEBUG
+
+      - name: Build tests
+        run: bash ./Tests/test_build.sh
+
+      - name: Boot tests
+        run: bash ./Tests/test_boot.sh
+        env:
+          WS_BOOT_TIMEOUT: "60"
+
+      - name: Upload firmware image
+        uses: actions/upload-artifact@v4
+        with:
+          name: WSFirmwareQemu-DEBUG
+          path: Build/WSFirmwareQemu/**/FV/*.fd
+          if-no-files-found: error
+
+      - name: Upload boot logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-logs
+          path: |
+            Build/QemuState/*.log
+          if-no-files-found: ignore

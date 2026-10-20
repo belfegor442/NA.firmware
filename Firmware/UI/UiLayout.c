@@ -29,6 +29,7 @@ UiLayoutCalculate (
 {
   INT32 AvailRows;
   INT32 SeqRows;
+  INT32 OpRows;
   INT32 TraceRows;
 
   if (Layout == NULL) {
@@ -73,32 +74,25 @@ UiLayoutCalculate (
   }
 
   //
-  // Left column:
-  //   sequence title + header + rows
-  //   one separator row
-  //   current-operation title + three content rows
-  //   one separator row
-  //   trace title + trace rows
+  // Left column: the sequence list, the current-operation panel and the
+  // trace must tile the content area exactly so no dead rows are left and
+  // nothing spills onto the status bar.
   //
-  // The sequence and trace areas share the available height instead of
-  // assuming a fixed 25-row terminal. This prevents overlap with the status
-  // bar at 20/25/30-row consoles.
+  //   title + header + N stage rows + gap + title + M op rows + gap +
+  //   title + T trace rows = AvailRows   with  6 non-content rows.
+  //
+  // All 13 stages are shown whenever they fit; the current-operation panel
+  // is capped at 12 rows (badge + details + progress bar); the trace gets
+  // whatever remains but never less than 3 rows.
   //
   AvailRows = Layout->ContentEndRow - Layout->ContentStartRow + 1;
-  SeqRows = (AvailRows - 9) / 2;
-  SeqRows = UiLayoutClamp (SeqRows, 1, 12);
 
-  if (TotalStages > 0 && SeqRows > (INT32)TotalStages) {
-    SeqRows = TotalStages;
+  SeqRows = (TotalStages > 0) ? (INT32)TotalStages : 1;
+  if (SeqRows > AvailRows - 13) {
+    SeqRows = AvailRows - 13;
   }
-
-  TraceRows = AvailRows - SeqRows - 9;
-  if (TraceRows < 1) {
-    TraceRows = 1;
-    SeqRows = AvailRows - 10;
-    if (SeqRows < 1) {
-      SeqRows = 1;
-    }
+  if (SeqRows < 1) {
+    SeqRows = 1;
   }
 
   Layout->SeqTableTitleRow = Layout->ContentStartRow;
@@ -109,30 +103,68 @@ UiLayoutCalculate (
   Layout->CurrentOpTitleRow =
     Layout->SeqTableFirstRow + Layout->SeqTableRowCount + 1;
   Layout->CurrentOpStartRow = Layout->CurrentOpTitleRow + 1;
-  Layout->CurrentOpEndRow = Layout->CurrentOpStartRow + 2;
+
+  OpRows = AvailRows - 6 - SeqRows - 3;
+  if (OpRows > 12) {
+    OpRows = 12;
+  }
+  if (OpRows < 1) {
+    OpRows = 1;
+  }
+  Layout->CurrentOpEndRow = Layout->CurrentOpStartRow + OpRows - 1;
 
   Layout->TraceTitleRow = Layout->CurrentOpEndRow + 2;
   Layout->TraceFirstRow = Layout->TraceTitleRow + 1;
+  TraceRows = AvailRows - 6 - SeqRows - OpRows;
+  if (TraceRows < 1) {
+    TraceRows = 1;
+  }
   Layout->TraceRowCount = TraceRows;
   Layout->TraceEndRow = Layout->TraceFirstRow + TraceRows - 1;
 
   //
-  // Right column. These sections deliberately have no artificial gaps:
-  // the title row itself is the separator. This allows the complete panel
-  // stack to fit on a 30-row console while leaving the renderer to clip
-  // individual optional rows on shorter screens.
+  // Right column: five panel titles plus the fixed HARDWARE STATUS (7),
+  // SYSTEM TELEMETRY (3) and MODE (4) rows consume 19 rows. What remains
+  // (Flex) is split between SYSTEM INFO and QUICK INFO so the stack always
+  // ends exactly on the content end row. Both renderers clip their item
+  // lists to the height the layout grants them.
   //
-  Layout->HwStatusTitleRow = Layout->ContentStartRow;
-  Layout->HwStatusFirstRow = Layout->HwStatusTitleRow + 1;
+  {
+    INT32 Flex;
+    INT32 SysRows;
 
-  Layout->SysInfoFirstRow = Layout->HwStatusFirstRow + 7;
+    Flex = AvailRows - 19;
+    if (Flex < 6) {
+      SysRows = (Flex > 0) ? ((Flex * 6) / 10) : 0;
+      if (Flex >= 5 && SysRows < 4) {
+        SysRows = 4;
+      }
+      if (SysRows > Flex) {
+        SysRows = Flex;
+      }
+    } else {
+      SysRows = (Flex * 6) / 10;
+      if (SysRows < 4) {
+        SysRows = 4;
+      }
+      if (SysRows > 10) {
+        SysRows = 10;
+      }
+    }
 
-  Layout->MetricsTitleRow = Layout->SysInfoFirstRow + 7;
-  Layout->MetricsFirstRow = Layout->MetricsTitleRow + 1;
+    Layout->HwStatusTitleRow = Layout->ContentStartRow;
+    Layout->HwStatusFirstRow = Layout->HwStatusTitleRow + 1;
 
-  Layout->ModeTitleRow = Layout->MetricsFirstRow + 3;
-  Layout->ModeFirstRow = Layout->ModeTitleRow + 1;
+    Layout->SysInfoTitleRow = Layout->HwStatusFirstRow + 7;
+    Layout->SysInfoFirstRow = Layout->SysInfoTitleRow + 1;
 
-  Layout->QuickInfoTitleRow = Layout->ModeFirstRow + 4;
-  Layout->QuickInfoFirstRow = Layout->QuickInfoTitleRow + 1;
+    Layout->MetricsTitleRow = Layout->SysInfoFirstRow + SysRows;
+    Layout->MetricsFirstRow = Layout->MetricsTitleRow + 1;
+
+    Layout->ModeTitleRow = Layout->MetricsFirstRow + 3;
+    Layout->ModeFirstRow = Layout->ModeTitleRow + 1;
+
+    Layout->QuickInfoTitleRow = Layout->ModeFirstRow + 4;
+    Layout->QuickInfoFirstRow = Layout->QuickInfoTitleRow + 1;
+  }
 }

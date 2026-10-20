@@ -1,19 +1,186 @@
 /** @file WS firmware UI renderer primitives. */
 #include <Uefi.h>
+#include <Uefi/UefiInternalFormRepresentation.h>
 #include <Library/UefiLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/PrintLib.h>
+#include <Protocol/GraphicsOutput.h>
 #include "UiRenderer.h"
 #include "UiTheme.h"
 
 
 STATIC INT32 mColumns = 80;
 STATIC INT32 mRows = 25;
+STATIC INT32 mCurColumn = 0;
+STATIC INT32 mCurRow = 0;
 
 STATIC INT32 UiRenderClamp(IN INT32 Value, IN INT32 Minimum, IN INT32 Maximum) {
   if (Value < Minimum) return Minimum;
   if (Value > Maximum) return Maximum;
   return Value;
+}
+
+//
+// Writing the very last cell of the display ((Columns-1, Rows-1)) makes
+// SimpleTextOutput wrap the cursor and scroll the whole screen.  Row limits
+// are therefore exclusive ends: the full width on normal rows, one cell
+// short on the final row.
+//
+STATIC
+INT32
+UiRenderRowLimit (
+  IN INT32 Row
+  )
+{
+  if (Row == mRows - 1) {
+    return (mColumns > 1) ? (mColumns - 1) : mColumns;
+  }
+  return mColumns;
+}
+
+//
+// Text grid the GOP framebuffer can actually show: same math the
+// GraphicsConsole driver uses to build its modes (glyph 8x19).
+//
+STATIC
+BOOLEAN
+UiRendererGetGopTextSize (
+  OUT UINTN *Columns,
+  OUT UINTN *Rows
+  )
+{
+  EFI_STATUS Status;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop;
+  UINTN Cols;
+  UINTN Rws;
+
+  *Columns = 0;
+  *Rows = 0;
+
+  if (gBS == NULL) {
+    return FALSE;
+  }
+
+  Status = gBS->LocateProtocol (
+                  &gEfiGraphicsOutputProtocolGuid,
+                  NULL,
+                  (VOID **)&Gop
+                  );
+  if (EFI_ERROR (Status) || Gop == NULL ||
+      Gop->Mode == NULL || Gop->Mode->Info == NULL) {
+    return FALSE;
+  }
+
+  if (Gop->Mode->Info->HorizontalResolution == 0 ||
+      Gop->Mode->Info->VerticalResolution == 0) {
+    return FALSE;
+  }
+
+  Cols = Gop->Mode->Info->HorizontalResolution / EFI_GLYPH_WIDTH;
+  Rws  = Gop->Mode->Info->VerticalResolution / EFI_GLYPH_HEIGHT;
+  if (Cols == 0 || Rws == 0) {
+    return FALSE;
+  }
+
+  *Columns = Cols;
+  *Rows = Rws;
+  return TRUE;
+}
+
+/**
+  Align SimpleTextOutput with the GOP framebuffer.
+
+  The console splitter may advertise a mode (e.g. 240x56 from the serial
+  terminal) that the graphics console cannot render.  While the splitter
+  mode disagrees with the GOP, QueryMode reports the oversized grid and
+  every write outside the real display is dropped.  Select the splitter
+  mode whose size matches the GOP so every console device agrees.
+**/
+EFI_STATUS
+UiRendererSyncGraphicsMode (
+  VOID
+  )
+{
+  UINTN GopCols;
+  UINTN GopRows;
+  UINTN MaxMode;
+  UINTN Mode;
+  UINTN Cols;
+  UINTN Rows;
+
+  if (gST == NULL || gST->ConOut == NULL || gST->ConOut->Mode == NULL) {
+    return EFI_NOT_READY;
+  }
+
+  if (!UiRendererGetGopTextSize (&GopCols, &GopRows)) {
+    return EFI_NOT_FOUND;
+  }
+
+  Mode = (UINTN)gST->ConOut->Mode->Mode;
+  if (!EFI_ERROR (gST->ConOut->QueryMode (
+                    gST->ConOut, Mode, &Cols, &Rows)) &&
+      Cols == GopCols && Rows == GopRows) {
+    return EFI_SUCCESS;
+  }
+
+  MaxMode = (UINTN)gST->ConOut->Mode->MaxMode;
+  for (Mode = 0; Mode < MaxMode; Mode++) {
+    if (EFI_ERROR (gST->ConOut->QueryMode (
+                      gST->ConOut, Mode, &Cols, &Rows))) {
+      continue;
+    }
+    if (Cols == GopCols && Rows == GopRows) {
+      return gST->ConOut->SetMode (gST->ConOut, Mode);
+    }
+  }
+
+  return EFI_NOT_FOUND;
+}
+
+/**
+  Report the active GOP framebuffer resolution in pixels.
+
+  The POST UI uses this to show a real RESOLUTION line instead of leaving
+  the graphics mode unknown.
+**/
+EFI_STATUS
+UiRendererGetGopResolution (
+  OUT UINTN *Width,
+  OUT UINTN *Height
+  )
+{
+  EFI_STATUS Status;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop;
+
+  if (Width == NULL || Height == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  *Width = 0;
+  *Height = 0;
+
+  if (gBS == NULL) {
+    return EFI_NOT_READY;
+  }
+
+  Status = gBS->LocateProtocol (
+                  &gEfiGraphicsOutputProtocolGuid,
+                  NULL,
+                  (VOID **)&Gop
+                  );
+  if (EFI_ERROR (Status) || Gop == NULL ||
+      Gop->Mode == NULL || Gop->Mode->Info == NULL) {
+    return EFI_NOT_FOUND;
+  }
+
+  if (Gop->Mode->Info->HorizontalResolution == 0 ||
+      Gop->Mode->Info->VerticalResolution == 0) {
+    return EFI_NOT_READY;
+  }
+
+  *Width = Gop->Mode->Info->HorizontalResolution;
+  *Height = Gop->Mode->Info->VerticalResolution;
+  return EFI_SUCCESS;
 }
 
 VOID UiRendererSetSize(IN INT32 Columns, IN INT32 Rows) {
@@ -31,6 +198,8 @@ UiRendererGetSize (
 {
   UINTN Cols;
   UINTN Rws;
+  UINTN GopCols;
+  UINTN GopRows;
 
   if (Columns == NULL || Rows == NULL) {
     return EFI_INVALID_PARAMETER;
@@ -52,6 +221,19 @@ UiRendererGetSize (
                     &Rws)) ||
       Cols == 0 || Rws == 0) {
     return EFI_DEVICE_ERROR;
+  }
+
+  //
+  // Never report a grid larger than the framebuffer can show, even if the
+  // splitter still advertises a stale oversized mode.
+  //
+  if (UiRendererGetGopTextSize (&GopCols, &GopRows)) {
+    if (Cols > GopCols) {
+      Cols = GopCols;
+    }
+    if (Rws > GopRows) {
+      Rws = GopRows;
+    }
   }
 
   *Columns = Cols;
@@ -95,12 +277,19 @@ UiRenderSetCursor (
 {
   if (gST == NULL || gST->ConOut == NULL ||
       Row < 0 || Column < 0 ||
-      Column >= mColumns || Row >= mRows) {
+      Column >= mColumns || Row >= mRows ||
+      Column >= UiRenderRowLimit (Row)) {
     return FALSE;
   }
 
-  return !EFI_ERROR (gST->ConOut->SetCursorPosition (
-    gST->ConOut, (UINTN)Column, (UINTN)Row));
+  if (EFI_ERROR (gST->ConOut->SetCursorPosition (
+                    gST->ConOut, (UINTN)Column, (UINTN)Row))) {
+    return FALSE;
+  }
+
+  mCurColumn = Column;
+  mCurRow = Row;
+  return TRUE;
 }
 VOID
 UiRenderClearRow (
@@ -108,13 +297,15 @@ UiRenderClearRow (
   )
 {
   INT32 Index;
+  INT32 Limit;
 
   if (!UiRenderSetCursor (0, Row)) {
     return;
   }
 
+  Limit = UiRenderRowLimit (Row);
   UiRenderColor (WS_COLOR_NORMAL);
-  for (Index = 0; Index < mColumns; Index++) {
+  for (Index = 0; Index < Limit; Index++) {
     Print (L" ");
   }
   UiRenderSetCursor (0, Row);
@@ -127,13 +318,15 @@ UiRenderClearRowRegion (
   )
 {
   INT32 Index;
+  INT32 Limit;
 
   if (!UiRenderSetCursor (StartCol, Row)) {
     return;
   }
 
   if (EndCol <= StartCol) return;
-  EndCol = UiRenderClamp (EndCol, StartCol, mColumns);
+  Limit = UiRenderRowLimit (Row);
+  EndCol = UiRenderClamp (EndCol, StartCol, Limit);
   for (Index = StartCol; Index < EndCol && Index < mColumns; Index++) {
     Print (L" ");
   }
@@ -146,6 +339,19 @@ UiRenderRepeatChar (
   )
 {
   INT32 Index;
+  INT32 Limit;
+
+  //
+  // Clip to the cells left on the current row so a full-width run can
+  // never write the final cell of the screen and scroll it.
+  //
+  Limit = UiRenderRowLimit (mCurRow) - mCurColumn;
+  if (Limit < 0) {
+    Limit = 0;
+  }
+  if (Count > Limit) {
+    Count = Limit;
+  }
 
   for (Index = 0; Index < Count; Index++) {
     Print (L"%c", Char);
@@ -157,8 +363,10 @@ UiRenderPadTo (
   )
 {
   INT32 Current;
+  INT32 Limit;
   Current = Col;
-  while (Current < mColumns) {
+  Limit = UiRenderRowLimit (mCurRow);
+  while (Current < Limit) {
     Print (L" ");
     Current++;
   }
@@ -186,8 +394,8 @@ UiRenderDrawHLine (
   IN CHAR16 RightChar
   )
 {
-  if (EndCol > mColumns) {
-    EndCol = mColumns;
+  if (EndCol > UiRenderRowLimit (Row)) {
+    EndCol = UiRenderRowLimit (Row);
   }
   if (EndCol <= StartCol + 1 || !UiRenderSetCursor (StartCol, Row)) {
     return;
@@ -210,8 +418,11 @@ UiRenderDrawBoxTitle (
   INT32 TitleLen;
   INT32 Pad;
 
-  if (EndCol >= mColumns) {
-    EndCol = mColumns - 1;
+  //
+  // EndCol is inclusive here; stop one cell earlier on the final row.
+  //
+  if (EndCol >= UiRenderRowLimit (Row)) {
+    EndCol = UiRenderRowLimit (Row) - 1;
   }
 
   if (EndCol <= StartCol + 1 || Title == NULL ||
@@ -234,7 +445,7 @@ UiRenderDrawBoxTitle (
 
   if (TitleLen > 0) {
     Print (L" ");
-    UiRenderColor (WS_COLOR_CYAN);
+    UiRenderColor (WS_COLOR_HEADER);
     for (Pad = 0; Pad < TitleLen; Pad++) {
       Print (L"%c", Title[Pad]);
     }
@@ -282,8 +493,8 @@ UiRenderDrawProgressBar (
   if (Width < 8) {
     Width = 8;
   }
-  if (Col + Width > mColumns) {
-    Width = mColumns - Col;
+  if (Col + Width > UiRenderRowLimit (Row)) {
+    Width = UiRenderRowLimit (Row) - Col;
   }
   if (Width < 8) {
     return;
@@ -336,8 +547,11 @@ UiRenderDrawBarGraph (
   if (Width < 1) {
     Width = 1;
   }
-  if (Col + Width > mColumns) {
-    Width = mColumns - Col;
+  //
+  // "[", "]", and the fill all take space after Col.
+  //
+  if (Col + Width + 2 > UiRenderRowLimit (Row)) {
+    Width = UiRenderRowLimit (Row) - Col - 2;
   }
   if (Width < 1) {
     return;
