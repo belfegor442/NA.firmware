@@ -71,7 +71,7 @@ public static class NaFirmwareEnvironmentNative
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool LookupPrivilegeValue(
         string systemName, string name, out Luid luid);
@@ -354,6 +354,7 @@ function Get-FreeBootOptionNumber {
 
 function Get-SecureBootState {
     try {
+        Enable-FirmwareWritePrivilege
         $variable = Get-FirmwareVariable -Name "SecureBoot" -Guid $script:SecureBootGuid
     } catch {
         return "Unreadable: $($_.Exception.Message)"
@@ -458,6 +459,7 @@ function Read-InstallManifest {
 
 function Invoke-Verify {
     param($Mount)
+    Enable-FirmwareWritePrivilege
     $directory = Join-Path $Mount.Root $script:RelativeDirectory
     $manifestPath = Join-Path $directory $script:ManifestName
     $manifest = Read-InstallManifest -ManifestPath $manifestPath
@@ -561,7 +563,7 @@ function Invoke-Install {
         Copy-Item -LiteralPath $application -Destination $temporaryImage
         $copiedHash = Get-FileSha256 -Path $temporaryImage
         if ($copiedHash -ne $sourceHash) { throw "Copied EFI image hash mismatch." }
-        Move-Item -LiteralPath $temporaryImage -Destination $targetFile -NoClobber
+        [IO.File]::Move($temporaryImage, $targetFile)
         if ((Get-FileSha256 -Path $targetFile) -ne $sourceHash) {
             throw "Installed EFI image failed post-copy hash verification."
         }
@@ -698,6 +700,7 @@ function Invoke-Uninstall {
 
         $bootNumber = [uint16]$manifest.BootOptionNumber
         $bootVariableName = "Boot{0:X4}" -f [int]$bootNumber
+        Enable-FirmwareWritePrivilege
         $bootVariable = Get-FirmwareVariable -Name $bootVariableName
         if ($null -ne $bootVariable -and
             -not (Test-EfiLoadOption -Data $bootVariable.Data -ExpectedPath ("\EFI\NorthAssembly\WSFirmwareBootMenuApp.efi") -ExpectedPartitionGuid ([string]$systemEsp.Partition.Guid))) {
@@ -710,7 +713,6 @@ function Invoke-Uninstall {
             return
         }
 
-        Enable-FirmwareWritePrivilege
         $order = Get-BootOrder
         $remainingOrder = @($order.Numbers | Where-Object { $_ -ne $bootNumber })
         if ($remainingOrder.Count -ne $order.Numbers.Count) {
