@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Installs, verifies, or removes the NA UEFI boot menu on the Windows system ESP.
+    Installs, updates, verifies, or removes the NA UEFI boot menu on the Windows system ESP.
 .DESCRIPTION
     Installation writes only EFI\NorthAssembly, one Boot#### variable, and
     appends that option to BootOrder after Windows' existing options. The
@@ -9,8 +9,9 @@
     Secure Boot enabled or unreadable, untrusted signing, invalid ESP layout,
     or an unverified installed image blocks installation.
 .PARAMETER Action
-    Install, Verify, Uninstall, or Plan. Plan is read-only; -WhatIf also
-    provides a read-only install preview.
+    Install, Update, Verify, Uninstall, Plan, or SelfTest. Update replaces
+    only the manifest-owned NA EFI image and does not modify firmware variables.
+    Plan is read-only; -WhatIf also provides a read-only install preview.
 .PARAMETER ApplicationPath
     Optional x64 EFI application to install. Defaults to the DEBUG build output.
 .PARAMETER Target
@@ -22,7 +23,7 @@
 
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = "High")]
 param(
-    [ValidateSet("Install", "Verify", "Uninstall", "Plan", "SelfTest")]
+    [ValidateSet("Install", "Update", "Verify", "Uninstall", "Plan", "SelfTest")]
     [string]$Action = "Install",
 
     [string]$ApplicationPath,
@@ -485,6 +486,161 @@ function Invoke-Verify {
     Write-Host "Existing Windows Boot Manager files were not accessed or modified."
 }
 
+function Invoke-Update {
+    $application = Get-DefaultApplication
+    [void](Test-EfiX64Application -Path $application)
+    $sourceHash = Get-FileSha256 -Path $application
+
+    if (-not (Test-Administrator)) {
+        throw "Update requires an elevated Administrator PowerShell session. No system changes made."
+    }
+    $secureBoot = Get-SecureBootState
+    if ($secureBoot -ne "Disabled") {
+        throw "Update blocked: Secure Boot state is '$secureBoot'. The unsigned EFI image is not certified for this policy; no files or firmware variables changed."
+    }
+
+    Enable-FirmwareWritePrivilege
+    $systemEsp = Get-SystemEsp
+    $script:SystemEsp = $systemEsp
+    $mount = $null
+    $updated = $false
+    $mount = Get-EspMount -SystemEsp $systemEsp
+    try {
+        $directory = Join-Path $mount.Root $script:RelativeDirectory
+        $manifestPath = Join-Path $directory $script:ManifestName
+        $imagePath = Join-Path $mount.Root $script:RelativeImage
+        $manifest = Read-InstallManifest -ManifestPath $manifestPath
+
+        if ($manifest.State -ne "Installed") {
+            throw "Existing NA installation is not in the Installed state; refusing to update it."
+        }
+        if (-not (Test-Path -LiteralPath $imagePath -PathType Leaf)) {
+            throw "Installed NA EFI image is missing; refusing to update an incomplete installation."
+        }
+
+        $installedHash = Get-FileSha256 -Path $imagePath
+        if ($installedHash -ne $manifest.Sha256) {
+            throw "Installed NA EFI image hash does not match its manifest; refusing to overwrite an unverified file."
+        }
+
+        $bootNumber = [uint16]$manifest.BootOptionNumber
+        $bootVariableName = "Boot{0:X4}" -f [int]$bootNumber
+        $bootVariable = Get-FirmwareVariable -Name $bootVariableName
+        if ($null -eq $bootVariable -or
+            -not (Test-EfiLoadOption -Data $bootVariable.Data `
+                    -ExpectedPath ("\EFI\NorthAssembly\WSFirmwareBootMenuApp.efi") `
+                    -ExpectedPartitionGuid ([string]$systemEsp.Partition.Guid))) {
+            throw "UEFI entry $bootVariableName is missing or does not target this NA image and ESP; refusing update."
+        }
+        $order = Get-BootOrder
+        if ($bootNumber -notin $order.Numbers) {
+            throw "UEFI entry $bootVariableName is not in BootOrder; refusing update because the installation is not selectable."
+        }
+
+        $stagedImage = $imagePath + ".na-update"
+        $backupImage = $imagePath + ".na-backup"
+        $stagedManifest = $manifestPath + ".na-update"
+        $backupManifest = $manifestPath + ".na-backup"
+        foreach ($temporaryPath in @($stagedImage, $backupImage, $stagedManifest, $backupManifest)) {
+            if (Test-Path -LiteralPath $temporaryPath) {
+                throw "Update recovery file already exists at '$temporaryPath'; inspect it before retrying."
+            }
+        }
+
+        $processDescription = "replace only the verified NA EFI image; preserve BootOrder, all UEFI variables, and Windows files"
+        if (-not $PSCmdlet.ShouldProcess($imagePath, $processDescription)) {
+            return
+        }
+
+        $manifest.Sha256 = $sourceHash
+        $updateUtc = [DateTime]::UtcNow.ToString("o")
+        $manifest.UpdatedUtc = $updateUtc
+        try {
+            Copy-Item -LiteralPath $application -Destination $stagedImage
+            if ((Get-FileSha256 -Path $stagedImage) -ne $sourceHash) {
+                throw "Staged EFI image failed SHA-256 verification."
+            }
+            [IO.File]::WriteAllText(
+                $stagedManifest,
+                ($manifest | ConvertTo-Json -Depth 5),
+                (New-Object Text.UTF8Encoding($false)))
+
+            [IO.File]::Move($imagePath, $backupImage)
+            [IO.File]::Move($stagedImage, $imagePath)
+            if ((Get-FileSha256 -Path $imagePath) -ne $sourceHash) {
+                throw "Updated EFI image failed post-replacement SHA-256 verification."
+            }
+
+            [IO.File]::Move($manifestPath, $backupManifest)
+            [IO.File]::Move($stagedManifest, $manifestPath)
+            $verifiedManifest = Read-InstallManifest -ManifestPath $manifestPath
+            if ($verifiedManifest.Sha256 -ne $sourceHash -or
+                (Get-FileSha256 -Path $imagePath) -ne $verifiedManifest.Sha256) {
+                throw "Updated image and install manifest did not verify after replacement."
+            }
+            $updated = $true
+        } catch {
+            $updateError = $_
+            $rollbackErrors = New-Object System.Collections.Generic.List[string]
+
+            if (Test-Path -LiteralPath $backupManifest -PathType Leaf) {
+                try {
+                    if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+                        $currentManifest = Read-InstallManifest -ManifestPath $manifestPath
+                        if ($currentManifest.Sha256 -ne $sourceHash -or
+                            $currentManifest.UpdatedUtc -ne $updateUtc) {
+                            throw "Current manifest changed during update; preserving it for manual inspection."
+                        }
+                        Remove-Item -LiteralPath $manifestPath -Force
+                    }
+                    [IO.File]::Move($backupManifest, $manifestPath)
+                } catch {
+                    $rollbackErrors.Add("manifest rollback failed: $($_.Exception.Message)")
+                }
+            }
+            if (Test-Path -LiteralPath $backupImage -PathType Leaf) {
+                try {
+                    if (Test-Path -LiteralPath $imagePath -PathType Leaf) {
+                        if ((Get-FileSha256 -Path $imagePath) -ne $sourceHash) {
+                            throw "Current EFI image changed during update; preserving it for manual inspection."
+                        }
+                        Remove-Item -LiteralPath $imagePath -Force
+                    }
+                    [IO.File]::Move($backupImage, $imagePath)
+                } catch {
+                    $rollbackErrors.Add("EFI image rollback failed: $($_.Exception.Message)")
+                }
+            }
+            foreach ($temporaryPath in @($stagedImage, $stagedManifest)) {
+                if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
+                    try {
+                        Remove-Item -LiteralPath $temporaryPath -Force
+                    } catch {
+                        $rollbackErrors.Add("temporary file cleanup failed for '$temporaryPath': $($_.Exception.Message)")
+                    }
+                }
+            }
+            if ($rollbackErrors.Count -gt 0) {
+                throw "Update failed: $($updateError.Exception.Message) Rollback needs manual attention: $($rollbackErrors -join '; ')"
+            }
+            throw "Update failed and the prior NA image/manifest were restored: $($updateError.Exception.Message)"
+        } finally {
+            if ($updated) {
+                foreach ($backupPath in @($backupImage, $backupManifest)) {
+                    if (Test-Path -LiteralPath $backupPath -PathType Leaf) {
+                        Remove-Item -LiteralPath $backupPath -Force -ErrorAction Stop
+                    }
+                }
+            }
+        }
+
+        Write-Host "Updated and verified $script:RelativeImage (SHA-256 $sourceHash)."
+        Write-Host "Boot####, BootOrder, Windows Boot Manager, and all other firmware variables were not changed."
+    } finally {
+        Remove-EspMount -Mount $mount
+    }
+}
+
 function Invoke-Install {
     $application = Get-DefaultApplication
     $imageBytes = Test-EfiX64Application -Path $application
@@ -812,6 +968,7 @@ function Invoke-SelfTest {
 $script:SystemEsp = $null
 switch ($Action) {
     "Install" { Invoke-Install }
+    "Update" { Invoke-Update }
     "Plan" { Invoke-Install }
     "Verify" {
         if (-not (Test-Administrator)) { throw "Verify requires an elevated Administrator PowerShell session to mount the ESP temporarily." }

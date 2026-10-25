@@ -51,9 +51,12 @@ memory training, or early hardware initialization. See
 [Docs/MSIIntegration.md](Docs/MSIIntegration.md) for the verified scope,
 limitations, USB test procedure, and recovery guidance.
 
-An internal ESP installer/uninstaller is implemented in
+An internal ESP installer/updater/uninstaller is implemented in
 `Scripts/install-uefi-internal.ps1`, including verification, rollback, and
-`-WhatIf` preview. It is **not currently ready for physical installation**:
+`-WhatIf` preview. The `Update` action replaces only the manifest-owned NA EFI
+image after validating its hash, GPT partition identity, boot entry and
+`BootOrder` membership; it does not modify NVRAM or Windows files. It is
+**not currently ready for first-time physical installation**:
 the EFI image is unsigned and this installer currently refuses to write the
 internal ESP unless Secure Boot reports disabled. Windows handoff has not been
 runtime tested on MSI hardware. The installer requires elevated PowerShell.

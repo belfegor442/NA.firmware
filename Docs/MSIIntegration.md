@@ -176,11 +176,18 @@ order, and a tested recovery route.
 ## Internal ESP installation status
 
 `Scripts/install-uefi-internal.ps1` implements internal ESP installation,
-verification, and removal. It detects the system-disk ESP without requiring a
-drive letter, verifies the x64 EFI image by SHA-256, records its owned files
-and boot-option number, and refuses to overwrite an existing NA directory. It
-requires elevated PowerShell and does not change the Windows loader. Installation
-is still **blocked for physical use** until the acceptance gates below are met:
+image update, verification, and removal. It detects the system-disk ESP without
+requiring a drive letter, verifies the x64 EFI image by SHA-256, records its
+owned files and boot-option number, and refuses to overwrite an existing NA
+directory. The `Update` action additionally validates the existing manifest,
+file hash, GPT partition, `Boot####` target and `BootOrder` membership before
+replacing only the NA EFI image. It stages and verifies the new image and
+manifest, keeps temporary rollback copies during replacement, and restores the
+old files if verification fails. It does not modify firmware variables or
+Windows files. It requires elevated PowerShell.
+
+First-time installation is still **blocked for physical use** until the
+acceptance gates below are met:
 
 1. The Windows handoff must be tested with a real Windows Boot Manager. The
    app's use of `EfiBootManagerBoot` is grounded in the included EDK II
@@ -214,6 +221,8 @@ BitLocker recovery key is available, and run PowerShell as Administrator:
 Get-AuthenticodeSignature .\Build\WSFirmwareQemu\DEBUG_VS2022\X64\Firmware\Core\WSFirmwareBootMenuApp\OUTPUT\WSFirmwareBootMenuApp.efi
 .\Scripts\install-uefi-internal.ps1 -Action Plan -MakeDefault
 .\Scripts\install-uefi-internal.ps1 -Action Install -MakeDefault
+# For an already-installed NA entry, update only its EFI application:
+.\Scripts\install-uefi-internal.ps1 -Action Update
 ```
 
 The plan/install commands must report Secure Boot as `Disabled`; otherwise the
@@ -224,6 +233,8 @@ one-time boot menu and select Windows Boot Manager, then run
 `.\Scripts\install-uefi-internal.ps1 -Action Uninstall` from elevated
 PowerShell. The uninstaller removes only the manifest-owned NA files and boot
 option. Do not proceed without a known-good Windows Boot Manager recovery path.
+`Update` requires the existing installation to be intact and verified, requests
+confirmation, and does not change `BootOrder`; it is not an installation action.
 
 ## Validation and remaining work
 
