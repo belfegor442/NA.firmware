@@ -554,7 +554,7 @@ function Invoke-Update {
 
         $manifest.Sha256 = $sourceHash
         $updateUtc = [DateTime]::UtcNow.ToString("o")
-        $manifest | Add-Member -NotePropertyName UpdatedUtc -NotePropertyValue $updateUtc
+        $manifest | Add-Member -NotePropertyName UpdatedUtc -NotePropertyValue $updateUtc -Force
         try {
             Copy-Item -LiteralPath $application -Destination $stagedImage
             if ((Get-FileSha256 -Path $stagedImage) -ne $sourceHash) {
@@ -964,13 +964,25 @@ function Invoke-SelfTest {
         Sha256 = "OLDHASH"
         State = "Installed"
     }
+    $existingTimestampFixture = [pscustomobject]@{
+        Schema = 1
+        Sha256 = "OLDHASH"
+        State = "Installed"
+        UpdatedUtc = "OLDTIMESTAMP"
+    }
     $updatedUtcFixture = [DateTime]::UtcNow.ToString("o")
     $manifestFixture.Sha256 = "NEWHASH"
     $manifestFixture | Add-Member -NotePropertyName UpdatedUtc -NotePropertyValue $updatedUtcFixture
+    $existingTimestampFixture.Sha256 = "NEWHASH"
+    $existingTimestampFixture | Add-Member -NotePropertyName UpdatedUtc -NotePropertyValue $updatedUtcFixture -Force
     $manifestRoundTrip = $manifestFixture | ConvertTo-Json | ConvertFrom-Json
-    Assert-Test "Update metadata can be added to existing manifests without losing strict-mode safety" (
+    $existingTimestampRoundTrip = $existingTimestampFixture | ConvertTo-Json | ConvertFrom-Json
+    Assert-Test "Update metadata can be added when the existing manifest has no update timestamp" (
         ($manifestRoundTrip.Sha256 -eq "NEWHASH") -and
         ($manifestRoundTrip.UpdatedUtc -eq $updatedUtcFixture))
+    Assert-Test "Update metadata replaces an existing update timestamp" (
+        ($existingTimestampRoundTrip.Sha256 -eq "NEWHASH") -and
+        ($existingTimestampRoundTrip.UpdatedUtc -eq $updatedUtcFixture))
     if ($script:SelfTestFailed -gt 0) {
         throw "Installer self-tests: $($script:SelfTestPassed) passed, $($script:SelfTestFailed) failed."
     }
