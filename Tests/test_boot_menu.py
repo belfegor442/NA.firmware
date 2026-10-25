@@ -166,10 +166,12 @@ def run_test(args):
                 raise RuntimeError("UEFI boot menu did not start from virtual FAT media")
             if not wait_for_any_text(
                 debug_log,
-                ("[NA] UEFI boot menu rendered through firmware text console",),
+                (
+                    "[NA] UEFI boot menu rendered through firmware text console without clearing the screen",
+                ),
                 5,
             ):
-                raise RuntimeError("Boot menu did not render through the UEFI text console")
+                raise RuntimeError("Boot menu did not render through the non-clearing UEFI text path")
             client.key("w")
             if not wait_for_any_text(
                 debug_log,

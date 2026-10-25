@@ -255,7 +255,9 @@ the cause of a black display on the target board. The menu uses UEFI Simple
 Text Output and returns to the firmware boot manager if a console operation
 fails; the QEMU test validates the text-console call path, but MSI console
 output still requires physical verification. The diagnostic application keeps
-its separate GOP dashboard renderer.
+its separate GOP dashboard renderer. The boot menu does not clear the
+framebuffer before writing text, so a text-console rendering failure does not
+deliberately turn the display black.
 
 If the automatic Windows handoff returns an error, the menu now returns that
 error to BDS immediately instead of waiting forever for another key. OVMF's

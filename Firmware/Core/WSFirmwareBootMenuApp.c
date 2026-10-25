@@ -250,13 +250,13 @@ BootMenuRender (
 
   if (gST == NULL || gST->ConOut == NULL ||
       gST->ConOut->OutputString == NULL ||
-      gST->ConOut->ClearScreen == NULL) {
+      gST->ConOut->SetCursorPosition == NULL) {
     return EFI_UNSUPPORTED;
   }
 
-  Status = gST->ConOut->ClearScreen (gST->ConOut);
+  Status = gST->ConOut->SetCursorPosition (gST->ConOut, 0, 0);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "[NA] Boot menu console clear failed: %r\n", Status));
+    DEBUG ((DEBUG_ERROR, "[NA] Boot menu console cursor setup failed: %r\n", Status));
     return Status;
   }
 
@@ -304,7 +304,7 @@ BootMenuRender (
   }
 
   DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu rendered, selection=%u\n", Selected));
-  DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu rendered through firmware text console\n"));
+  DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu rendered through firmware text console without clearing the screen\n"));
   return EFI_SUCCESS;
 }
 
