@@ -140,6 +140,8 @@ BootMenuDiagnosticOpen (
   EFI_STATUS                     Status;
   EFI_LOADED_IMAGE_PROTOCOL     *LoadedImage;
   EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *FileSystem;
+  EFI_HANDLE                     FileSystemHandle;
+  EFI_DEVICE_PATH_PROTOCOL      *DevicePath;
   EFI_FILE_PROTOCOL             *Root;
   EFI_DEVICE_PATH_PROTOCOL      *Node;
   FILEPATH_DEVICE_PATH          *FilePathNode;
@@ -170,12 +172,38 @@ BootMenuDiagnosticOpen (
                   (VOID **)&FileSystem
                   );
   if (EFI_ERROR (Status) || FileSystem == NULL) {
-    return Status;
+    DevicePath = DevicePathFromHandle (LoadedImage->DeviceHandle);
+    if (DevicePath == NULL) {
+      DEBUG ((DEBUG_ERROR, "[NA] Diagnostic log: image device has no device path; direct SimpleFileSystem lookup failed: %r\n", Status));
+      return EFI_UNSUPPORTED;
+    }
+
+    FileSystemHandle = NULL;
+    Status = gBS->LocateDevicePath (
+                    &gEfiSimpleFileSystemProtocolGuid,
+                    &DevicePath,
+                    &FileSystemHandle
+                    );
+    if (EFI_ERROR (Status) || FileSystemHandle == NULL) {
+      DEBUG ((DEBUG_ERROR, "[NA] Diagnostic log: no SimpleFileSystem handle matched the image device path: %r\n", Status));
+      return Status;
+    }
+
+    Status = gBS->HandleProtocol (
+                    FileSystemHandle,
+                    &gEfiSimpleFileSystemProtocolGuid,
+                    (VOID **)&FileSystem
+                    );
+    if (EFI_ERROR (Status) || FileSystem == NULL) {
+      DEBUG ((DEBUG_ERROR, "[NA] Diagnostic log: matched filesystem handle has no protocol: %r\n", Status));
+      return Status;
+    }
   }
 
   Root = NULL;
   Status = FileSystem->OpenVolume (FileSystem, &Root);
   if (EFI_ERROR (Status) || Root == NULL) {
+    DEBUG ((DEBUG_ERROR, "[NA] Diagnostic log: could not open matched filesystem volume: %r\n", Status));
     return Status;
   }
 
