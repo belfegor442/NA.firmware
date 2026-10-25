@@ -22,6 +22,7 @@
 #define NA_BOOT_DIAGNOSTIC_LOG_NAME     L"boot-diagnostic.log"
 #define NA_BOOT_DIAGNOSTIC_PATH_CHARS   512
 #define NA_BOOT_DIAGNOSTIC_MAX_BYTES    4096
+#define NA_BOOT_DIAGNOSTIC_INTERNAL_PATH L"\\EFI\\NorthAssembly\\boot-diagnostic.log"
 
 typedef enum {
   NaMenuDiagnostics = 0,
@@ -96,6 +97,42 @@ BootMenuDiagnosticClose (
 
 STATIC
 EFI_STATUS
+BootMenuDiagnosticOpenPath (
+  IN EFI_FILE_PROTOCOL  *Root,
+  IN CONST CHAR16       *Path
+  )
+{
+  EFI_STATUS         Status;
+  EFI_FILE_PROTOCOL *ExistingFile;
+
+  ExistingFile = NULL;
+  Status = Root->Open (
+                   Root,
+                   &ExistingFile,
+                   (CHAR16 *)Path,
+                   EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE,
+                   0
+                   );
+  if (!EFI_ERROR (Status)) {
+    Status = ExistingFile->Delete (ExistingFile);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+  } else if (Status != EFI_NOT_FOUND) {
+    return Status;
+  }
+
+  return Root->Open (
+                 Root,
+                 &mBootDiagnosticFile,
+                 (CHAR16 *)Path,
+                 EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE,
+                 0
+                 );
+}
+
+STATIC
+EFI_STATUS
 BootMenuDiagnosticOpen (
   IN EFI_HANDLE  ImageHandle
   )
@@ -104,7 +141,6 @@ BootMenuDiagnosticOpen (
   EFI_LOADED_IMAGE_PROTOCOL     *LoadedImage;
   EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *FileSystem;
   EFI_FILE_PROTOCOL             *Root;
-  EFI_FILE_PROTOCOL             *ExistingFile;
   EFI_DEVICE_PATH_PROTOCOL      *Node;
   FILEPATH_DEVICE_PATH          *FilePathNode;
   CHAR16                         FilePath[NA_BOOT_DIAGNOSTIC_PATH_CHARS];
@@ -123,62 +159,8 @@ BootMenuDiagnosticOpen (
                   (VOID **)&LoadedImage
                   );
   if (EFI_ERROR (Status) || LoadedImage == NULL ||
-      LoadedImage->DeviceHandle == NULL || LoadedImage->FilePath == NULL) {
+      LoadedImage->DeviceHandle == NULL) {
     return EFI_NOT_FOUND;
-  }
-
-  FilePathNode = NULL;
-  for (Node = LoadedImage->FilePath;
-       !IsDevicePathEnd (Node);
-       Node = NextDevicePathNode (Node)) {
-    if ((DevicePathType (Node) == MEDIA_DEVICE_PATH) &&
-        (DevicePathSubType (Node) == MEDIA_FILEPATH_DP)) {
-      FilePathNode = (FILEPATH_DEVICE_PATH *)Node;
-    }
-  }
-  if (FilePathNode == NULL) {
-    return EFI_NOT_FOUND;
-  }
-
-  NodeLength = DevicePathNodeLength ((EFI_DEVICE_PATH_PROTOCOL *)FilePathNode);
-  PathOffset = OFFSET_OF (FILEPATH_DEVICE_PATH, PathName);
-  if ((NodeLength <= PathOffset) ||
-      (((NodeLength - PathOffset) % sizeof (CHAR16)) != 0)) {
-    return EFI_COMPROMISED_DATA;
-  }
-
-  PathCapacity = (NodeLength - PathOffset) / sizeof (CHAR16);
-  for (PathLength = 0; PathLength < PathCapacity; PathLength++) {
-    if (FilePathNode->PathName[PathLength] == L'\0') {
-      break;
-    }
-  }
-  if ((PathLength == 0) || (PathLength == PathCapacity) ||
-      (PathLength >= ARRAY_SIZE (FilePath))) {
-    return EFI_COMPROMISED_DATA;
-  }
-
-  Status = StrCpyS (FilePath, ARRAY_SIZE (FilePath), FilePathNode->PathName);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-  DirectoryLength = PathLength;
-  while ((DirectoryLength > 0) && (FilePath[DirectoryLength - 1] != L'\\')) {
-    DirectoryLength--;
-  }
-  if (DirectoryLength == 0 ||
-      DirectoryLength + StrLen (NA_BOOT_DIAGNOSTIC_LOG_NAME) >= ARRAY_SIZE (DiagnosticPath)) {
-    return EFI_COMPROMISED_DATA;
-  }
-
-  FilePath[DirectoryLength] = L'\0';
-  Status = StrCpyS (DiagnosticPath, ARRAY_SIZE (DiagnosticPath), FilePath);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-  Status = StrCatS (DiagnosticPath, ARRAY_SIZE (DiagnosticPath), NA_BOOT_DIAGNOSTIC_LOG_NAME);
-  if (EFI_ERROR (Status)) {
-    return Status;
   }
 
   FileSystem = NULL;
@@ -197,32 +179,56 @@ BootMenuDiagnosticOpen (
     return Status;
   }
 
-  ExistingFile = NULL;
-  Status = Root->Open (
-                   Root,
-                   &ExistingFile,
-                   DiagnosticPath,
-                   EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE,
-                   0
-                   );
-  if (!EFI_ERROR (Status)) {
-    Status = ExistingFile->Delete (ExistingFile);
-    if (EFI_ERROR (Status)) {
-      (VOID)Root->Close (Root);
-      return Status;
+  Status = BootMenuDiagnosticOpenPath (Root, NA_BOOT_DIAGNOSTIC_INTERNAL_PATH);
+  if (EFI_ERROR (Status) && (LoadedImage->FilePath != NULL)) {
+    FilePathNode = NULL;
+    for (Node = LoadedImage->FilePath;
+         !IsDevicePathEnd (Node);
+         Node = NextDevicePathNode (Node)) {
+      if ((DevicePathType (Node) == MEDIA_DEVICE_PATH) &&
+          (DevicePathSubType (Node) == MEDIA_FILEPATH_DP)) {
+        FilePathNode = (FILEPATH_DEVICE_PATH *)Node;
+      }
     }
-  } else if (Status != EFI_NOT_FOUND) {
-    (VOID)Root->Close (Root);
-    return Status;
+    if (FilePathNode != NULL) {
+      NodeLength = DevicePathNodeLength ((EFI_DEVICE_PATH_PROTOCOL *)FilePathNode);
+      PathOffset = OFFSET_OF (FILEPATH_DEVICE_PATH, PathName);
+      if ((NodeLength > PathOffset) &&
+          (((NodeLength - PathOffset) % sizeof (CHAR16)) == 0)) {
+        PathCapacity = (NodeLength - PathOffset) / sizeof (CHAR16);
+        for (PathLength = 0; PathLength < PathCapacity; PathLength++) {
+          if (FilePathNode->PathName[PathLength] == L'\0') {
+            break;
+          }
+        }
+        if ((PathLength > 0) && (PathLength < PathCapacity) &&
+            (PathLength < ARRAY_SIZE (FilePath)) &&
+            !EFI_ERROR (StrCpyS (
+                          FilePath,
+                          ARRAY_SIZE (FilePath),
+                          FilePathNode->PathName
+                          ))) {
+          DirectoryLength = PathLength;
+          while ((DirectoryLength > 0) && (FilePath[DirectoryLength - 1] != L'\\')) {
+            DirectoryLength--;
+          }
+          if ((DirectoryLength > 0) &&
+              (DirectoryLength + StrLen (NA_BOOT_DIAGNOSTIC_LOG_NAME) < ARRAY_SIZE (DiagnosticPath))) {
+            FilePath[DirectoryLength] = L'\0';
+            if (!EFI_ERROR (StrCpyS (DiagnosticPath, ARRAY_SIZE (DiagnosticPath), FilePath)) &&
+                !EFI_ERROR (StrCatS (
+                              DiagnosticPath,
+                              ARRAY_SIZE (DiagnosticPath),
+                              NA_BOOT_DIAGNOSTIC_LOG_NAME
+                              ))) {
+              Status = BootMenuDiagnosticOpenPath (Root, DiagnosticPath);
+            }
+          }
+        }
+      }
+    }
   }
 
-  Status = Root->Open (
-                   Root,
-                   &mBootDiagnosticFile,
-                   DiagnosticPath,
-                   EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE,
-                   0
-                   );
   (VOID)Root->Close (Root);
   if (EFI_ERROR (Status)) {
     mBootDiagnosticFile = NULL;

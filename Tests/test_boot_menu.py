@@ -96,7 +96,9 @@ def run_test(args):
         app_path = media / "EFI" / "BOOT" / "BOOTX64.EFI"
         app_path.parent.mkdir(parents=True)
         shutil.copy2(str(app), str(app_path))
-        diagnostic_log = app_path.parent / "boot-diagnostic.log"
+        diagnostic_directory = media / "EFI" / "NorthAssembly"
+        diagnostic_directory.mkdir(parents=True)
+        diagnostic_log = diagnostic_directory / "boot-diagnostic.log"
         vars_copy = work / "vars.fd"
         shutil.copy2(str(vars_source), str(vars_copy))
         serial_log = work / "serial.log"
@@ -242,7 +244,9 @@ def run_idle_fallback_test(args):
         app_path = media / "EFI" / "BOOT" / "BOOTX64.EFI"
         app_path.parent.mkdir(parents=True)
         shutil.copy2(str(app), str(app_path))
-        diagnostic_log = app_path.parent / "boot-diagnostic.log"
+        diagnostic_directory = media / "EFI" / "NorthAssembly"
+        diagnostic_directory.mkdir(parents=True)
+        diagnostic_log = diagnostic_directory / "boot-diagnostic.log"
         vars_copy = work / "vars.fd"
         shutil.copy2(str(vars_source), str(vars_copy))
         serial_log = work / "serial.log"
