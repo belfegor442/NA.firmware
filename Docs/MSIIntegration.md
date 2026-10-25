@@ -175,26 +175,31 @@ order, and a tested recovery route.
 
 ## Internal ESP installation status
 
-There is no Windows installer or uninstaller for the internal system ESP in
-this revision. Installation remains blocked until the requested acceptance
-gates are met:
+`Scripts/install-uefi-internal.ps1` implements internal ESP installation,
+verification, and removal. It detects the system-disk ESP without requiring a
+drive letter, verifies the x64 EFI image by SHA-256, records its owned files
+and boot-option number, and refuses to overwrite an existing NA directory. It
+requires elevated PowerShell and does not change the Windows loader. Installation
+is still **blocked for physical use** until the acceptance gates below are met:
 
 1. The Windows handoff must be tested with a real Windows Boot Manager. The
    app's use of `EfiBootManagerBoot` is grounded in the included EDK II
    implementation, but compilation alone does not validate Windows' behavior
    when started this way.
 2. A `Boot####` variable not referenced by `BootOrder` is not guaranteed to be
-   offered for selection. Making a standard entry selectable normally
-   requires adding it to `BootOrder`; the initial installation must not do so.
-   A separate, confirmed, reversible activation/deactivation operation has
-   not been implemented.
-3. The app is not shown to be signed by a key trusted by the target firmware.
-   Secure Boot must not be disabled and its keys must not be changed to work
-   around this.
+   offered for selection. The installer asks for confirmation before appending
+   its entry after existing `BootOrder` entries; it does not make NA the
+   default. Uninstall filters only the recorded NA option and preserves other
+   entries, rather than restoring an old order over later user changes.
+3. The current EFI image is unsigned and is not shown to be trusted by the
+   target firmware. Secure Boot and its keys must not be weakened or changed as
+   a workaround.
+4. The internal installer has only offline serialization and read-only
+   simulation coverage here. A real ESP install/uninstall and the firmware's
+   response to the new entry have not been tested on the MSI board.
 
-The Windows system ESP and its BCD/NVRAM state are untouched by the USB
-installer. The current USB installer is only a removable-media test path and
-does not satisfy internal-disk installation requirements.
+The USB installer remains a separate removable-media test path and does not
+change the Windows system ESP or NVRAM.
 
 ## Validation and remaining work
 
@@ -208,13 +213,12 @@ the firmware-setup request. The menu QEMU test verifies boot-menu startup,
 diagnostics, recovery when the Windows entry is absent, and return to BDS; it
 does not emulate a real Windows Boot Manager.
 
-Internal ESP installation also requires tested Windows handoff, trusted
-signing, and a separately confirmed reversible boot-order activation tool. To
-meet the original MSI POST-replacement criterion, an MSI-supported firmware
-integration or documented OEM hook is still required to replace the vendor
-POST presentation while preserving platform initialization and Click BIOS 5.
-Without that, NA is a manually selected pre-Windows EFI app, not a replacement
-POST.
+Internal ESP installation still requires a tested Windows handoff and an EFI
+image accepted by the target Secure Boot policy. To meet the original MSI
+POST-replacement criterion, an MSI-supported firmware integration or
+documented OEM hook is still required to replace the vendor POST presentation
+while preserving platform initialization and Click BIOS 5. Without that, NA is
+a manually selected pre-Windows EFI app, not a replacement POST.
 
 ## Technical references
 

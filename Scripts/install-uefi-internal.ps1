@@ -85,18 +85,6 @@ public static class NaFirmwareEnvironmentNative
         public int HighPart;
     }
 
-    function Get-FileSha256 {
-        param([Parameter(Mandatory = $true)][string]$Path)
-        $stream = [IO.File]::OpenRead($Path)
-        $sha = [Security.Cryptography.SHA256]::Create()
-        try {
-            return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace("-", "")
-        } finally {
-            $sha.Dispose()
-            $stream.Dispose()
-        }
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     public struct TokenPrivileges
     {
@@ -108,17 +96,29 @@ public static class NaFirmwareEnvironmentNative
 "@
 }
 
+function Get-FileSha256 {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $stream = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace("-", "")
+    } finally {
+        $sha.Dispose()
+        $stream.Dispose()
+    }
+}
+
+function Test-Administrator {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 function Enable-FirmwareWritePrivilege {
     $token = [IntPtr]::Zero
     $process = [System.Diagnostics.Process]::GetCurrentProcess().Handle
     if (-not [NaFirmwareEnvironmentNative]::OpenProcessToken($process, 0x0028, [ref]$token)) {
         throw "Cannot open the process token to enable SeSystemEnvironmentPrivilege (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))."
-    }
-
-    function Test-Administrator {
-        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-        $principal = New-Object Security.Principal.WindowsPrincipal($identity)
-        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     }
 
     try {
@@ -193,6 +193,11 @@ function Get-SystemEsp {
 
     $partition = $efiPartitions[0]
     $volume = Get-Volume -Partition $partition -ErrorAction Stop
+    if ($null -eq $volume -or
+        -not $volume.PSObject.Properties["FileSystem"] -or
+        -not $volume.PSObject.Properties["SizeRemaining"]) {
+        throw "Windows Storage could not provide filesystem and free-space metadata for ESP partition $($partition.PartitionNumber). Run this check from an elevated 64-bit PowerShell session; no changes made."
+    }
     if ($volume.FileSystem -notin @("FAT", "FAT32")) {
         throw "The system EFI partition filesystem is '$($volume.FileSystem)', not FAT/FAT32. No changes made."
     }
@@ -389,6 +394,9 @@ function Test-EfiX64Application {
         [BitConverter]::ToUInt16($bytes, $optionalOffset) -ne 0x20B) {
         throw "EFI application does not have a valid PE32+ optional header."
     }
+    if ([BitConverter]::ToUInt16($bytes, $optionalOffset + 68) -ne 10) {
+        throw "PE image is not an EFI application (IMAGE_SUBSYSTEM_EFI_APPLICATION)."
+    }
     return $bytes
 }
 
@@ -462,6 +470,10 @@ function Invoke-Install {
     $application = Get-DefaultApplication
     $imageBytes = Test-EfiX64Application -Path $application
     $sourceHash = Get-FileSha256 -Path $application
+    if ($Action -ne "Plan" -and -not $WhatIfPreference -and -not (Test-Administrator)) {
+        throw "Install requires an elevated Administrator PowerShell session. No system changes made."
+    }
+
     $secureBoot = Get-SecureBootState
     $systemEsp = Get-SystemEsp
     $directory = Join-Path $systemEsp.Volume.UniqueId $script:RelativeDirectory
@@ -482,10 +494,6 @@ function Invoke-Install {
     if ($secureBoot -ne "Disabled") {
         throw "Installation blocked: Secure Boot state is '$secureBoot'. This build is not certified as signed by a key trusted by the target firmware. Secure Boot and its keys will not be changed."
     }
-    if (-not (Test-Administrator)) {
-        throw "Install requires an elevated Administrator PowerShell session."
-    }
-
     $processDescription = "Install NA files, create Boot#### and append it to BootOrder without changing existing entry order. BitLocker may request a recovery key."
     if (-not $PSCmdlet.ShouldProcess($directory, $processDescription)) { return }
 
@@ -588,8 +596,12 @@ function Invoke-Install {
         $failure = $_
         if ($bootOrderWritten) {
             $currentOrder = Get-BootOrder
-            if (($currentOrder.Numbers.Count -eq $originalOrder.Numbers.Count + 1) -and
-                ($currentOrder.Numbers[-1] -eq $bootNumber)) {
+            $orderUnchangedExceptNa = ($currentOrder.Numbers.Count -eq $originalOrder.Numbers.Count + 1) -and
+                ($currentOrder.Numbers[-1] -eq $bootNumber)
+            for ($index = 0; $orderUnchangedExceptNa -and $index -lt $originalOrder.Numbers.Count; $index++) {
+                $orderUnchangedExceptNa = $currentOrder.Numbers[$index] -eq $originalOrder.Numbers[$index]
+            }
+            if ($orderUnchangedExceptNa) {
                 Set-FirmwareVariable -Name "BootOrder" -Data (ConvertTo-BootOrderBytes -Numbers $originalOrder.Numbers) -Attributes $originalOrder.Attributes
             } else {
                 Write-Warning "Rollback preserved BootOrder because another change was detected. Remove only $bootVariableName manually after inspection."

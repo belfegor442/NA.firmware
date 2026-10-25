@@ -47,10 +47,15 @@ memory training, or early hardware initialization. See
 [Docs/MSIIntegration.md](Docs/MSIIntegration.md) for the verified scope,
 limitations, USB test procedure, and recovery guidance.
 
-An internal ESP installer/uninstaller is not available. Its installation
-remains blocked until Windows handoff is runtime-tested, Secure Boot signing is
-addressed without weakening firmware policy, and a separate reversible
-boot-order activation path is implemented and confirmed by the user.
+An internal ESP installer/uninstaller is implemented in
+`Scripts/install-uefi-internal.ps1`, including verification, rollback, and
+`-WhatIf` preview. It is **not currently ready for physical installation**:
+the EFI image is unsigned, Secure Boot must remain enabled unless the target
+firmware already trusts the image, and Windows handoff has not been runtime
+tested. The installer requires elevated PowerShell and changes `BootOrder` only
+after its explicit confirmation; the NA option is appended after existing
+entries, not made the default. See [Docs/MSIIntegration.md](Docs/MSIIntegration.md)
+for exact blockers and recovery limits.
 
 ## Project Structure
 
