@@ -251,10 +251,11 @@ Windows handoff after 10 seconds without input; this bounded fallback is tested
 in OVMF, but does not establish that Windows chainloading succeeds on MSI. It
 can recover from an unattended menu or invisible text only if the UEFI app is
 running and the platform can execute the Windows handoff; it does not prove
-the cause of a black display on the target board. The menu now draws through
-the active GOP mode rather than depending solely on the firmware text console;
-the QEMU test checks this rendering path, but NVIDIA GOP and MSI console output
-still require physical verification.
+the cause of a black display on the target board. The menu uses UEFI Simple
+Text Output and returns to the firmware boot manager if a console operation
+fails; the QEMU test validates the text-console call path, but MSI console
+output still requires physical verification. The diagnostic application keeps
+its separate GOP dashboard renderer.
 
 Internal ESP installation still requires a tested Windows handoff and an EFI
 image accepted by the target Secure Boot policy. To meet the original MSI

@@ -39,9 +39,9 @@ firmware advertises `EFI_OS_INDICATIONS_BOOT_TO_FW_UI`. The Windows handoff
 searches the current `BootOrder` for the Microsoft loader path and reports an
 error if the option is absent or returns. If no key is pressed for 10 seconds,
 the menu attempts the same Windows handoff automatically to avoid waiting
-indefinitely at an unattended menu. The menu renders through the already-active
-GOP mode without switching display resolution, with UEFI text output as a
-fallback. It has been compiled, but Windows
+indefinitely at an unattended menu. The menu uses the firmware's Simple Text
+Output protocol and checks render errors before waiting for input, avoiding
+direct framebuffer clearing in the boot-menu path. It has been compiled, but Windows
 chainloading and setup entry have not yet been validated in QEMU or on physical
 hardware.
 
