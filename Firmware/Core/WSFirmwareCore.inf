@@ -1,9 +1,7 @@
 ## @file
-#  WSFirmware Core Module Information File
+#  North Assembly POST scheduler DXE driver.
 #
-#  DXE driver that initializes the WS.firmware core and POST sequence.
-#
-#  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+#  Registers the POST UEFI application and schedules it with BootNext.
 #
 #  SPDX-License-Identifier: BSD-2-Clause-Patent
 ##
@@ -14,85 +12,36 @@
   FILE_GUID                      = A1B2C3D4-E5F6-4890-9234-56789ABCDEF0
   MODULE_TYPE                    = DXE_DRIVER
   VERSION_STRING                 = 1.0
-
   ENTRY_POINT                    = WSFirmwareCoreEntryPoint
 
 [LibraryClasses]
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  PrintLib
+  UefiBootManagerLib
   UefiBootServicesTableLib
-  UefiRuntimeServicesTableLib
   UefiDriverEntryPoint
   UefiLib
-  DebugLib
-  PrintLib
-  BaseLib
-  BaseMemoryLib
-  PcdLib
-  MemoryAllocationLib
-  TimerLib
-  IoLib
-  UefiBootManagerLib
-  DevicePathLib
+  UefiRuntimeServicesTableLib
+
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
+  Firmware/WSFirmwarePkg.dec
 
 [Sources]
   WSFirmwareCore.c
-  ../POST/WsPostManager.c
-  ../POST/Stages/PostStagesCommon.c
-  ../POST/Stages/PostStageEntry.c
-  ../POST/Stages/PostStageFirmware.c
-  ../POST/Stages/PostStageCpu.c
-  ../POST/Stages/PostStageMemory.c
-  ../POST/Stages/PostStagePlatform.c
-  ../POST/Stages/PostStagePci.c
-  ../POST/Stages/PostStageStorage.c
-  ../POST/Stages/PostStageDisplay.c
-  ../POST/Stages/PostStageInput.c
-  ../POST/Stages/PostStageUsb.c
-  ../POST/Stages/PostStageNetwork.c
-  ../POST/Stages/PostStageBoot.c
-  ../POST/Stages/PostStageComplete.c
-  ../POST/PostDisplay.c
-  ../UI/UiRenderer.c
-  ../UI/UiLayout.c
-  ../UI/UiInput.c
-  ../POST/PostDisplayFormat.c
-  ../POST/PostDisplayEvents.c
-  ../POST/PostDiagnostic.c
-  ../POST/PostDiagnosticEngine.c
-  ../POST/PostBootPolicy.c
-  ../POST/PostHistory.c
-  ../POST/PostEvents.c
-  ../POST/PostLogger.c
-  ../POST/StackCheckStub.nasm
 
 [Protocols]
-  gEfiPciRootBridgeIoProtocolGuid
-  gEfiBlockIoProtocolGuid
-  gEfiGraphicsOutputProtocolGuid
-  gEfiSimplePointerProtocolGuid
-  gEfiAbsolutePointerProtocolGuid
-  gEfiUsbIoProtocolGuid
-  gEfiUsb2HcProtocolGuid
-  gEfiSimpleNetworkProtocolGuid
-  gEfiSimpleFileSystemProtocolGuid
-  gEfiSimpleTextOutProtocolGuid
-  gEfiSimpleTextInProtocolGuid
-  gEfiDevicePathProtocolGuid
-  gEfiPciIoProtocolGuid
-  gEfiSerialIoProtocolGuid
+  gEfiFirmwareVolume2ProtocolGuid
+  gEfiVariableArchProtocolGuid
+  gEfiVariableWriteArchProtocolGuid
 
 [Guids]
-  gEfiSmbiosTableGuid
-  gEfiAcpiTableGuid
-  gEfiEndOfDxeEventGroupGuid
-  gEfiEventReadyToBootGuid
+  gEfiGlobalVariableGuid
+  gNaFirmwareVendorGuid
 
-#
-# POST runs from the EndOfDxe notification, so the driver itself must be
-# dispatched as early as possible. A constant TRUE depex removes any ordering
-# constraint and avoids racing the hardware drivers it inspects.
-#
 [Depex]
-  TRUE
+  gEfiVariableArchProtocolGuid AND gEfiVariableWriteArchProtocolGuid

@@ -1,0 +1,28 @@
+{
+  "configurations": [
+    {
+      "name": "EDK II X64",
+      "includePath": [
+        "${workspaceFolder}/Firmware/**",
+        "${workspaceFolder}/Platform/**",
+        "${workspaceFolder}/edk2/MdePkg/Include",
+        "${workspaceFolder}/edk2/MdePkg/Include/X64",
+        "${workspaceFolder}/edk2/MdeModulePkg/Include",
+        "${workspaceFolder}/Build/WSFirmwareQemu/DEBUG_VS2022/X64/Firmware/Core/WSFirmwarePostApp/DEBUG",
+        "${workspaceFolder}/edk2/**",
+        "${workspaceFolder}/Build/WSFirmwareQemu/DEBUG_VS2022/X64/**"
+      ],
+      "defines": [
+        "MDE_CPU_X64",
+        "UNICODE"
+      ],
+      "forcedInclude": [
+        "${workspaceFolder}/edk2/MdePkg/Include/Uefi.h"
+      ],
+      "intelliSenseMode": "windows-msvc-x64",
+      "cStandard": "c17",
+      "cppStandard": "c++17"
+    }
+  ],
+  "version": 4
+}

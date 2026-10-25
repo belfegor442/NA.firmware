@@ -14,7 +14,8 @@ __pycache__/
 build_log*.txt
 build_module.txt
 rv_build.txt
-.vscode/
+.vscode/*
+!.vscode/c_cpp_properties.json
 .idea/
 Scripts/edksetup_test.bat
 Scripts/rv_build.bat

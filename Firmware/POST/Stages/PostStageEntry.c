@@ -31,6 +31,10 @@ PostExecEntry (
   OUT WS_POST_STAGE_RECORD *Record
   )
 {
+  if (Record == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
   Record->Stage      = PostStageEntry;
   Record->Result     = PostResultPass;
   Record->StatusCode = EFI_SUCCESS;

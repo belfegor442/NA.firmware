@@ -3,12 +3,14 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/UefiLib.h>
+#include <Library/DebugLib.h>
 #include <Library/PrintLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/SimpleFileSystem.h>
+#include <Protocol/DevicePath.h>
 #include <Guid/GlobalVariable.h>
 #include "WsPostManager.h"
 #include "PostDisplay.h"
@@ -18,7 +20,9 @@
 ///
 /// Maximum BOOT#### entries inspected.
 ///
-#define WS_MAX_BOOT_OPTIONS  8
+#define WS_MAX_BOOT_OPTIONS  64
+#define WS_BOOT_ORDER_READ_ATTEMPTS  3
+#define WS_BOOT_ORDER_HEADROOM       (8 * sizeof (UINT16))
 
 /**
   Count volumes that expose a file system, i.e. that could carry a bootloader.
@@ -38,6 +42,8 @@ PostBootCountFilesystems (
   EFI_HANDLE *HandleBuffer;
 
   *FilesystemCount = 0;
+  HandleCount = 0;
+  HandleBuffer = NULL;
 
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
@@ -46,8 +52,16 @@ PostBootCountFilesystems (
                   &HandleCount,
                   &HandleBuffer
                   );
-  if (EFI_ERROR (Status) || HandleBuffer == NULL) {
+  if (Status == EFI_NOT_FOUND) {
     return EFI_SUCCESS;
+  }
+
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (HandleBuffer == NULL) {
+    return (HandleCount == 0) ? EFI_SUCCESS : EFI_COMPROMISED_DATA;
   }
 
   *FilesystemCount = HandleCount;
@@ -75,39 +89,72 @@ PostBootReadOrder (
 {
   EFI_STATUS Status;
   UINTN      VarSize;
+  UINTN      AllocationSize;
+  UINTN      Attempt;
   EFI_GUID   EfiGlobalVariable = EFI_GLOBAL_VARIABLE;
 
   *BootOrder  = NULL;
   *BootCount  = 0;
   *Present    = FALSE;
 
-  VarSize = 0;
-  Status  = gRT->GetVariable (L"BootOrder", &EfiGlobalVariable, NULL, &VarSize, NULL);
-  if (Status != EFI_BUFFER_TOO_SMALL) {
+  for (Attempt = 0; Attempt < WS_BOOT_ORDER_READ_ATTEMPTS; Attempt++) {
+    VarSize = 0;
+    Status = gRT->GetVariable (L"BootOrder", &EfiGlobalVariable, NULL, &VarSize, NULL);
+    if (Status == EFI_NOT_FOUND) {
+      return EFI_SUCCESS;
+    }
+
+    // BUFFER_TOO_SMALL is the normal size-query result and must be handled
+    // before EFI_ERROR(), because UEFI classifies it as an error status.
+    if (Status == EFI_SUCCESS && VarSize == 0) {
+      *Present = TRUE;
+      return EFI_COMPROMISED_DATA;
+    }
+    if (Status != EFI_BUFFER_TOO_SMALL) {
+      return EFI_ERROR (Status) ? Status : EFI_COMPROMISED_DATA;
+    }
+    if (VarSize == 0 || VarSize > MAX_UINTN - WS_BOOT_ORDER_HEADROOM) {
+      *Present = TRUE;
+      return EFI_COMPROMISED_DATA;
+    }
+
+    AllocationSize = VarSize + WS_BOOT_ORDER_HEADROOM;
+    Status = gBS->AllocatePool (EfiBootServicesData, AllocationSize, (VOID **)BootOrder);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+
+    VarSize = AllocationSize;
+    Status = gRT->GetVariable (L"BootOrder", &EfiGlobalVariable, NULL, &VarSize, *BootOrder);
+    if (Status == EFI_BUFFER_TOO_SMALL) {
+      gBS->FreePool (*BootOrder);
+      *BootOrder = NULL;
+      continue;
+    }
+    if (Status == EFI_NOT_FOUND) {
+      gBS->FreePool (*BootOrder);
+      *BootOrder = NULL;
+      return EFI_SUCCESS;
+    }
+    if (EFI_ERROR (Status)) {
+      gBS->FreePool (*BootOrder);
+      *BootOrder = NULL;
+      return Status;
+    }
+
+    if (VarSize == 0 || (VarSize % sizeof (UINT16)) != 0) {
+      gBS->FreePool (*BootOrder);
+      *BootOrder = NULL;
+      *Present = TRUE;
+      return EFI_COMPROMISED_DATA;
+    }
+
+    *BootCount = VarSize / sizeof (UINT16);
+    *Present   = TRUE;
     return EFI_SUCCESS;
   }
 
-  Status = gBS->AllocatePool (EfiBootServicesData, VarSize, (VOID **)BootOrder);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  Status = gRT->GetVariable (L"BootOrder", &EfiGlobalVariable, NULL, &VarSize, *BootOrder);
-  if (EFI_ERROR (Status)) {
-    gBS->FreePool (*BootOrder);
-    *BootOrder = NULL;
-    return EFI_SUCCESS;
-  }
-
-  if (VarSize == 0 || (VarSize % sizeof (UINT16)) != 0) {
-    gBS->FreePool (*BootOrder);
-    *BootOrder = NULL;
-    return EFI_COMPROMISED_DATA;
-  }
-
-  *BootCount = VarSize / sizeof (UINT16);
-  *Present   = TRUE;
-  return EFI_SUCCESS;
+  return EFI_NOT_READY;
 }
 
 /**
@@ -131,9 +178,14 @@ PostBootExtractDescription (
   )
 {
   UINT16  FilePathSize;
+  UINT32  LoadAttributes;
   CONST CHAR16 *Desc;
   UINTN   DescMax;
   UINTN   DescLen;
+  UINTN   CopyChars;
+  UINTN   PathStart;
+  UINTN   PathEnd;
+  BOOLEAN DescriptionTerminated;
 
   Description[0] = L'\0';
 
@@ -141,8 +193,10 @@ PostBootExtractDescription (
     return FALSE;
   }
 
+  CopyMem (&LoadAttributes, BootOption, sizeof (LoadAttributes));
   CopyMem (&FilePathSize, BootOption + 4, sizeof (UINT16));
-  if ((FilePathSize % sizeof (CHAR16)) != 0 || 6 + FilePathSize > OptionSize) {
+  if ((LoadAttributes & LOAD_OPTION_ACTIVE) == 0 || FilePathSize < sizeof (EFI_DEVICE_PATH_PROTOCOL) ||
+      FilePathSize > OptionSize - 6) {
     return FALSE;
   }
 
@@ -155,16 +209,70 @@ PostBootExtractDescription (
   Desc    = (CONST CHAR16 *)(BootOption + 6);
   DescMax = (OptionSize - 6 - FilePathSize) / sizeof (CHAR16);
   DescLen = 0;
+  DescriptionTerminated = FALSE;
   while (DescLen < DescMax && Desc[DescLen] != L'\0') {
     DescLen++;
   }
+  if (DescLen < DescMax) {
+    DescriptionTerminated = TRUE;
+  }
 
-  if (DescLen == 0 || DescLen >= DescChars) {
+  if (!DescriptionTerminated || DescLen == 0) {
     return FALSE;
   }
 
-  CopyMem (Description, Desc, DescLen * sizeof (CHAR16));
-  Description[DescLen] = L'\0';
+  PathStart = 6 + (DescLen + 1) * sizeof (CHAR16);
+  PathEnd = PathStart + FilePathSize;
+  if (PathEnd > OptionSize) {
+    return FALSE;
+  }
+
+  // Validate the device path nodes and require an end-entire marker exactly
+  // at the declared end of FilePathList before accepting this boot option.
+  {
+    UINTN   Offset;
+    BOOLEAN EndFound;
+
+    Offset = PathStart;
+    EndFound = FALSE;
+    while (Offset < PathEnd) {
+      UINT8  NodeType;
+      UINT8  NodeSubType;
+      UINT16 NodeLength;
+
+      if (PathEnd - Offset < sizeof (EFI_DEVICE_PATH_PROTOCOL)) {
+        return FALSE;
+      }
+      NodeType = BootOption[Offset];
+      NodeSubType = BootOption[Offset + 1];
+      CopyMem (&NodeLength, BootOption + Offset + 2, sizeof (NodeLength));
+      if (NodeLength < sizeof (EFI_DEVICE_PATH_PROTOCOL) || NodeLength > PathEnd - Offset) {
+        return FALSE;
+      }
+
+      Offset += NodeLength;
+      if (NodeType == END_DEVICE_PATH_TYPE) {
+        if (NodeLength != sizeof (EFI_DEVICE_PATH_PROTOCOL)) {
+          return FALSE;
+        }
+        if (NodeSubType == END_ENTIRE_DEVICE_PATH_SUBTYPE) {
+          EndFound = (Offset == PathEnd);
+          break;
+        }
+        if (NodeSubType != END_INSTANCE_DEVICE_PATH_SUBTYPE) {
+          return FALSE;
+        }
+      }
+    }
+
+    if (!EndFound) {
+      return FALSE;
+    }
+  }
+
+  CopyChars = (DescLen < DescChars - 1) ? DescLen : DescChars - 1;
+  CopyMem (Description, Desc, CopyChars * sizeof (CHAR16));
+  Description[CopyChars] = L'\0';
   return TRUE;
 }
 
@@ -183,26 +291,43 @@ PostExecBoot (
   UINTN      ValidCount;
   UINTN      InvalidCount;
   UINTN      Index;
+  BOOLEAN    Truncated;
   CHAR16     VarName[16];
-  CHAR16     Detail[80];
+  CHAR16     Detail[WS_POST_DETAIL_MAX];
   CHAR16     DescBuf[64];
   EFI_GUID   EfiGlobalVariable = EFI_GLOBAL_VARIABLE;
 
   StartUs     = PostGetTimeUs ();
+
+  if (Record == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
   BootOrder   = NULL;
   BootCount   = 0;
   OrderPresent = FALSE;
   FsCount     = 0;
   ValidCount  = 0;
   InvalidCount = 0;
+  Truncated   = FALSE;
 
   PostDisplayDetail (L"Inspecting boot configuration", L"...");
 
-  PostBootCountFilesystems (&FsCount);
+  Status = PostBootCountFilesystems (&FsCount);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_WARN, "[NA] File system enumeration failed: %r\n", Status));
+    Record->Stage = PostStageBoot;
+    Record->Result = PostResultWarning;
+    Record->StatusCode = Status;
+    Record->DurationUs = PostGetTimeUs () - StartUs;
+    UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"File system enumeration failed: %r", Status);
+    return EFI_SUCCESS;
+  }
   PostDisplayDetailInt (L"Bootable Volumes", FsCount);
 
   Status = PostBootReadOrder (&BootOrder, &BootCount, &OrderPresent);
   if (Status == EFI_COMPROMISED_DATA) {
+    DEBUG ((DEBUG_ERROR, "[NA] BootOrder is malformed (size/count=%lu)\n", BootCount));
     Record->Stage      = PostStageBoot;
     Record->Result     = PostResultError;
     Record->StatusCode = EFI_COMPROMISED_DATA;
@@ -210,10 +335,12 @@ PostExecBoot (
     return EFI_SUCCESS;
   }
   if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "[NA] BootOrder read failed: %r\n", Status));
     Record->Stage      = PostStageBoot;
-    Record->Result     = PostResultError;
+    Record->Result     = PostResultWarning;
     Record->StatusCode = Status;
     Record->DurationUs = PostGetTimeUs () - StartUs;
+    UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"BootOrder could not be read: %r", Status);
     return EFI_SUCCESS;
   }
 
@@ -224,8 +351,7 @@ PostExecBoot (
     //
     PostDisplayDetail (L"Boot Order", L"NOT YET ENUMERATED");
     UnicodeSPrint (Detail, sizeof (Detail), L"%lu bootable volume(s)", FsCount);
-    CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
-    Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
+    UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"%s", Detail);
 
     Record->Stage      = PostStageBoot;
     Record->Result     = (FsCount > 0) ? PostResultPass : PostResultUnavailable;
@@ -291,25 +417,31 @@ PostExecBoot (
     }
   }
 
+  if (BootCount > WS_MAX_BOOT_OPTIONS) {
+    Truncated = TRUE;
+    PostDisplayDetail (L"Boot Order", L"TRUNCATED: additional options not inspected");
+  }
+
   PostDisplayDetailInt (L"Valid Entries", ValidCount);
   PostDisplayDetailInt (L"Invalid Entries", InvalidCount);
 
   UnicodeSPrint (
     Detail,
     sizeof (Detail),
-    L"%lu valid, %lu invalid, %lu volume(s)",
+    L"%lu valid, %lu invalid, %lu volume(s)%s",
     ValidCount,
     InvalidCount,
-    FsCount
+    FsCount,
+    Truncated ? L"; truncated" : L""
     );
-  CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
-  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
+  UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"%s", Detail);
 
   gBS->FreePool (BootOrder);
 
   Record->Stage      = PostStageBoot;
-  Record->Result     = (InvalidCount > 0) ? PostResultWarning : PostResultPass;
-  Record->StatusCode = (InvalidCount > 0) ? EFI_COMPROMISED_DATA : EFI_SUCCESS;
+  Record->Result     = (InvalidCount > 0 || Truncated) ? PostResultWarning : PostResultPass;
+  Record->StatusCode = (InvalidCount > 0) ? EFI_COMPROMISED_DATA :
+                       Truncated ? EFI_WARN_STALE_DATA : EFI_SUCCESS;
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }

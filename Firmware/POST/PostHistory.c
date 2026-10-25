@@ -19,12 +19,55 @@
 #include "PostHistory.h"
 #include "WsPostManager.h"
 
-EFI_GUID  gWsPostHistoryVarGuid = {
+EFI_GUID gWsPostHistoryVarGuid = {
   0xA1B2C3D4, 0xE5F6, 0x7890,
   { 0xAB, 0xCD, 0xEF, 0x12, 0x34, 0x56, 0x78, 0x90 }
 };
 
-STATIC WS_POST_HISTORY_LOG  mHistoryLog;
+STATIC WS_POST_HISTORY_LOG mHistoryLog;
+
+STATIC
+BOOLEAN
+PostHistoryTextIsTerminated (
+  IN CONST CHAR16 *Text,
+  IN UINTN         Capacity
+  )
+{
+  UINTN Index;
+
+  if (Text == NULL) {
+    return FALSE;
+  }
+
+  for (Index = 0; Index < Capacity; Index++) {
+    if (Text[Index] == L'\0') {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+PostHistoryIsValidStageRecord (
+  IN CONST WS_POST_STAGE_RECORD *Record
+  )
+{
+  if (Record == NULL ||
+      (UINTN)Record->Stage >= PostStageCount ||
+      (UINTN)Record->Result >= PostResultCount ||
+      (UINTN)Record->Category >= PostCategoryCount ||
+      !PostHistoryTextIsTerminated (
+         Record->Detail,
+         ARRAY_SIZE (Record->Detail)
+         ))
+  {
+    return FALSE;
+  }
+
+  return TRUE;
+}
 
 STATIC
 BOOLEAN
@@ -32,25 +75,34 @@ PostHistoryIsValidLog (
   IN CONST WS_POST_HISTORY_LOG *Log
   )
 {
-  UINT32  Index;
+  UINT32 Index;
 
-  if (Log == NULL || Log->Magic != WS_POST_HISTORY_MAGIC ||
+  if (Log == NULL ||
+      Log->Magic != WS_POST_HISTORY_MAGIC ||
       Log->Version != WS_POST_HISTORY_VERSION ||
       Log->Head >= WS_POST_HISTORY_MAX ||
-      Log->Count > WS_POST_HISTORY_MAX) {
+      Log->Count > WS_POST_HISTORY_MAX)
+  {
     return FALSE;
   }
 
   for (Index = 0; Index < Log->Count; Index++) {
     UINT32 StageIndex;
 
-    if (Log->Entries[Index].StageCount > WS_POST_MAX_STAGES) {
+    if (Log->Entries[Index].StageCount > WS_POST_MAX_STAGES ||
+        (UINTN)Log->Entries[Index].OverallResult >= PostResultCount)
+    {
       return FALSE;
     }
 
-    for (StageIndex = 0; StageIndex < Log->Entries[Index].StageCount; StageIndex++) {
-      if (Log->Entries[Index].Stages[StageIndex].Stage >= PostStageCount ||
-          Log->Entries[Index].Stages[StageIndex].Result >= PostResultCount) {
+    for (StageIndex = 0;
+         StageIndex < Log->Entries[Index].StageCount;
+         StageIndex++)
+    {
+      if (!PostHistoryIsValidStageRecord (
+             &Log->Entries[Index].Stages[StageIndex]
+             ))
+      {
         return FALSE;
       }
     }
@@ -61,23 +113,34 @@ PostHistoryIsValidLog (
 
 STATIC
 VOID
+PostHistoryInitializeLog (
+  VOID
+  )
+{
+  ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
+  mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
+  mHistoryLog.Version = WS_POST_HISTORY_VERSION;
+}
+
+STATIC
+VOID
 PostHistoryFillTimestamp (
   OUT WS_POST_TIMESTAMP *Ts
   )
 {
-  EFI_TIME  Time;
+  EFI_TIME Time;
 
   if (Ts == NULL) {
     return;
   }
 
-  if (gRT == NULL) {
-    ZeroMem (Ts, sizeof (*Ts));
+  ZeroMem (Ts, sizeof (*Ts));
+
+  if (gRT == NULL || gRT->GetTime == NULL) {
     return;
   }
 
   if (EFI_ERROR (gRT->GetTime (&Time, NULL))) {
-    ZeroMem (Ts, sizeof (*Ts));
     return;
   }
 
@@ -100,12 +163,13 @@ PostHistorySaveToVariable (
   }
 
   return gRT->SetVariable (
-               WS_POST_HISTORY_VAR_NAME,
-               &gWsPostHistoryVarGuid,
-               EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS,
-               sizeof (WS_POST_HISTORY_LOG),
-               &mHistoryLog
-               );
+                WS_POST_HISTORY_VAR_NAME,
+                &gWsPostHistoryVarGuid,
+                EFI_VARIABLE_NON_VOLATILE |
+                EFI_VARIABLE_BOOTSERVICE_ACCESS,
+                sizeof (WS_POST_HISTORY_LOG),
+                &mHistoryLog
+                );
 }
 
 EFI_STATUS
@@ -114,40 +178,59 @@ PostHistorySave (
   IN WS_POST_MANAGER_CONTEXT *Context
   )
 {
-  WS_POST_HISTORY_ENTRY  *Entry;
+  WS_POST_HISTORY_ENTRY *Entry;
+  UINT32 StageIndex;
+  UINTN StageCount;
+  EFI_STATUS Status;
 
-  if (Context == NULL) {
+  if (Context == NULL ||
+      Context->StageCount > WS_POST_MAX_STAGES ||
+      (UINTN)Context->OverallResult >= PostResultCount)
+  {
     return EFI_INVALID_PARAMETER;
   }
 
+  for (StageIndex = 0; StageIndex < Context->StageCount; StageIndex++) {
+    if (!PostHistoryIsValidStageRecord (&Context->Stages[StageIndex])) {
+      return EFI_INVALID_PARAMETER;
+    }
+  }
+
   if (!PostHistoryIsValidLog (&mHistoryLog)) {
-    ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
-    mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
-    mHistoryLog.Version = WS_POST_HISTORY_VERSION;
+    PostHistoryInitializeLog ();
   }
 
   Entry = &mHistoryLog.Entries[mHistoryLog.Head];
-
   ZeroMem (Entry, sizeof (*Entry));
+
   PostHistoryFillTimestamp (&Entry->Timestamp);
 
-  Entry->StageCount = (Context->StageCount < WS_POST_MAX_STAGES)
-                        ? (UINT8)Context->StageCount
-                        : WS_POST_MAX_STAGES;
-  CopyMem (
-    &Entry->Stages,
-    &Context->Stages,
-    sizeof (WS_POST_STAGE_RECORD) * Entry->StageCount
-    );
+  StageCount = Context->StageCount;
+  if (StageCount > WS_POST_MAX_STAGES) {
+    StageCount = WS_POST_MAX_STAGES;
+  }
+
+  Entry->StageCount = (UINT8)StageCount;
+
+  if (StageCount > 0) {
+    CopyMem (
+      Entry->Stages,
+      Context->Stages,
+      sizeof (WS_POST_STAGE_RECORD) * StageCount
+      );
+  }
+
   Entry->OverallResult   = Context->OverallResult;
   Entry->TotalDurationUs = Context->TotalDurationUs;
 
   mHistoryLog.Head = (mHistoryLog.Head + 1) % WS_POST_HISTORY_MAX;
+
   if (mHistoryLog.Count < WS_POST_HISTORY_MAX) {
     mHistoryLog.Count++;
   }
 
-  return PostHistorySaveToVariable ();
+  Status = PostHistorySaveToVariable ();
+  return Status;
 }
 
 EFI_STATUS
@@ -156,8 +239,8 @@ PostHistoryLoad (
   OUT WS_POST_HISTORY_LOG *Log
   )
 {
-  EFI_STATUS  Status;
-  UINTN       VarSize;
+  EFI_STATUS Status;
+  UINTN VarSize;
 
   if (Log == NULL) {
     return EFI_INVALID_PARAMETER;
@@ -167,7 +250,10 @@ PostHistoryLoad (
     return EFI_NOT_READY;
   }
 
+  ZeroMem (Log, sizeof (*Log));
+
   VarSize = sizeof (WS_POST_HISTORY_LOG);
+
   Status = gRT->GetVariable (
                   WS_POST_HISTORY_VAR_NAME,
                   &gWsPostHistoryVarGuid,
@@ -177,18 +263,16 @@ PostHistoryLoad (
                   );
 
   if (Status == EFI_NOT_FOUND) {
-    ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
-    mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
-    mHistoryLog.Version = WS_POST_HISTORY_VERSION;
-    CopyMem (Log, &mHistoryLog, sizeof (mHistoryLog));
+    PostHistoryInitializeLog ();
+    CopyMem (Log, &mHistoryLog, sizeof (*Log));
     return EFI_NOT_FOUND;
   }
 
-  if (Status == EFI_BUFFER_TOO_SMALL || VarSize != sizeof (WS_POST_HISTORY_LOG)) {
-    ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
-    mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
-    mHistoryLog.Version = WS_POST_HISTORY_VERSION;
-    CopyMem (Log, &mHistoryLog, sizeof (mHistoryLog));
+  if (Status == EFI_BUFFER_TOO_SMALL ||
+      (!EFI_ERROR (Status) && VarSize != sizeof (WS_POST_HISTORY_LOG)))
+  {
+    PostHistoryInitializeLog ();
+    CopyMem (Log, &mHistoryLog, sizeof (*Log));
     return EFI_BAD_BUFFER_SIZE;
   }
 
@@ -197,31 +281,31 @@ PostHistoryLoad (
   }
 
   if (!PostHistoryIsValidLog (&mHistoryLog)) {
-    ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
-    mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
-    mHistoryLog.Version = WS_POST_HISTORY_VERSION;
-    CopyMem (Log, &mHistoryLog, sizeof (mHistoryLog));
+    PostHistoryInitializeLog ();
+    CopyMem (Log, &mHistoryLog, sizeof (*Log));
     return EFI_COMPROMISED_DATA;
   }
 
-  CopyMem (Log, &mHistoryLog, sizeof (mHistoryLog));
+  CopyMem (Log, &mHistoryLog, sizeof (*Log));
   return EFI_SUCCESS;
 }
 
 EFI_STATUS
 EFIAPI
 PostHistoryGetEntry (
-  IN  UINTN                   Index,
-  OUT WS_POST_HISTORY_ENTRY   *Entry
+  IN  UINTN                  Index,
+  OUT WS_POST_HISTORY_ENTRY *Entry
   )
 {
-  UINT32  RealIndex;
+  UINT32 RealIndex;
 
   if (Entry == NULL) {
     return EFI_INVALID_PARAMETER;
   }
 
-  if (!PostHistoryIsValidLog (&mHistoryLog) || mHistoryLog.Count == 0) {
+  if (!PostHistoryIsValidLog (&mHistoryLog) ||
+      mHistoryLog.Count == 0)
+  {
     return EFI_NOT_FOUND;
   }
 
@@ -229,10 +313,19 @@ PostHistoryGetEntry (
     return EFI_INVALID_PARAMETER;
   }
 
-  RealIndex = (mHistoryLog.Head + WS_POST_HISTORY_MAX - 1 - (UINT32)Index) %
-              WS_POST_HISTORY_MAX;
+  RealIndex = (
+                mHistoryLog.Head +
+                WS_POST_HISTORY_MAX -
+                1 -
+                (UINT32)Index
+                ) % WS_POST_HISTORY_MAX;
 
-  CopyMem (Entry, &mHistoryLog.Entries[RealIndex], sizeof (WS_POST_HISTORY_ENTRY));
+  CopyMem (
+    Entry,
+    &mHistoryLog.Entries[RealIndex],
+    sizeof (WS_POST_HISTORY_ENTRY)
+    );
+
   return EFI_SUCCESS;
 }
 
@@ -261,23 +354,21 @@ PostHistoryClear (
   VOID
   )
 {
-  EFI_STATUS  Status;
+  EFI_STATUS Status;
 
-  ZeroMem (&mHistoryLog, sizeof (mHistoryLog));
-  mHistoryLog.Magic   = WS_POST_HISTORY_MAGIC;
-  mHistoryLog.Version = WS_POST_HISTORY_VERSION;
+  PostHistoryInitializeLog ();
 
   if (gRT == NULL || gRT->SetVariable == NULL) {
     return EFI_NOT_READY;
   }
 
   Status = gRT->SetVariable (
-              WS_POST_HISTORY_VAR_NAME,
-              &gWsPostHistoryVarGuid,
-              0,
-              0,
-              NULL
-              );
+                  WS_POST_HISTORY_VAR_NAME,
+                  &gWsPostHistoryVarGuid,
+                  0,
+                  0,
+                  NULL
+                  );
 
   if (Status == EFI_NOT_FOUND) {
     return EFI_SUCCESS;

@@ -64,6 +64,7 @@
 
 [Protocols]
   gEfiPciRootBridgeIoProtocolGuid
+  gEfiPciIoProtocolGuid
   gEfiBlockIoProtocolGuid
   gEfiGraphicsOutputProtocolGuid
   gEfiSimplePointerProtocolGuid
@@ -71,10 +72,14 @@
   gEfiUsbIoProtocolGuid
   gEfiUsb2HcProtocolGuid
   gEfiSimpleNetworkProtocolGuid
+  gEfiMpServiceProtocolGuid
+  gEfiTcg2ProtocolGuid
 
 [Guids]
   gEfiSmbiosTableGuid
+  gEfiSmbios3TableGuid
   gEfiAcpiTableGuid
+  gEfiGlobalVariableGuid
 
 [BuildOptions]
   MSFT:*_*_X64_CC_FLAGS = /W4 /WX

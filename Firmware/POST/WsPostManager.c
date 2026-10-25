@@ -10,6 +10,7 @@
  */
 
 #include <Uefi.h>
+#include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
@@ -38,20 +39,20 @@ PostPlatformDetectName (
   VOID
   );
 
-
 STATIC
 VOID
 PostManagerEmitEvent (
-  IN WS_POST_EVENT_TYPE Type,
-  IN WS_POST_STAGE      Stage,
-  IN WS_POST_RESULT     Result,
-  IN UINT8              PostCode,
-  IN CONST CHAR16       *Detail
+  IN WS_POST_EVENT_TYPE  Type,
+  IN WS_POST_STAGE       Stage,
+  IN WS_POST_RESULT      Result,
+  IN UINT8               PostCode,
+  IN CONST CHAR16        *Detail
   )
 {
-  WS_POST_EVENT Event;
+  WS_POST_EVENT  Event;
 
   ZeroMem (&Event, sizeof (Event));
+
   Event.Type        = Type;
   Event.Stage       = Stage;
   Event.Result      = Result;
@@ -59,25 +60,96 @@ PostManagerEmitEvent (
   Event.TimestampUs = PostGetTimeUs ();
 
   if (Detail != NULL) {
-    UnicodeSPrint (Event.Detail, sizeof (Event.Detail), L"%s", Detail);
+    UnicodeSPrint (
+      Event.Detail,
+      sizeof (Event.Detail),
+      L"%s",
+      Detail
+      );
   }
 
   PostEventEmit (&Event);
 }
+
+EFI_STATUS
+EFIAPI
+PostExecEntry (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecFirmware (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecCpu (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecMemory (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecPlatform (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecPci (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecStorage (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecDisplay (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecInput (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecUsb (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecNetwork (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecBoot (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
+EFI_STATUS
+EFIAPI
+PostExecComplete (
+  OUT WS_POST_STAGE_RECORD *Record
+  );
 
 ///
 /// Stage execution table (the single source of truth).
 ///
 STATIC CONST WS_POST_STAGE_DESCRIPTOR  mPostStages[] = {
   {
-    PostStageEntry,                         // Stage
-    WS_POST_STAGE_NAME_ENTRY,               // Name
-    WS_POST_STAGE_DESC_ENTRY,               // Description
-    WS_POST_CODE_ENTRY,                     // PostCode
-    0x00,                                   // Order
-    TRUE,                                   // Required
-    PostCategorySystem,                     // Category
-    PostExecEntry                           // Execute
+    PostStageEntry,
+    WS_POST_STAGE_NAME_ENTRY,
+    WS_POST_STAGE_DESC_ENTRY,
+    WS_POST_CODE_ENTRY,
+    0x00,
+    TRUE,
+    PostCategorySystem,
+    PostExecEntry
   },
   {
     PostStageFirmware,
@@ -198,10 +270,10 @@ STATIC CONST WS_POST_STAGE_DESCRIPTOR  mPostStages[] = {
     TRUE,
     PostCategorySystem,
     PostExecComplete
-  },
+  }
 };
 
-#define POST_STAGE_COUNT (sizeof (mPostStages) / sizeof (mPostStages[0]))
+#define POST_STAGE_COUNT  (sizeof (mPostStages) / sizeof (mPostStages[0]))
 
 STATIC
 BOOLEAN
@@ -209,20 +281,21 @@ PostValidateRegistry (
   VOID
   )
 {
-  UINTN Index;
+  UINTN  Index;
 
-  if (POST_STAGE_COUNT != PostStageCount ||
-      POST_STAGE_COUNT == 0 ||
-      POST_STAGE_COUNT > WS_POST_MAX_STAGES) {
+  if ((POST_STAGE_COUNT != PostStageCount) ||
+      (POST_STAGE_COUNT == 0) ||
+      (POST_STAGE_COUNT > WS_POST_MAX_STAGES)) {
     return FALSE;
   }
 
   for (Index = 0; Index < POST_STAGE_COUNT; Index++) {
-    if (mPostStages[Index].Stage != (WS_POST_STAGE)Index ||
-        mPostStages[Index].Order != (UINT8)Index ||
-        mPostStages[Index].Name == NULL ||
-        mPostStages[Index].Description == NULL ||
-        mPostStages[Index].Execute == NULL) {
+    if ((mPostStages[Index].Stage != (WS_POST_STAGE)Index) ||
+        (mPostStages[Index].Order != (UINT8)Index) ||
+        (mPostStages[Index].Name == NULL) ||
+        (mPostStages[Index].Description == NULL) ||
+        (mPostStages[Index].Execute == NULL) ||
+        (mPostStages[Index].Category >= PostCategoryCount)) {
       return FALSE;
     }
   }
@@ -244,10 +317,7 @@ PostIsValidStage (
   IN WS_POST_STAGE  Stage
   )
 {
-  if (Stage >= PostStageEntry && Stage < PostStageCount) {
-    return TRUE;
-  }
-  return FALSE;
+  return (BOOLEAN)(Stage < PostStageCount);
 }
 
 /**
@@ -264,7 +334,7 @@ PostIsValidResult (
   IN WS_POST_RESULT  Result
   )
 {
-  return (Result < PostResultCount);
+  return (BOOLEAN)(Result < PostResultCount);
 }
 
 /**
@@ -273,16 +343,16 @@ PostIsValidResult (
   @param[in] Record  The stage record to record.
 
   @retval EFI_SUCCESS            Result recorded successfully.
-  @retval EFI_INVALID_PARAMETER  Stage or Result is out of valid range.
+  @retval EFI_INVALID_PARAMETER  Stage or Result is invalid.
   @retval EFI_OUT_OF_RESOURCES   POST stage count exceeds WS_POST_MAX_STAGES.
 **/
 STATIC
 EFI_STATUS
 PostRecordStage (
-  IN WS_POST_STAGE_RECORD *Record
+  IN CONST WS_POST_STAGE_RECORD  *Record
   )
 {
-  if (Record == NULL ||
+  if ((Record == NULL) ||
       !PostIsValidStage (Record->Stage) ||
       !PostIsValidResult (Record->Result)) {
     return EFI_INVALID_PARAMETER;
@@ -297,6 +367,7 @@ PostRecordStage (
     Record,
     sizeof (WS_POST_STAGE_RECORD)
     );
+
   mPostContext.StageCount++;
 
   return EFI_SUCCESS;
@@ -305,7 +376,7 @@ PostRecordStage (
 /**
   Determine the overall POST result from individual stage results.
 
-  Returns the WORST result across all stages. Priority chain
+  Returns the worst result across all stages. Priority chain
   (worst to best):
 
     ERROR > WARNING > UNAVAILABLE > SKIPPED > NOT_PERFORMED > PASS
@@ -313,7 +384,7 @@ PostRecordStage (
   @param[in] Current  The current overall result.
   @param[in] New      The new stage result.
 
-  @retval WS_POST_RESULT  The combined (worst) result.
+  @retval WS_POST_RESULT  The combined result.
 **/
 STATIC
 WS_POST_RESULT
@@ -322,29 +393,24 @@ PostCombineResults (
   IN WS_POST_RESULT  New
   )
 {
-  STATIC CONST UINT8  mPriority[] = {
-    /* PostResultPass         = 0 */ 0,
-    /* PostResultWarning      = 1 */ 4,
-    /* PostResultError        = 2 */ 5,
-    /* PostResultSkipped      = 3 */ 2,
-    /* PostResultUnavailable  = 4 */ 3,
-    /* PostResultNotPerformed = 5 */ 1,
+  STATIC CONST UINT8  mPriority[PostResultCount] = {
+    0,  // PostResultPass
+    4,  // PostResultWarning
+    5,  // PostResultError
+    2,  // PostResultSkipped
+    3,  // PostResultUnavailable
+    1   // PostResultNotPerformed
   };
 
   UINT8  CurrentPri;
   UINT8  NewPri;
 
-  if (Current < PostResultCount) {
-    CurrentPri = mPriority[Current];
-  } else {
-    CurrentPri = 0;
+  if (!PostIsValidResult (Current) || !PostIsValidResult (New)) {
+    return PostResultError;
   }
 
-  if (New < PostResultCount) {
-    NewPri = mPriority[New];
-  } else {
-    NewPri = 0;
-  }
+  CurrentPri = mPriority[Current];
+  NewPri     = mPriority[New];
 
   return (NewPri > CurrentPri) ? New : Current;
 }
@@ -352,33 +418,56 @@ PostCombineResults (
 /**
   Update statistics after a stage completes.
 
-  @param[in] Record       The completed stage record.
-  @param[in] Desc         The stage descriptor.
+  @param[in] Record  The completed stage record.
+  @param[in] Desc    The stage descriptor.
 **/
 STATIC
 VOID
 PostUpdateStatistics (
-  IN WS_POST_STAGE_RECORD         *Record,
-  IN CONST WS_POST_STAGE_DESCRIPTOR *Desc
+  IN CONST WS_POST_STAGE_RECORD      *Record,
+  IN CONST WS_POST_STAGE_DESCRIPTOR  *Desc
   )
 {
+  if ((Record == NULL) || (Desc == NULL)) {
+    return;
+  }
+
   mPostContext.Stats.StagesExecuted++;
 
   switch (Record->Result) {
-    case PostResultPass:         mPostContext.Stats.PassCount++;         break;
-    case PostResultWarning:      mPostContext.Stats.WarningCount++;      break;
-    case PostResultError:        mPostContext.Stats.ErrorCount++;        break;
-    case PostResultSkipped:      mPostContext.Stats.SkippedCount++;      break;
-    case PostResultUnavailable:  mPostContext.Stats.UnavailableCount++;  break;
-    case PostResultNotPerformed: mPostContext.Stats.NotPerformedCount++; break;
-    default: break;
+    case PostResultPass:
+      mPostContext.Stats.PassCount++;
+      break;
+
+    case PostResultWarning:
+      mPostContext.Stats.WarningCount++;
+      break;
+
+    case PostResultError:
+      mPostContext.Stats.ErrorCount++;
+      break;
+
+    case PostResultSkipped:
+      mPostContext.Stats.SkippedCount++;
+      break;
+
+    case PostResultUnavailable:
+      mPostContext.Stats.UnavailableCount++;
+      break;
+
+    case PostResultNotPerformed:
+      mPostContext.Stats.NotPerformedCount++;
+      break;
+
+    default:
+      break;
   }
 
-  if (Desc->Required && Record->Result == PostResultError) {
+  if (Desc->Required && (Record->Result == PostResultError)) {
     mPostContext.Stats.RequiredFailures++;
   }
 
-  if (!Desc->Required && Record->Result == PostResultError) {
+  if (!Desc->Required && (Record->Result == PostResultError)) {
     mPostContext.Stats.OptionalFailures++;
   }
 
@@ -387,12 +476,11 @@ PostUpdateStatistics (
     mPostContext.Stats.SlowestStage   = Record->Stage;
   }
 
-  if (mPostContext.Stats.FastestStageUs == 0 ||
-      Record->DurationUs < mPostContext.Stats.FastestStageUs) {
-    if (Record->DurationUs > 0) {
-      mPostContext.Stats.FastestStageUs = Record->DurationUs;
-      mPostContext.Stats.FastestStage   = Record->Stage;
-    }
+  if ((Record->DurationUs > 0) &&
+      ((mPostContext.Stats.FastestStageUs == 0) ||
+       (Record->DurationUs < mPostContext.Stats.FastestStageUs))) {
+    mPostContext.Stats.FastestStageUs = Record->DurationUs;
+    mPostContext.Stats.FastestStage   = Record->Stage;
   }
 }
 
@@ -415,6 +503,7 @@ PostGetStageName (
       return mPostStages[Index].Name;
     }
   }
+
   return L"UNKNOWN";
 }
 
@@ -431,13 +520,26 @@ PostGetResultName (
   )
 {
   switch (Result) {
-    case PostResultPass:         return WS_POST_RESULT_NAME_PASS;
-    case PostResultWarning:      return WS_POST_RESULT_NAME_WARNING;
-    case PostResultError:        return WS_POST_RESULT_NAME_ERROR;
-    case PostResultSkipped:      return WS_POST_RESULT_NAME_SKIPPED;
-    case PostResultUnavailable:  return WS_POST_RESULT_NAME_UNAVAILABLE;
-    case PostResultNotPerformed: return WS_POST_RESULT_NAME_NOT_PERFORMED;
-    default:                     return L"UNKNOWN";
+    case PostResultPass:
+      return WS_POST_RESULT_NAME_PASS;
+
+    case PostResultWarning:
+      return WS_POST_RESULT_NAME_WARNING;
+
+    case PostResultError:
+      return WS_POST_RESULT_NAME_ERROR;
+
+    case PostResultSkipped:
+      return WS_POST_RESULT_NAME_SKIPPED;
+
+    case PostResultUnavailable:
+      return WS_POST_RESULT_NAME_UNAVAILABLE;
+
+    case PostResultNotPerformed:
+      return WS_POST_RESULT_NAME_NOT_PERFORMED;
+
+    default:
+      return L"UNKNOWN";
   }
 }
 
@@ -450,15 +552,24 @@ PostGetResultName (
 **/
 CONST CHAR16 *
 PostGetModeName (
-  IN WS_POST_MODE Mode
+  IN WS_POST_MODE  Mode
   )
 {
   switch (Mode) {
-    case PostModeQuick:      return L"QUICK";
-    case PostModeNormal:     return L"NORMAL";
-    case PostModeExtended:   return L"EXTENDED";
-    case PostModeDiagnostic: return L"DIAGNOSTIC";
-    default:                 return L"UNKNOWN";
+    case PostModeQuick:
+      return L"QUICK";
+
+    case PostModeNormal:
+      return L"NORMAL";
+
+    case PostModeExtended:
+      return L"EXTENDED";
+
+    case PostModeDiagnostic:
+      return L"DIAGNOSTIC";
+
+    default:
+      return L"UNKNOWN";
   }
 }
 
@@ -471,30 +582,53 @@ PostGetModeName (
 **/
 CONST CHAR16 *
 PostGetCategoryName (
-  IN WS_POST_STAGE_CATEGORY Category
+  IN WS_POST_STAGE_CATEGORY  Category
   )
 {
   switch (Category) {
-    case PostCategorySystem:    return WS_POST_CATEGORY_NAME_SYSTEM;
-    case PostCategoryProcessor: return WS_POST_CATEGORY_NAME_PROCESSOR;
-    case PostCategoryMemory:    return WS_POST_CATEGORY_NAME_MEMORY;
-    case PostCategoryPlatform:  return WS_POST_CATEGORY_NAME_PLATFORM;
-    case PostCategoryBus:       return WS_POST_CATEGORY_NAME_BUS;
-    case PostCategoryStorage:   return WS_POST_CATEGORY_NAME_STORAGE;
-    case PostCategoryDisplay:   return WS_POST_CATEGORY_NAME_DISPLAY;
-    case PostCategoryInput:     return WS_POST_CATEGORY_NAME_INPUT;
-    case PostCategoryUsb:       return WS_POST_CATEGORY_NAME_USB;
-    case PostCategoryNetwork:   return WS_POST_CATEGORY_NAME_NETWORK;
-    case PostCategoryBoot:      return WS_POST_CATEGORY_NAME_BOOT;
-    default:                    return L"UNKNOWN";
+    case PostCategorySystem:
+      return WS_POST_CATEGORY_NAME_SYSTEM;
+
+    case PostCategoryProcessor:
+      return WS_POST_CATEGORY_NAME_PROCESSOR;
+
+    case PostCategoryMemory:
+      return WS_POST_CATEGORY_NAME_MEMORY;
+
+    case PostCategoryPlatform:
+      return WS_POST_CATEGORY_NAME_PLATFORM;
+
+    case PostCategoryBus:
+      return WS_POST_CATEGORY_NAME_BUS;
+
+    case PostCategoryStorage:
+      return WS_POST_CATEGORY_NAME_STORAGE;
+
+    case PostCategoryDisplay:
+      return WS_POST_CATEGORY_NAME_DISPLAY;
+
+    case PostCategoryInput:
+      return WS_POST_CATEGORY_NAME_INPUT;
+
+    case PostCategoryUsb:
+      return WS_POST_CATEGORY_NAME_USB;
+
+    case PostCategoryNetwork:
+      return WS_POST_CATEGORY_NAME_NETWORK;
+
+    case PostCategoryBoot:
+      return WS_POST_CATEGORY_NAME_BOOT;
+
+    default:
+      return L"UNKNOWN";
   }
 }
 
 /**
   Get the stage descriptor for a given stage.
 
-  @param[in]  Stage      The stage to look up.
-  @param[out] Descriptor Pointer to receive the descriptor.
+  @param[in]  Stage       The stage to look up.
+  @param[out] Descriptor  Pointer to receive the descriptor.
 
   @retval EFI_SUCCESS            Descriptor found.
   @retval EFI_INVALID_PARAMETER  Descriptor is NULL.
@@ -503,8 +637,8 @@ PostGetCategoryName (
 EFI_STATUS
 EFIAPI
 PostGetStageDescriptor (
-  IN  WS_POST_STAGE                     Stage,
-  OUT CONST WS_POST_STAGE_DESCRIPTOR    **Descriptor
+  IN  WS_POST_STAGE                   Stage,
+  OUT CONST WS_POST_STAGE_DESCRIPTOR  **Descriptor
   )
 {
   UINTN  Index;
@@ -512,6 +646,8 @@ PostGetStageDescriptor (
   if (Descriptor == NULL) {
     return EFI_INVALID_PARAMETER;
   }
+
+  *Descriptor = NULL;
 
   for (Index = 0; Index < POST_STAGE_COUNT; Index++) {
     if (mPostStages[Index].Stage == Stage) {
@@ -526,8 +662,9 @@ PostGetStageDescriptor (
 /**
   Initialize the POST Manager and execute the POST sequence.
 
-  @retval EFI_SUCCESS          POST initialization completed successfully.
+  @retval EFI_SUCCESS          POST sequence completed.
   @retval EFI_ALREADY_STARTED  POST Manager is already initialized.
+  @retval EFI_COMPROMISED_DATA Stage registry is inconsistent.
   @retval EFI_OUT_OF_RESOURCES POST stage count exceeds WS_POST_MAX_STAGES.
 **/
 EFI_STATUS
@@ -544,20 +681,24 @@ WsPostManagerInitialize (
 
   @param[in] Mode  The POST execution mode.
 
-  @retval EFI_SUCCESS          POST initialization completed successfully.
+  @retval EFI_SUCCESS          POST sequence completed.
   @retval EFI_ALREADY_STARTED  POST Manager is already initialized.
+  @retval EFI_INVALID_PARAMETER Mode is invalid.
+  @retval EFI_COMPROMISED_DATA Stage registry is inconsistent.
+  @retval EFI_OUT_OF_RESOURCES Stage count exceeds WS_POST_MAX_STAGES.
 **/
 EFI_STATUS
 EFIAPI
 WsPostManagerInitializeMode (
-  IN WS_POST_MODE Mode
+  IN WS_POST_MODE  Mode
   )
 {
-  EFI_STATUS              Status;
-  UINTN                   Index;
-  CONST WS_POST_STAGE_DESCRIPTOR *Desc;
-  WS_POST_STAGE_RECORD    Record;
-  UINT64                  PostStartUs;
+  EFI_STATUS                   Status;
+  UINTN                        Index;
+  CONST WS_POST_STAGE_DESCRIPTOR  *Desc;
+  WS_POST_STAGE_RECORD         Record;
+  UINT64                       PostStartUs;
+  UINT64                       PostEndUs;
 
   if (mPostContext.Initialized) {
     return EFI_ALREADY_STARTED;
@@ -572,80 +713,120 @@ WsPostManagerInitializeMode (
   }
 
   ZeroMem (&mPostContext, sizeof (mPostContext));
+
   mPostContext.Version       = (WS_POST_MANAGER_VERSION_MAJOR << 16) |
-                                WS_POST_MANAGER_VERSION_MINOR;
+                               WS_POST_MANAGER_VERSION_MINOR;
   mPostContext.OverallResult = PostResultPass;
   mPostContext.Mode          = Mode;
+
   PostDisplaySetMode (Mode);
 
   //
-  // Resolve the platform identity before anything is drawn so the banner and
-  // status header show the real machine.
+  // Resolve the platform identity before drawing the banner.
   //
   PostPlatformDetectName ();
 
   //
-  // Initialize logger.
+  // Initialize logger and register the display event handler.
   //
-  PostLoggerInit (PostLogLevelNormal, WS_LOG_DEST_CONSOLE | WS_LOG_DEST_MEMORY);
+  PostLoggerInit (
+    PostLogLevelNormal,
+    WS_LOG_DEST_CONSOLE | WS_LOG_DEST_MEMORY
+    );
+
   PostDisplayRegisterEventHandler ();
-  PostManagerEmitEvent (PostEventModeChanged, PostStageEntry, PostResultPass, WS_POST_CODE_ENTRY, PostGetModeName (Mode));
-  PostManagerEmitEvent (PostEventStarted, PostStageEntry, PostResultNotPerformed, WS_POST_CODE_ENTRY, L"POST sequence started");
+
+  PostManagerEmitEvent (
+    PostEventModeChanged,
+    PostStageEntry,
+    PostResultPass,
+    WS_POST_CODE_ENTRY,
+    PostGetModeName (Mode)
+    );
+
+  PostManagerEmitEvent (
+    PostEventStarted,
+    PostStageEntry,
+    PostResultNotPerformed,
+    WS_POST_CODE_ENTRY,
+    L"POST sequence started"
+    );
 
   //
-  // Load previous POST history from NV variable (best-effort).
+  // Load previous POST history. Failure is non-fatal.
   //
   {
-    WS_POST_HISTORY_LOG PrevLog;
-    PostHistoryLoad (&PrevLog);
+    WS_POST_HISTORY_LOG  PreviousLog;
+
+    ZeroMem (&PreviousLog, sizeof (PreviousLog));
+    PostHistoryLoad (&PreviousLog);
   }
 
   //
-  // Display banner based on mode.
+  // Display banner for modes with the full initialization screen.
   //
-  if (Mode == PostModeQuick || Mode == PostModeNormal) {
+  if ((Mode == PostModeQuick) || (Mode == PostModeNormal)) {
     PostDisplayBanner ();
   }
 
   PostStartUs = PostGetTimeUs ();
 
   //
-  // Execute all stages from table.
+  // Execute all stages from the validated registry.
   //
   for (Index = 0; Index < POST_STAGE_COUNT; Index++) {
     Desc = &mPostStages[Index];
 
-    //
-    // Don't print header for Entry/Complete (they are bookends).
-    //
-    if (Desc->Stage != PostStageEntry && Desc->Stage != PostStageComplete) {
-      PostDisplayStageHeader ((UINT8)Index, Desc->Name, Desc->PostCode);
+    DEBUG ((
+      DEBUG_INFO,
+      "[NA] POST stage start: %s (code %02x)\n",
+      Desc->Name,
+      Desc->PostCode
+      ));
+
+    if ((Desc->Stage != PostStageEntry) &&
+        (Desc->Stage != PostStageComplete)) {
+      PostDisplayStageHeader (
+        (UINT8)Index,
+        Desc->Name,
+        Desc->PostCode
+        );
     }
 
-    PostManagerEmitEvent (PostEventStageStarted, Desc->Stage, PostResultNotPerformed, Desc->PostCode, Desc->Name);
+    PostManagerEmitEvent (
+      PostEventStageStarted,
+      Desc->Stage,
+      PostResultNotPerformed,
+      Desc->PostCode,
+      Desc->Name
+      );
 
     ZeroMem (&Record, sizeof (Record));
-    Record.Stage      = Desc->Stage;
-    Record.Result     = PostResultNotPerformed;
-    Record.PostCode   = Desc->PostCode;
-    Record.Required   = Desc->Required;
-    Record.Category   = Desc->Category;
+
+    Record.Stage    = Desc->Stage;
+    Record.Result   = PostResultNotPerformed;
+    Record.PostCode = Desc->PostCode;
+    Record.Required = Desc->Required;
+    Record.Category = Desc->Category;
 
     //
-    // QUICK mode executes only required stages. Optional hardware probes are
-    // explicitly recorded as SKIPPED rather than silently omitted.
+    // QUICK mode skips optional hardware probes but records the skipped
+    // stages explicitly so the summary cannot imply that they passed.
     //
-    if (Mode == PostModeQuick && !Desc->Required) {
+    if ((Mode == PostModeQuick) && !Desc->Required) {
       Record.Result     = PostResultSkipped;
       Record.StatusCode = EFI_SUCCESS;
-      CopyMem (
+
+      UnicodeSPrint (
         Record.Detail,
-        L"Skipped in QUICK mode",
-        sizeof (L"Skipped in QUICK mode")
+        sizeof (Record.Detail),
+        L"Skipped in QUICK mode"
         );
+
       Status = EFI_SUCCESS;
     } else {
       Status = Desc->Execute (&Record);
+
       if (EFI_ERROR (Status)) {
         Record.Stage      = Desc->Stage;
         Record.Result     = PostResultError;
@@ -654,24 +835,42 @@ WsPostManagerInitializeMode (
     }
 
     //
-    // Ensure PostCode is always set.
+    // Restore descriptor-owned fields in case a stage implementation
+    // accidentally modified them.
     //
-    if (Record.PostCode == 0) {
-      Record.PostCode = Desc->PostCode;
-    }
+    Record.Stage    = Desc->Stage;
+    Record.PostCode = Desc->PostCode;
+    Record.Required = Desc->Required;
+    Record.Category = Desc->Category;
 
-    PostDisplayStageResult ((UINT8)Index, Record.PostCode, Desc->Name,
-      Record.Result, Record.DurationUs);
+    //
+    // Preserve a stage-provided detail string, but ensure it is terminated.
+    //
+    Record.Detail[ARRAY_SIZE (Record.Detail) - 1] = L'\0';
 
+    PostDisplayStageResult (
+      (UINT8)Index,
+      Record.PostCode,
+      Desc->Name,
+      Record.Result,
+      Record.DurationUs
+      );
+
+    DEBUG ((
+      DEBUG_INFO,
+      "[NA] POST stage done: %s result %u required %u (%Lu us)\n",
+      Desc->Name,
+      Record.Result,
+      Desc->Required,
+      Record.DurationUs
+      ));
 
     Status = PostRecordStage (&Record);
     if (EFI_ERROR (Status)) {
+      PostDisplayUnregisterEventHandler ();
       return Status;
     }
 
-    //
-    // Update statistics.
-    //
     PostUpdateStatistics (&Record, Desc);
 
     PostManagerEmitEvent (
@@ -683,15 +882,24 @@ WsPostManagerInitializeMode (
       );
 
     if (Record.Result == PostResultWarning) {
-      PostManagerEmitEvent (PostEventWarning, Record.Stage, Record.Result, Record.PostCode, Record.Detail);
+      PostManagerEmitEvent (
+        PostEventWarning,
+        Record.Stage,
+        Record.Result,
+        Record.PostCode,
+        Record.Detail
+        );
     } else if (Record.Result == PostResultError) {
-      PostManagerEmitEvent (PostEventError, Record.Stage, Record.Result, Record.PostCode, Record.Detail);
+      PostManagerEmitEvent (
+        PostEventError,
+        Record.Stage,
+        Record.Result,
+        Record.PostCode,
+        Record.Detail
+        );
     }
 
-    //
-    // Track diagnostic flags.
-    //
-    if (Desc->Required && Record.Result == PostResultError) {
+    if (Desc->Required && (Record.Result == PostResultError)) {
       mPostContext.RequiredStageFailed = TRUE;
     }
 
@@ -703,35 +911,59 @@ WsPostManagerInitializeMode (
       mPostContext.HasUnavailable = TRUE;
     }
 
-    mPostContext.OverallResult = PostCombineResults (
-                                  mPostContext.OverallResult,
-                                  Record.Result
-                                  );
+    //
+    // Optional stage errors remain errors in their records and statistics,
+    // but affect the overall result as warnings.
+    //
+    if (!Desc->Required && (Record.Result == PostResultError)) {
+      mPostContext.HasWarnings = TRUE;
+
+      mPostContext.OverallResult = PostCombineResults (
+                                     mPostContext.OverallResult,
+                                     PostResultWarning
+                                     );
+    } else {
+      mPostContext.OverallResult = PostCombineResults (
+                                     mPostContext.OverallResult,
+                                     Record.Result
+                                     );
+    }
   }
 
-  mPostContext.TotalDurationUs = PostGetTimeUs () - PostStartUs;
+  PostEndUs = PostGetTimeUs ();
+
+  if (PostEndUs >= PostStartUs) {
+    mPostContext.TotalDurationUs = PostEndUs - PostStartUs;
+  } else {
+    mPostContext.TotalDurationUs = 0;
+  }
+
   mPostContext.Stats.TotalDurationUs = mPostContext.TotalDurationUs;
 
-  //
-  // Derive the overall result from blocking conditions only. Optional stages
-  // that cannot run (no disk, no USB controller, no NIC) report UNAVAILABLE
-  // and must not mask an otherwise healthy POST. QUICK mode also reports
-  // SKIPPED for probes it intentionally omits, so the same rule applies.
-  //
-  if (mPostContext.RequiredStageFailed || mPostContext.Stats.ErrorCount > 0) {
-    mPostContext.OverallResult = PostResultError;
-  } else if (mPostContext.HasWarnings || mPostContext.Stats.WarningCount > 0) {
-    mPostContext.OverallResult = PostResultWarning;
-  } else {
-    mPostContext.OverallResult = PostResultPass;
-  }
-
-  mPostContext.Initialized     = TRUE;
-
-  PostManagerEmitEvent (PostEventCompleted, PostStageComplete, mPostContext.OverallResult, WS_POST_CODE_COMPLETE, L"POST sequence completed");
+  DEBUG ((
+    DEBUG_INFO,
+    "[NA] POST complete: %u stages, overall %u, duration %Lu us\n",
+    mPostContext.Stats.StagesExecuted,
+    mPostContext.OverallResult,
+    mPostContext.TotalDurationUs
+    ));
 
   //
-  // Print summary based on mode.
+  // Mark initialized before emitting completion so event handlers can query
+  // the final context. Preserve UNAVAILABLE and SKIPPED outcomes.
+  //
+  mPostContext.Initialized = TRUE;
+
+  PostManagerEmitEvent (
+    PostEventCompleted,
+    PostStageComplete,
+    mPostContext.OverallResult,
+    WS_POST_CODE_COMPLETE,
+    L"POST sequence completed"
+    );
+
+  //
+  // Print the summary appropriate to the selected mode.
   //
   if (Mode == PostModeQuick) {
     PostDisplayCompactSummary (&mPostContext);
@@ -740,7 +972,7 @@ WsPostManagerInitializeMode (
   }
 
   //
-  // Save POST results to history log (best-effort).
+  // Persist the result history on a best-effort basis.
   //
   PostHistorySave (&mPostContext);
 
@@ -748,7 +980,7 @@ WsPostManagerInitializeMode (
 }
 
 /**
-  Reset the POST Manager, returning it to uninitialized state.
+  Reset the POST Manager, returning it to an uninitialized state.
 
   @retval EFI_SUCCESS  POST Manager reset successfully.
 **/
@@ -760,6 +992,7 @@ WsPostManagerReset (
 {
   PostDisplayUnregisterEventHandler ();
   ZeroMem (&mPostContext, sizeof (mPostContext));
+
   return EFI_SUCCESS;
 }
 
@@ -786,6 +1019,11 @@ WsPostManagerGetContext (
     return EFI_NOT_READY;
   }
 
-  CopyMem (Context, &mPostContext, sizeof (WS_POST_MANAGER_CONTEXT));
+  CopyMem (
+    Context,
+    &mPostContext,
+    sizeof (WS_POST_MANAGER_CONTEXT)
+    );
+
   return EFI_SUCCESS;
 }

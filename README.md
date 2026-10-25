@@ -25,6 +25,9 @@ The firmware builds as an EDK II DXE driver targeting QEMU x86_64. It executes a
 - Platform configuration for QEMU x86_64 (VS2022 on Windows, GCC on Linux)
 - Firmware Core DXE driver with POST Manager
 - 13-stage POST tracking (ENTRY → FIRMWARE → CPU → MEMORY → PLATFORM → PCI → STORAGE → DISPLAY → INPUT → USB → NETWORK → BOOT → COMPLETE)
+- GOP-adaptive POST dashboard with a live POST checklist, UEFI memory-map descriptors, and protocol inventory
+- Read-only CPU/GPU telemetry; sensors not exposed by standard UEFI are explicitly shown as unavailable
+- Persisted setup controls for the default POST mode and POST handoff delay
 - Build/run/clean scripts for Windows and Linux
 - Build and boot validation tests
 
@@ -78,6 +81,8 @@ Shared services:
 ```
 
 The stage registry in `WsPostManager.c` is the single source of truth for stage order, POST codes, required/optional status, category, and executor function. Stage implementations must report real observations; unavailable hardware is not represented as a fabricated PASS.
+
+On displays with at least 140 text columns and 42 rows, POST uses the expanded dashboard. Its up-to-66 memory tiles represent the first descriptors from the live UEFI memory map, with the actual total shown; the tiles are not a fabricated fixed-size RAM map. The device panel includes live PCI location/vendor/device/class records and device counts from installed UEFI protocols. POST lifecycle events are displayed from a bounded 32-entry circular buffer with elapsed firmware time and an overwrite count. After POST, F2 opens sensor-source availability, F3 opens address/page/attribute details for real memory descriptors (up/down selects a descriptor), F4 cycles the event-log filter, and F5 reports the Secure Boot and Setup Mode variables plus TCG2 protocol availability without changing them. Escape returns control to BDS. Generic UEFI does not expose standardized CPU/GPU utilization, temperature, clock, or storage-throughput telemetry; these fields are labeled `N/A` rather than simulated. Smaller GOP modes retain the compact POST page.
 ## Requirements
 
 - Windows or Linux
@@ -146,7 +151,8 @@ The stage registry in `WsPostManager.c` is the single source of truth for stage 
 `test_build` validates the platform sources, toolchain and firmware build
 (outputs are written to `Build/test-build.log`). `test_boot` launches the
 firmware headless in QEMU and asserts that POST ran all stages, reported a
-summary and handed off to the boot manager (`Build/QemuState/*.log`).
+summary, handled dashboard navigation through QMP, and handed off to the boot
+manager (`Build/QemuState/*.log`).
 
 ## Continuous Integration
 

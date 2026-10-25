@@ -34,19 +34,31 @@ typedef enum {
 #define WS_LOG_DEST_MEMORY    0x04
 #define WS_LOG_DEST_SERIAL    0x08
 
+#define WS_LOG_DEST_ALL ( \
+  WS_LOG_DEST_CONSOLE |   \
+  WS_LOG_DEST_DEBUG   |   \
+  WS_LOG_DEST_MEMORY  |   \
+  WS_LOG_DEST_SERIAL    \
+  )
+
 ///
 /// Maximum number of log entries retained in memory.
 ///
 #define WS_POST_LOG_MAX_ENTRIES  64
 
 ///
+/// Maximum formatted message length, including the terminating NUL.
+///
+#define WS_POST_LOG_MESSAGE_MAX  128
+
+///
 /// Single log entry stored in memory buffer.
 ///
 typedef struct {
-  UINT64           TimestampUs;
+  UINT64            TimestampUs;
   WS_POST_LOG_LEVEL Level;
-  UINT8            PostCode;
-  CHAR16           Message[128];
+  UINT8             PostCode;
+  CHAR16            Message[WS_POST_LOG_MESSAGE_MAX];
 } WS_POST_LOG_ENTRY;
 
 /**
@@ -56,6 +68,7 @@ typedef struct {
   @param[in] DestFlags Bitmask of log destinations.
 **/
 VOID
+EFIAPI
 PostLoggerInit (
   IN WS_POST_LOG_LEVEL Level,
   IN UINT8             DestFlags
@@ -67,6 +80,7 @@ PostLoggerInit (
   @param[in] Level  New log level.
 **/
 VOID
+EFIAPI
 PostLoggerSetLevel (
   IN WS_POST_LOG_LEVEL Level
   );
@@ -77,6 +91,7 @@ PostLoggerSetLevel (
   @retval WS_POST_LOG_LEVEL  Current log level.
 **/
 WS_POST_LOG_LEVEL
+EFIAPI
 PostLoggerGetLevel (
   VOID
   );
@@ -90,6 +105,7 @@ PostLoggerGetLevel (
   @param[in] ...       Variable arguments.
 **/
 VOID
+EFIAPI
 PostLoggerLog (
   IN WS_POST_LOG_LEVEL Level,
   IN UINT8             PostCode,
@@ -104,13 +120,14 @@ PostLoggerLog (
   @param[out] Entry  Pointer to receive the entry.
 
   @retval EFI_SUCCESS            Entry retrieved.
-  @retval EFI_INVALID_PARAMETER  Entry is NULL or Index out of range.
-  @retval EFI_NOT_FOUND          No entries available.
+  @retval EFI_INVALID_PARAMETER  Entry is NULL.
+  @retval EFI_NOT_FOUND          No entries available or Index is out of range.
 **/
 EFI_STATUS
+EFIAPI
 PostLoggerGetEntry (
-  IN  UINTN               Index,
-  OUT WS_POST_LOG_ENTRY   *Entry
+  IN  UINTN              Index,
+  OUT WS_POST_LOG_ENTRY  *Entry
   );
 
 /**
@@ -119,6 +136,7 @@ PostLoggerGetEntry (
   @retval UINTN  Number of entries.
 **/
 UINTN
+EFIAPI
 PostLoggerGetCount (
   VOID
   );
@@ -127,6 +145,7 @@ PostLoggerGetCount (
   Clear all log entries from the memory buffer.
 **/
 VOID
+EFIAPI
 PostLoggerClear (
   VOID
   );

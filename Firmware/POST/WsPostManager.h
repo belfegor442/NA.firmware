@@ -13,6 +13,7 @@
 #define WS_POST_MANAGER_H_
 
 #include <Uefi.h>
+
 #include "PostStage.h"
 #include "PostResult.h"
 #include "PostEvents.h"
@@ -26,7 +27,8 @@
 #define WS_POST_MAX_STAGES  16
 
 ///
-/// Maximum diagnostic text length in a stage record.
+/// Maximum diagnostic text length in a stage record, including the
+/// terminating NUL character.
 ///
 #define WS_POST_DETAIL_MAX  128
 
@@ -34,62 +36,62 @@
 /// POST execution modes.
 ///
 typedef enum {
-  PostModeQuick     = 0,  ///< Essential checks only.
-  PostModeNormal    = 1,  ///< Standard POST.
-  PostModeExtended  = 2,  ///< Extended information.
-  PostModeDiagnostic= 3,  ///< Maximum detail.
-  PostModeCount     = 4   ///< Sentinel.
+  PostModeQuick      = 0,  ///< Essential checks only.
+  PostModeNormal     = 1,  ///< Standard POST.
+  PostModeExtended   = 2,  ///< Extended information.
+  PostModeDiagnostic = 3,  ///< Maximum detail.
+  PostModeCount      = 4   ///< Sentinel.
 } WS_POST_MODE;
 
 ///
 /// Individual POST stage record.
 ///
 typedef struct {
-  WS_POST_STAGE    Stage;
-  WS_POST_RESULT   Result;
-  EFI_STATUS       StatusCode;
-  UINT8            PostCode;
-  UINT64           DurationUs;
-  BOOLEAN          Required;
+  WS_POST_STAGE          Stage;
+  WS_POST_RESULT         Result;
+  EFI_STATUS             StatusCode;
+  UINT8                  PostCode;
+  UINT64                 DurationUs;
+  BOOLEAN                Required;
   WS_POST_STAGE_CATEGORY Category;
-  CHAR16           Detail[WS_POST_DETAIL_MAX];
+  CHAR16                 Detail[WS_POST_DETAIL_MAX];
 } WS_POST_STAGE_RECORD;
 
 ///
-/// POST Statistics.
+/// POST statistics.
 ///
 typedef struct {
-  UINT32  StagesExecuted;
-  UINT32  PassCount;
-  UINT32  WarningCount;
-  UINT32  ErrorCount;
-  UINT32  SkippedCount;
-  UINT32  UnavailableCount;
-  UINT32  NotPerformedCount;
-  UINT32  RequiredFailures;
-  UINT32  OptionalFailures;
-  UINT64  TotalDurationUs;
-  UINT64  SlowestStageUs;
-  UINT64  FastestStageUs;
-  WS_POST_STAGE SlowestStage;
-  WS_POST_STAGE FastestStage;
+  UINT32          StagesExecuted;
+  UINT32          PassCount;
+  UINT32          WarningCount;
+  UINT32          ErrorCount;
+  UINT32          SkippedCount;
+  UINT32          UnavailableCount;
+  UINT32          NotPerformedCount;
+  UINT32          RequiredFailures;
+  UINT32          OptionalFailures;
+  UINT64          TotalDurationUs;
+  UINT64          SlowestStageUs;
+  UINT64          FastestStageUs;
+  WS_POST_STAGE   SlowestStage;
+  WS_POST_STAGE   FastestStage;
 } WS_POST_STATISTICS;
 
 ///
 /// POST Manager context.
 ///
 typedef struct {
-  UINT32                    Version;
-  BOOLEAN                   Initialized;
-  WS_POST_MODE              Mode;
-  UINT32                    StageCount;
-  WS_POST_STAGE_RECORD      Stages[WS_POST_MAX_STAGES];
-  WS_POST_RESULT            OverallResult;
-  UINT64                    TotalDurationUs;
-  BOOLEAN                   RequiredStageFailed;
-  BOOLEAN                   HasWarnings;
-  BOOLEAN                   HasUnavailable;
-  WS_POST_STATISTICS        Stats;
+  UINT32                Version;
+  BOOLEAN               Initialized;
+  WS_POST_MODE          Mode;
+  UINT32                StageCount;
+  WS_POST_STAGE_RECORD  Stages[WS_POST_MAX_STAGES];
+  WS_POST_RESULT        OverallResult;
+  UINT64                TotalDurationUs;
+  BOOLEAN               RequiredStageFailed;
+  BOOLEAN               HasWarnings;
+  BOOLEAN               HasUnavailable;
+  WS_POST_STATISTICS    Stats;
 } WS_POST_MANAGER_CONTEXT;
 
 ///
@@ -124,8 +126,9 @@ typedef struct {
 /**
   Initialize the POST Manager and execute the POST sequence.
 
-  @retval EFI_SUCCESS          POST initialization completed successfully.
+  @retval EFI_SUCCESS          POST sequence completed.
   @retval EFI_ALREADY_STARTED  POST Manager is already initialized.
+  @retval EFI_COMPROMISED_DATA Stage registry is inconsistent.
   @retval EFI_OUT_OF_RESOURCES POST stage count exceeds WS_POST_MAX_STAGES.
 **/
 EFI_STATUS
@@ -139,17 +142,20 @@ WsPostManagerInitialize (
 
   @param[in] Mode  The POST execution mode.
 
-  @retval EFI_SUCCESS          POST initialization completed successfully.
-  @retval EFI_ALREADY_STARTED  POST Manager is already initialized.
+  @retval EFI_SUCCESS           POST sequence completed.
+  @retval EFI_ALREADY_STARTED   POST Manager is already initialized.
+  @retval EFI_INVALID_PARAMETER Mode is invalid.
+  @retval EFI_COMPROMISED_DATA  Stage registry is inconsistent.
+  @retval EFI_OUT_OF_RESOURCES  Stage count exceeds WS_POST_MAX_STAGES.
 **/
 EFI_STATUS
 EFIAPI
 WsPostManagerInitializeMode (
-  IN WS_POST_MODE Mode
+  IN WS_POST_MODE  Mode
   );
 
 /**
-  Reset the POST Manager, returning it to uninitialized state.
+  Reset the POST Manager, returning it to an uninitialized state.
 
   @retval EFI_SUCCESS  POST Manager reset successfully.
 **/
@@ -162,11 +168,11 @@ WsPostManagerReset (
 /**
   Get the current POST Manager context (copy to caller's buffer).
 
-  @param[out] Context  Pointer to receive the POST manager context.
+  @param[out] Context  Pointer to receive the POST Manager context.
 
   @retval EFI_SUCCESS            Context copied successfully.
   @retval EFI_INVALID_PARAMETER  Context is NULL.
-  @retval EFI_NOT_READY          POST manager has not been initialized.
+  @retval EFI_NOT_READY          POST Manager has not been initialized.
 **/
 EFI_STATUS
 EFIAPI
@@ -177,8 +183,8 @@ WsPostManagerGetContext (
 /**
   Get the stage descriptor for a given stage.
 
-  @param[in]  Stage      The stage to look up.
-  @param[out] Descriptor Pointer to receive the descriptor.
+  @param[in]  Stage       The stage to look up.
+  @param[out] Descriptor  Pointer to receive the descriptor.
 
   @retval EFI_SUCCESS            Descriptor found.
   @retval EFI_INVALID_PARAMETER  Descriptor is NULL.
@@ -187,8 +193,8 @@ WsPostManagerGetContext (
 EFI_STATUS
 EFIAPI
 PostGetStageDescriptor (
-  IN  WS_POST_STAGE                Stage,
-  OUT CONST WS_POST_STAGE_DESCRIPTOR **Descriptor
+  IN  WS_POST_STAGE                   Stage,
+  OUT CONST WS_POST_STAGE_DESCRIPTOR  **Descriptor
   );
 
 /**
@@ -224,7 +230,7 @@ PostGetResultName (
 **/
 CONST CHAR16 *
 PostGetModeName (
-  IN WS_POST_MODE Mode
+  IN WS_POST_MODE  Mode
   );
 
 /**
@@ -236,20 +242,23 @@ PostGetModeName (
 **/
 CONST CHAR16 *
 PostGetCategoryName (
-  IN WS_POST_STAGE_CATEGORY Category
+  IN WS_POST_STAGE_CATEGORY  Category
   );
 
 /**
   Evaluate boot policy based on POST context.
 
-  @param[in]  Context  The POST manager context with all stage results.
+  @param[in]  Context  The POST Manager context with stage results.
   @param[out] Policy   The boot policy decision.
+
+  The implementation must define how invalid or incomplete contexts are
+  handled. Callers should provide non-NULL pointers.
 **/
 VOID
+EFIAPI
 PostBootPolicyEvaluate (
-  IN  CONST WS_POST_MANAGER_CONTEXT *Context,
-  OUT WS_POST_BOOT_POLICY           *Policy
+  IN  CONST WS_POST_MANAGER_CONTEXT  *Context,
+  OUT WS_POST_BOOT_POLICY            *Policy
   );
-
 
 #endif /* WS_POST_MANAGER_H_ */

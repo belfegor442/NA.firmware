@@ -195,7 +195,7 @@
   UefiDriverEntryPoint|MdePkg/Library/UefiDriverEntryPoint/UefiDriverEntryPoint.inf
   UefiApplicationEntryPoint|MdePkg/Library/UefiApplicationEntryPoint/UefiApplicationEntryPoint.inf
   DevicePathLib|MdePkg/Library/UefiDevicePathLibDevicePathProtocol/UefiDevicePathLibDevicePathProtocol.inf
-  StackCheckLibNull|MdePkg/Library/StackCheckLibNull/StackCheckLibNull.inf
+  StackCheckLib|MdePkg/Library/StackCheckLibNull/StackCheckLibNull.inf
   NvVarsFileLib|OvmfPkg/Library/NvVarsFileLib/NvVarsFileLib.inf
   FileHandleLib|MdePkg/Library/UefiFileHandleLib/UefiFileHandleLib.inf
   SecurityManagementLib|MdeModulePkg/Library/DxeSecurityManagementLib/DxeSecurityManagementLib.inf
@@ -1203,15 +1203,9 @@
   # WS.firmware Custom Module
   #
   Firmware/Core/WSFirmwareCore.inf
-  Firmware/Core/WsmTimerLib.inf
-  Firmware/Core/WsPostTestApp.inf {
-    <LibraryClasses>
-      TimerLib|Firmware/Core/WsmTimerLib.inf
-  }
-  Firmware/Core/WsPostLogViewer.inf {
-    <LibraryClasses>
-      TimerLib|Firmware/Core/WsmTimerLib.inf
-  }
+  Firmware/Core/WSFirmwarePostApp.inf
+  Firmware/Core/WsPostTestApp.inf
+  Firmware/Core/WsPostLogViewer.inf
 
   MdeModulePkg/Bus/Isa/Ps2MouseDxe/Ps2MouseDxe.inf
 

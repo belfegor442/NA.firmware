@@ -1,0 +1,93 @@
+## @file
+#  North Assembly POST UEFI application.
+#
+#  Runs the POST sequence in BDS application context, where console and input
+#  services can be used at TPL_APPLICATION.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WSFirmwarePostApp
+  FILE_GUID                      = D0E6C499-AE09-4B9E-BB55-46C15E3FBA31
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WSFirmwarePostAppEntryPoint
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  MemoryAllocationLib
+  PrintLib
+  TimerLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+  UefiRuntimeServicesTableLib
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+
+[Sources]
+  WSFirmwarePostApp.c
+  ../POST/WsPostManager.c
+  ../POST/Stages/PostStagesCommon.c
+  ../POST/Stages/PostStageEntry.c
+  ../POST/Stages/PostStageFirmware.c
+  ../POST/Stages/PostStageCpu.c
+  ../POST/Stages/PostStageMemory.c
+  ../POST/Stages/PostStagePlatform.c
+  ../POST/Stages/PostStagePci.c
+  ../POST/Stages/PostStageStorage.c
+  ../POST/Stages/PostStageDisplay.c
+  ../POST/Stages/PostStageInput.c
+  ../POST/Stages/PostStageUsb.c
+  ../POST/Stages/PostStageNetwork.c
+  ../POST/Stages/PostStageBoot.c
+  ../POST/Stages/PostStageComplete.c
+  ../POST/PostDisplay.c
+  ../POST/PostDisplayFormat.c
+  ../POST/PostDisplayEvents.c
+  ../POST/PostDiagnostic.c
+  ../POST/PostDiagnosticEngine.c
+  ../POST/PostBootPolicy.c
+  ../POST/PostHistory.c
+  ../POST/PostEvents.c
+  ../POST/PostLogger.c
+  ../UI/UiRenderer.c
+  ../UI/UiLayout.c
+  ../UI/UiInput.c
+  ../UI/UiSettings.c
+  ../POST/StackCheckStub.nasm
+
+[Protocols]
+  gEfiPciRootBridgeIoProtocolGuid
+  gEfiPciIoProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+  gEfiSimplePointerProtocolGuid
+  gEfiAbsolutePointerProtocolGuid
+  gEfiUsbIoProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gEfiSimpleNetworkProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiSimpleTextInProtocolGuid
+  gEfiMpServiceProtocolGuid
+  gEfiTcg2ProtocolGuid
+
+[Guids]
+  gEfiSmbiosTableGuid
+  gEfiSmbios3TableGuid
+  gEfiAcpiTableGuid
+  gEfiGlobalVariableGuid
+
+[BuildOptions]
+  GCC:*_GCC_*_CC_FLAGS = -Wno-unused-function -Wno-unused-but-set-variable
+  GCC:*_GCC_*_DLINK_FLAGS = -Wl,--image-base,0x100000
+  MSFT:*_*_X64_CC_FLAGS = /W4
+
+[Depex]
+  TRUE

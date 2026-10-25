@@ -15,8 +15,10 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+
 #include "PostDisplay.h"
 #include "PostLogger.h"
+#include "../UI/UiRenderer.h"
 
 ///
 /// Logger state.
@@ -38,7 +40,7 @@ PostLoggerNormalizeLevel (
   IN WS_POST_LOG_LEVEL Level
   )
 {
-  if (Level >= PostLogLevelCount) {
+  if ((INT32)Level < 0 || Level >= PostLogLevelCount) {
     return PostLogLevelNormal;
   }
 
@@ -57,10 +59,17 @@ PostLoggerInit (
   IN UINT8             DestFlags
   )
 {
-  mLogLevel   = PostLoggerNormalizeLevel (Level);
-  mDestFlags  = DestFlags & (WS_LOG_DEST_CONSOLE | WS_LOG_DEST_DEBUG | WS_LOG_DEST_MEMORY | WS_LOG_DEST_SERIAL);
-  mLogHead    = 0;
-  mLogCount   = 0;
+  mLogLevel  = PostLoggerNormalizeLevel (Level);
+  mDestFlags = DestFlags & (
+                 WS_LOG_DEST_CONSOLE |
+                 WS_LOG_DEST_DEBUG   |
+                 WS_LOG_DEST_MEMORY  |
+                 WS_LOG_DEST_SERIAL
+                 );
+
+  mLogHead  = 0;
+  mLogCount = 0;
+
   ZeroMem (mLogBuffer, sizeof (mLogBuffer));
 }
 
@@ -106,65 +115,92 @@ PostLoggerLog (
   ...
   )
 {
-  VA_LIST             Args;
-  WS_POST_LOG_ENTRY   *Entry;
+  VA_LIST            Args;
+  WS_POST_LOG_ENTRY  LocalEntry;
+  WS_POST_LOG_ENTRY  *Entry;
+  UINTN              MessageSize;
 
-  if (Level >= PostLogLevelCount || Level > mLogLevel || Format == NULL) {
+  if (Format == NULL ||
+      (INT32)Level < 0 ||
+      Level >= PostLogLevelCount ||
+      Level > mLogLevel)
+  {
     return;
   }
 
-  // Store in memory only when the memory destination is enabled.
-  if ((mDestFlags & WS_LOG_DEST_MEMORY) != 0) {
+  //
+  // Format the message into a local entry first. This avoids using the
+  // memory buffer as temporary storage when memory logging is disabled.
+  //
+  ZeroMem (&LocalEntry, sizeof (LocalEntry));
+
+  LocalEntry.TimestampUs = PostGetTimeUs ();
+  LocalEntry.Level       = Level;
+  LocalEntry.PostCode    = PostCode;
+
+  VA_START (Args, Format);
+  MessageSize = sizeof (LocalEntry.Message);
+  UnicodeVSPrint (
+    LocalEntry.Message,
+    MessageSize,
+    Format,
+    Args
+    );
+  VA_END (Args);
+
+  //
+  // Store the entry only when memory logging is enabled and the buffer
+  // has a nonzero capacity.
+  //
+  if (((mDestFlags & WS_LOG_DEST_MEMORY) != 0) &&
+      (WS_POST_LOG_MAX_ENTRIES > 0))
+  {
     if (mLogCount < WS_POST_LOG_MAX_ENTRIES) {
-      Entry = &mLogBuffer[mLogCount];
+      Entry = &mLogBuffer[(mLogHead + mLogCount) % WS_POST_LOG_MAX_ENTRIES];
+      mLogCount++;
     } else {
       Entry = &mLogBuffer[mLogHead];
       mLogHead = (mLogHead + 1) % WS_POST_LOG_MAX_ENTRIES;
     }
 
-    Entry->TimestampUs = PostGetTimeUs ();
-    Entry->Level       = Level;
-    Entry->PostCode    = PostCode;
-
-    VA_START (Args, Format);
-    UnicodeVSPrint (Entry->Message, sizeof (Entry->Message), Format, Args);
-    VA_END (Args);
-
-    if (mLogCount < WS_POST_LOG_MAX_ENTRIES) {
-      mLogCount++;
-    }
-  } else {
-    //
-    // The formatted message is still needed by console/debug output.
-    //
-    Entry = &mLogBuffer[0];
-    VA_START (Args, Format);
-    UnicodeVSPrint (Entry->Message, sizeof (Entry->Message), Format, Args);
-    VA_END (Args);
+    CopyMem (Entry, &LocalEntry, sizeof (*Entry));
   }
 
   //
-  // Output to console if enabled and level is appropriate.
+  // Send the formatted message to the console when enabled.
   //
   if ((mDestFlags & WS_LOG_DEST_CONSOLE) != 0) {
     if (PostCode != 0) {
-      Print (L"[POST %02X] %s\n", PostCode, Entry->Message);
+      UiRenderPrintf (
+        L"[POST %02X] %s\n",
+        PostCode,
+        LocalEntry.Message
+        );
     } else {
-      Print (L"  %s\n", Entry->Message);
+      UiRenderPrintf (L"  %s\n", LocalEntry.Message);
     }
   }
 
   //
-  // Output to debug if enabled. Entry->Message is CHAR16, therefore %s is
-  // required here; %a interprets the pointer as an ASCII string.
+  // Send the formatted message to the debug output when enabled.
   //
   if ((mDestFlags & WS_LOG_DEST_DEBUG) != 0) {
     if (PostCode != 0) {
-      DEBUG ((DEBUG_INFO, "[POST %02X] %s\n", PostCode, Entry->Message));
+      DEBUG ((
+        DEBUG_INFO,
+        "[POST %02X] %s\n",
+        PostCode,
+        LocalEntry.Message
+        ));
     } else {
-      DEBUG ((DEBUG_INFO, "  %s\n", Entry->Message));
+      DEBUG ((DEBUG_INFO, "  %s\n", LocalEntry.Message));
     }
   }
+
+  //
+  // WS_LOG_DEST_SERIAL is retained in the destination mask. Serial output
+  // must be implemented by the platform-specific serial backend.
+  //
 }
 
 /**
@@ -174,16 +210,16 @@ PostLoggerLog (
   @param[out] Entry  Pointer to receive the entry.
 
   @retval EFI_SUCCESS            Entry retrieved.
-  @retval EFI_INVALID_PARAMETER  Entry is NULL or Index out of range.
-  @retval EFI_NOT_FOUND          No entries available.
+  @retval EFI_INVALID_PARAMETER  Entry is NULL.
+  @retval EFI_NOT_FOUND          No entries available or Index is out of range.
 **/
 EFI_STATUS
 PostLoggerGetEntry (
-  IN  UINTN               Index,
-  OUT WS_POST_LOG_ENTRY   *Entry
+  IN  UINTN              Index,
+  OUT WS_POST_LOG_ENTRY  *Entry
   )
 {
-  UINTN  RealIndex;
+  UINTN RealIndex;
 
   if (Entry == NULL) {
     return EFI_INVALID_PARAMETER;
@@ -193,12 +229,17 @@ PostLoggerGetEntry (
     return EFI_NOT_FOUND;
   }
 
-  if (mLogCount < WS_POST_LOG_MAX_ENTRIES) {
-    CopyMem (Entry, &mLogBuffer[Index], sizeof (WS_POST_LOG_ENTRY));
-  } else {
-    RealIndex = (mLogHead + Index) % WS_POST_LOG_MAX_ENTRIES;
-    CopyMem (Entry, &mLogBuffer[RealIndex], sizeof (WS_POST_LOG_ENTRY));
+  if (WS_POST_LOG_MAX_ENTRIES == 0) {
+    return EFI_NOT_FOUND;
   }
+
+  RealIndex = (mLogHead + Index) % WS_POST_LOG_MAX_ENTRIES;
+
+  CopyMem (
+    Entry,
+    &mLogBuffer[RealIndex],
+    sizeof (WS_POST_LOG_ENTRY)
+    );
 
   return EFI_SUCCESS;
 }
@@ -226,5 +267,6 @@ PostLoggerClear (
 {
   mLogHead  = 0;
   mLogCount = 0;
+
   ZeroMem (mLogBuffer, sizeof (mLogBuffer));
 }

@@ -92,7 +92,7 @@ typedef enum {
 #define WS_POST_STAGE_DESC_ENTRY      L"POST initialization marker"
 #define WS_POST_STAGE_DESC_FIRMWARE   L"UEFI environment validation"
 #define WS_POST_STAGE_DESC_CPU        L"Processor detection and validation"
-#define WS_POST_STAGE_DESC_MEMORY     L"Memory map inspection and analysis"
+#define WS_POST_STAGE_DESC_MEMORY     L"Memory map validation and scratch RAM test"
 #define WS_POST_STAGE_DESC_PLATFORM   L"SMBIOS/ACPI platform data"
 #define WS_POST_STAGE_DESC_PCI        L"PCI bus enumeration"
 #define WS_POST_STAGE_DESC_STORAGE    L"Block I/O device detection"

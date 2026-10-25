@@ -1,29 +1,13 @@
-/** @file WS.firmware POST stage module. */
+/** @file PCI enumeration using firmware-produced PCI I/O handles. */
 #include <Uefi.h>
-#include <Library/UefiBootServicesTableLib.h>
-#include <Library/UefiRuntimeServicesTableLib.h>
-#include <Library/UefiLib.h>
-#include <Library/PrintLib.h>
-#include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/PrintLib.h>
 #include <Library/MemoryAllocationLib.h>
-#include <IndustryStandard/SmBios.h>
-#include <Guid/SmBios.h>
-#include <Protocol/BlockIo.h>
-#include <Protocol/SimplePointer.h>
-#include <Protocol/AbsolutePointer.h>
-#include <Protocol/SimpleTextIn.h>
-#include <Protocol/GraphicsOutput.h>
-#include <Protocol/PciRootBridgeIo.h>
-#include <Protocol/UsbIo.h>
-#include <Protocol/Usb2HostController.h>
-#include <Protocol/SimpleNetwork.h>
-#include <Guid/GlobalVariable.h>
-#include <Guid/Acpi.h>
+#include <Protocol/PciIo.h>
 #include "WsPostManager.h"
 #include "PostDisplay.h"
 #include "PostStages.h"
-#include "PostStagesCommon.h"
 
 EFI_STATUS
 EFIAPI
@@ -31,176 +15,179 @@ PostExecPci (
   OUT WS_POST_STAGE_RECORD *Record
   )
 {
-  UINT64                    StartUs;
-  EFI_STATUS                Status;
-  EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL  *PciRootBridge;
-  UINTN                     Segment;
-  UINTN                     Bus;
-  UINTN                     Device;
-  UINTN                     Function;
-  UINT16                    VendorId;
-  UINT16                    DeviceId;
-  UINT8                     ClassCode;
-  UINT8                     SubClass;
-  UINT8                     ProgIf;
-  UINT8                     HeaderType;
-  UINTN                     DeviceCount;
-  UINTN                     BridgeCount;
-  CHAR16                    Detail[80];
+  EFI_STATUS           Status;
+  EFI_STATUS           ReadStatus;
+  UINT64               StartUs;
+  UINTN                HandleCount;
+  UINTN                Index;
+  UINTN                DeviceCount;
+  UINTN                BridgeCount;
+  UINTN                ReadErrors;
+  UINTN                SegmentNumber;
+  UINTN                BusNumber;
+  UINTN                DeviceNumber;
+  UINTN                FunctionNumber;
+  EFI_HANDLE           *Handles;
+  EFI_PCI_IO_PROTOCOL  *PciIo;
+  UINT16               VendorId;
+  UINT16               DeviceId;
+  UINT8                ClassInfo[3];
+  CHAR16               Detail[WS_POST_DETAIL_MAX];
+
+  if (Record == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
 
   StartUs = PostGetTimeUs ();
+  Handles = NULL;
+  HandleCount = 0;
+  DeviceCount = 0;
+  BridgeCount = 0;
+  ReadErrors = 0;
 
-  PostDisplayDetail (L"Enumerating PCI devices", L"...");
-
-  Status = gBS->LocateProtocol (
-                  &gEfiPciRootBridgeIoProtocolGuid,
+  PostDisplayDetail (L"Enumerating PCI devices", L"... ");
+  PostDisplayPciInventoryBegin ();
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  &gEfiPciIoProtocolGuid,
                   NULL,
-                  (VOID **)&PciRootBridge
+                  &HandleCount,
+                  &Handles
                   );
-
-  if (EFI_ERROR (Status)) {
-    PostDisplayDetail (L"PCI Root Bridge", L"NOT FOUND");
+  if (Status == EFI_NOT_FOUND || (!EFI_ERROR (Status) && HandleCount == 0)) {
+    PostDisplayPciInventoryEnd (0, 0);
     Record->Stage      = PostStagePci;
     Record->Result     = PostResultUnavailable;
-    Record->StatusCode = Status;
+    Record->StatusCode = EFI_NOT_FOUND;
     Record->DurationUs = PostGetTimeUs () - StartUs;
+    UnicodeSPrint (
+      Record->Detail,
+      sizeof (Record->Detail),
+      L"No PCI I/O handles are installed"
+      );
     return EFI_SUCCESS;
   }
 
-  PostDisplayDetail (L"PCI Root Bridge", L"FOUND");
+  if (EFI_ERROR (Status) || Handles == NULL) {
+    if (Handles != NULL) {
+      FreePool (Handles);
+    }
+    Record->Stage = PostStagePci;
+    Record->Result = PostResultWarning;
+    Record->StatusCode = EFI_ERROR (Status) ? Status : EFI_COMPROMISED_DATA;
+    Record->DurationUs = PostGetTimeUs () - StartUs;
+    UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"PCI enumeration failed: %r", Record->StatusCode);
+    PostDisplayPciInventoryEnd (0, 1);
+    return EFI_SUCCESS;
+  }
 
-  DeviceCount  = 0;
-  BridgeCount  = 0;
+  for (Index = 0; Index < HandleCount; Index++) {
+    PciIo = NULL;
+    Status = gBS->HandleProtocol (
+                    Handles[Index],
+                    &gEfiPciIoProtocolGuid,
+                    (VOID **)&PciIo
+                    );
+    if (EFI_ERROR (Status) || PciIo == NULL || PciIo->Pci.Read == NULL) {
+      ReadErrors++;
+      continue;
+    }
 
-  for (Segment = 0; Segment < 1; Segment++) {
-    for (Bus = 0; Bus < 256; Bus++) {
-      for (Device = 0; Device < 32; Device++) {
-        for (Function = 0; Function < 8; Function++) {
-          VendorId = 0xFFFF;
-          PciRootBridge->Pci.Read (
-                              PciRootBridge,
-                              EfiPciWidthUint16,
-                              (Bus << 20) | (Device << 15) | (Function << 12) | 0,
+    VendorId = 0xFFFF;
+    ReadStatus = PciIo->Pci.Read (
+                              PciIo,
+                              EfiPciIoWidthUint16,
+                              0,
                               1,
                               &VendorId
                               );
+    if (EFI_ERROR (ReadStatus)) {
+      ReadErrors++;
+      continue;
+    }
+    if (VendorId == 0xFFFF) {
+      continue;
+    }
 
-          if (VendorId == 0xFFFF) {
-            if (Function == 0) {
-              break;
-            }
-            continue;
-          }
-
-          //
-          // Read Device ID.
-          //
-          DeviceId = 0xFFFF;
-          PciRootBridge->Pci.Read (
-                              PciRootBridge,
-                              EfiPciWidthUint16,
-                              (Bus << 20) | (Device << 15) | (Function << 12) | 2,
+    DeviceId = 0xFFFF;
+    ReadStatus = PciIo->Pci.Read (
+                              PciIo,
+                              EfiPciIoWidthUint16,
+                              0x02,
                               1,
                               &DeviceId
                               );
-
-          //
-          // Read Class Code, Subclass, Prog IF.
-          //
-          ClassCode = 0;
-          SubClass  = 0;
-          ProgIf    = 0;
-          PciRootBridge->Pci.Read (
-                              PciRootBridge,
-                              EfiPciWidthUint8,
-                              (Bus << 20) | (Device << 15) | (Function << 12) | 0x0A,
-                              1,
-                              &ClassCode
-                              );
-          PciRootBridge->Pci.Read (
-                              PciRootBridge,
-                              EfiPciWidthUint8,
-                              (Bus << 20) | (Device << 15) | (Function << 12) | 0x0B,
-                              1,
-                              &SubClass
-                              );
-          PciRootBridge->Pci.Read (
-                              PciRootBridge,
-                              EfiPciWidthUint8,
-                              (Bus << 20) | (Device << 15) | (Function << 12) | 0x0C,
-                              1,
-                              &ProgIf
-                              );
-
-          //
-          // Display device info.
-          //
-          if (DeviceCount < 12) {
-            UnicodeSPrint (
-              Detail, sizeof (Detail),
-              L"%02X:%02X.%X %02X:%02X [%02X%02X%02X]",
-              Bus, Device, Function,
-              VendorId, DeviceId,
-              ClassCode, SubClass, ProgIf
-              );
-            PostDisplayDetail (L"  Device", Detail);
-          }
-
-          DeviceCount++;
-
-          //
-          // Check header type for multi-function and bridge detection.
-          //
-          HeaderType = 0;
-          if (Function == 0) {
-            PciRootBridge->Pci.Read (
-                                PciRootBridge,
-                                EfiPciWidthUint8,
-                                (Bus << 20) | (Device << 15) | (Function << 12) | 0x0E,
-                                1,
-                                &HeaderType
-                                );
-            if ((HeaderType & 0x80) == 0) {
-              break;
-            }
-          }
-
-          //
-          // Detect PCI-to-PCI bridge (Class 0x06/0x04 = PCI Bridge).
-          //
-          if (ClassCode == 0x06 && SubClass == 0x04) {
-            BridgeCount++;
-          }
-        }
-      }
+    if (EFI_ERROR (ReadStatus) || DeviceId == 0xFFFF) {
+      ReadErrors++;
+      continue;
     }
+
+    ZeroMem (ClassInfo, sizeof (ClassInfo));
+    ReadStatus = PciIo->Pci.Read (
+                              PciIo,
+                              EfiPciIoWidthUint8,
+                              0x09,
+                              sizeof (ClassInfo),
+                              ClassInfo
+                              );
+    if (EFI_ERROR (ReadStatus)) {
+      ReadErrors++;
+      continue;
+    }
+
+    DeviceCount++;
+    if (ClassInfo[2] == 0x06 && ClassInfo[1] == 0x04) {
+      BridgeCount++;
+    }
+
+    if (PciIo->GetLocation == NULL) {
+      ReadErrors++;
+      continue;
+    }
+
+    Status = PciIo->GetLocation (
+                      PciIo,
+                      &SegmentNumber,
+                      &BusNumber,
+                      &DeviceNumber,
+                      &FunctionNumber
+                      );
+    if (EFI_ERROR (Status)) {
+      ReadErrors++;
+      continue;
+    }
+
+    PostDisplayPciDevice (
+      SegmentNumber,
+      BusNumber,
+      DeviceNumber,
+      FunctionNumber,
+      VendorId,
+      DeviceId,
+      ClassInfo[2],
+      ClassInfo[1]
+      );
   }
 
-  PostDisplayDetailInt (L"PCI Devices", DeviceCount);
-  PostDisplayDetailInt (L"PCI Bridges", BridgeCount);
-
-  //
-  // Technical noise: PCI enumeration
-  //
-  {
-    CHAR16 Noise[80];
-    UnicodeSPrint (Noise, sizeof (Noise),
-      L"PCI DEV=%lu BRG=%lu  SEG=0",
-      DeviceCount, BridgeCount);
-    PostDisplayNoiseUpdate (Noise);
-  }
+  FreePool (Handles);
+  PostDisplayPciInventoryEnd (DeviceCount, ReadErrors);
 
   UnicodeSPrint (
-    Detail, sizeof (Detail),
-    L"%lu devices, %lu bridges",
-    DeviceCount, BridgeCount
+    Detail,
+    sizeof (Detail),
+    L"%lu devices, %lu PCI bridges, %lu read error(s)",
+    DeviceCount,
+    BridgeCount,
+    ReadErrors
     );
-  CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
-  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
+  UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"%s", Detail);
+  PostDisplayDetail (L"PCI devices", Detail);
 
   Record->Stage      = PostStagePci;
-  Record->Result     = (DeviceCount > 0) ? PostResultPass : PostResultWarning;
-  Record->StatusCode = EFI_SUCCESS;
+  Record->Result     = (ReadErrors > 0) ? PostResultWarning :
+                       (DeviceCount > 0) ? PostResultPass : PostResultUnavailable;
+  Record->StatusCode = (ReadErrors > 0) ? EFI_DEVICE_ERROR :
+                       (DeviceCount > 0) ? EFI_SUCCESS : EFI_NOT_FOUND;
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }

@@ -23,8 +23,44 @@
 #include "WsPostManager.h"
 #include "PostDisplay.h"
 #include "PostStages.h"
-#include "PostStagesCommon.h"
 
+STATIC
+EFI_STATUS
+PostUsbCountHandles (
+  IN  EFI_GUID  *ProtocolGuid,
+  OUT UINTN     *Count
+  )
+{
+  EFI_STATUS Status;
+  EFI_HANDLE *Handles;
+
+  if (ProtocolGuid == NULL || Count == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  *Count = 0;
+  Handles = NULL;
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  ProtocolGuid,
+                  NULL,
+                  Count,
+                  &Handles
+                  );
+  if (Status == EFI_NOT_FOUND) {
+    *Count = 0;
+    return EFI_SUCCESS;
+  }
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  if (Handles == NULL) {
+    return (*Count == 0) ? EFI_SUCCESS : EFI_COMPROMISED_DATA;
+  }
+
+  Status = gBS->FreePool (Handles);
+  return Status;
+}
 EFI_STATUS
 EFIAPI
 PostExecUsb (
@@ -35,51 +71,32 @@ PostExecUsb (
   EFI_STATUS  Status;
   UINTN   HcCount;
   UINTN   DevCount;
-  UINTN   HandleCount;
-  EFI_HANDLE  *HandleBuffer;
+  EFI_STATUS HcStatus;
+  EFI_STATUS DevStatus;
   CHAR16  Detail[80];
 
   StartUs = PostGetTimeUs ();
 
-  PostDisplayDetail (L"Enumerating USB devices", L"...");
-
   HcCount  = 0;
   DevCount = 0;
-  HandleBuffer = NULL;
-
-  Status = gBS->LocateHandleBuffer (
-                  ByProtocol,
-                  &gEfiUsb2HcProtocolGuid,
-                  NULL,
-                  &HandleCount,
-                  &HandleBuffer
-                  );
-  if (!EFI_ERROR (Status) && HandleBuffer != NULL) {
-    HcCount = HandleCount;
-    FreePool (HandleBuffer);
-    HandleBuffer = NULL;
+  if (Record == NULL) {
+    return EFI_INVALID_PARAMETER;
   }
 
-  HandleCount = 0;
-  Status = gBS->LocateHandleBuffer (
-                  ByProtocol,
-                  &gEfiUsbIoProtocolGuid,
-                  NULL,
-                  &HandleCount,
-                  &HandleBuffer
-                  );
-  if (!EFI_ERROR (Status) && HandleBuffer != NULL) {
-    DevCount = HandleCount;
-    FreePool (HandleBuffer);
-    HandleBuffer = NULL;
-  }
+  PostDisplayDetail (L"Enumerating USB devices", L"...");
+
+  HcStatus = PostUsbCountHandles (&gEfiUsb2HcProtocolGuid, &HcCount);
+  DevStatus = PostUsbCountHandles (&gEfiUsbIoProtocolGuid, &DevCount);
+  Status = EFI_ERROR (HcStatus) ? HcStatus : DevStatus;
 
   UnicodeSPrint (Detail, sizeof (Detail),
     L"%lu HC, %lu devices", HcCount, DevCount);
-  CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
-  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
+  UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"%s", Detail);
 
   PostDisplayDetail (L"USB Host Controllers", Detail);
+  if (EFI_ERROR (Status)) {
+    PostDisplayDetail (L"USB enumeration", L"PARTIAL / FAILED");
+  }
 
   //
   // Technical noise: USB enumeration
@@ -92,8 +109,10 @@ PostExecUsb (
   }
 
   Record->Stage      = PostStageUsb;
-  Record->Result     = (HcCount > 0 || DevCount > 0) ? PostResultPass : PostResultUnavailable;
-  Record->StatusCode = EFI_SUCCESS;
+  Record->Result     = EFI_ERROR (Status) ? PostResultWarning :
+                       (HcCount > 0 || DevCount > 0) ? PostResultPass : PostResultUnavailable;
+  Record->StatusCode = EFI_ERROR (Status) ? Status :
+                       (HcCount > 0 || DevCount > 0) ? EFI_SUCCESS : EFI_NOT_FOUND;
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }

@@ -1,13 +1,8 @@
-/** @file Shared firmware UI input helpers. */
+/** @file Shared UEFI console input helpers. */
 #include <Uefi.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/BaseMemoryLib.h>
 #include "UiInput.h"
-
-///
-/// Polling granularity for UiInputWaitKeyTimeout, in microseconds.
-///
-#define WS_INPUT_POLL_SLICE_US  100000
 
 EFI_STATUS
 EFIAPI
@@ -19,7 +14,8 @@ UiInputReadKey (
     return EFI_INVALID_PARAMETER;
   }
 
-  if (gST == NULL || gST->ConIn == NULL) {
+  if (gST == NULL || gST->ConIn == NULL ||
+      gST->ConIn->ReadKeyStroke == NULL) {
     return EFI_NOT_READY;
   }
 
@@ -30,48 +26,86 @@ EFI_STATUS
 EFIAPI
 UiInputWaitKeyTimeout (
   OUT EFI_INPUT_KEY *Key,
-  IN  UINT64        Timeout100Ns
+  IN  UINT64         Timeout100Ns
   )
 {
-  UINT64      Remaining;
-  UINT64      SliceNs;
-  EFI_STATUS  Status;
+  EFI_STATUS Status;
+  EFI_EVENT  TimerEvent;
+  EFI_EVENT  Events[2];
+  UINTN      EventCount;
+  UINTN      EventIndex;
 
   if (Key == NULL) {
     return EFI_INVALID_PARAMETER;
   }
 
-  if (gST == NULL || gST->ConIn == NULL || gBS == NULL) {
-    return EFI_NOT_READY;
-  }
-
   ZeroMem (Key, sizeof (*Key));
 
-  if (gST->ConIn->WaitForKey == NULL) {
+  if (gST == NULL || gST->ConIn == NULL ||
+      gST->ConIn->ReadKeyStroke == NULL ||
+      gST->ConIn->WaitForKey == NULL || gBS == NULL ||
+      gBS->WaitForEvent == NULL || gBS->CreateEvent == NULL ||
+      gBS->SetTimer == NULL || gBS->CloseEvent == NULL) {
     return EFI_NOT_READY;
   }
 
-  Remaining = Timeout100Ns;
-  SliceNs   = (UINT64)WS_INPUT_POLL_SLICE_US * 10;
+  TimerEvent = NULL;
+  Events[0] = gST->ConIn->WaitForKey;
+  EventCount = 1;
+
+  if (Timeout100Ns != 0) {
+    Status = gBS->CreateEvent (
+                    EVT_TIMER,
+                    TPL_APPLICATION,
+                    NULL,
+                    NULL,
+                    &TimerEvent
+                    );
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+
+    Status = gBS->SetTimer (
+                    TimerEvent,
+                    TimerRelative,
+                    Timeout100Ns
+                    );
+    if (EFI_ERROR (Status)) {
+      gBS->CloseEvent (TimerEvent);
+      return Status;
+    }
+
+    Events[1] = TimerEvent;
+    EventCount = 2;
+  }
 
   for (;;) {
+    Status = gBS->WaitForEvent (
+                    EventCount,
+                    Events,
+                    &EventIndex
+                    );
+    if (EFI_ERROR (Status)) {
+      break;
+    }
+
+    if (EventCount == 2 && EventIndex == 1) {
+      Status = EFI_TIMEOUT;
+      break;
+    }
+
     Status = gST->ConIn->ReadKeyStroke (gST->ConIn, Key);
-    if (!EFI_ERROR (Status)) {
-      return EFI_SUCCESS;
+    if (Status != EFI_NOT_READY) {
+      break;
     }
-
-    if (Timeout100Ns == 0) {
-      gBS->Stall (WS_INPUT_POLL_SLICE_US);
-      continue;
-    }
-
-    if (Remaining <= SliceNs) {
-      return EFI_TIMEOUT;
-    }
-
-    Remaining -= SliceNs;
-    gBS->Stall (WS_INPUT_POLL_SLICE_US);
   }
+
+  if (TimerEvent != NULL) {
+    (VOID)gBS->SetTimer (TimerEvent, TimerCancel, 0);
+    (VOID)gBS->CloseEvent (TimerEvent);
+  }
+
+  return Status;
 }
 
 EFI_STATUS

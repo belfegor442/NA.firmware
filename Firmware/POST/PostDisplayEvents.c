@@ -7,7 +7,6 @@
  */
 
 #include <Uefi.h>
-#include <Library/UefiLib.h>
 
 #include "WsPostManager.h"
 #include "PostEvents.h"
@@ -15,11 +14,36 @@
 #include "PostDisplayEvents.h"
 
 /**
+  Return a display-safe detail string for an event.
+
+  Event details may be absent. Keep the event bridge defensive so malformed
+  or incomplete diagnostic events do not pass a NULL value to the display.
+
+  @param[in] Event  Event whose detail string should be retrieved.
+
+  @return A non-NULL string suitable for display.
+**/
+STATIC
+CONST CHAR16 *
+PostDisplayEventGetDetail (
+  IN CONST WS_POST_EVENT *Event
+  )
+{
+  if ((Event == NULL) || (Event->Detail == NULL) || (Event->Detail[0] == L'\0')) {
+    return L"No detail provided";
+  }
+
+  return Event->Detail;
+}
+
+/**
   Consume diagnostic events without changing the hardware execution path.
 
   Stage lifecycle events are already rendered by the manager. Detail,
   warning, and error events are routed into the live diagnostic area so
   event-producing stages do not need to know anything about the console.
+
+  @param[in] Event  Event delivered by the POST event bus.
 **/
 VOID
 EFIAPI
@@ -27,25 +51,27 @@ PostDisplayEventHandler (
   IN CONST WS_POST_EVENT *Event
   )
 {
-  CONST CHAR16 *Label;
+  CONST CHAR16 *Detail;
 
   if (Event == NULL) {
     return;
   }
 
+  PostDisplayRecordEvent (Event);
+
+  Detail = PostDisplayEventGetDetail (Event);
+
   switch (Event->Type) {
     case PostEventStageDetail:
-      PostDisplayDetail (L"EVENT", Event->Detail);
+      PostDisplayDetail (L"EVENT", Detail);
       break;
 
     case PostEventWarning:
-      Label = L"WARNING";
-      PostDisplayDetail (Label, Event->Detail);
+      PostDisplayDetail (L"WARNING", Detail);
       break;
 
     case PostEventError:
-      Label = L"ERROR";
-      PostDisplayDetail (Label, Event->Detail);
+      PostDisplayDetail (L"ERROR", Detail);
       break;
 
     default:
@@ -56,8 +82,12 @@ PostDisplayEventHandler (
 /**
   Register the display event bridge.
 
-  Registration is idempotent from the caller's perspective; an already
-  registered handler is treated as success.
+  Repeated registration is treated as success when the event bus reports
+  that this handler is already registered.
+
+  @retval EFI_SUCCESS         The handler is registered or was already registered.
+  @retval EFI_INVALID_PARAMETER The event bus rejected the handler argument.
+  @retval Other               The status returned by PostEventRegisterHandler().
 **/
 EFI_STATUS
 EFIAPI
@@ -77,6 +107,9 @@ PostDisplayRegisterEventHandler (
 
 /**
   Unregister the display event bridge.
+
+  @retval EFI_SUCCESS The handler was unregistered.
+  @retval Other       The status returned by PostEventUnregisterHandler().
 **/
 EFI_STATUS
 EFIAPI

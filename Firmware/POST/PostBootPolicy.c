@@ -2,8 +2,8 @@
  *  POST Boot Policy Implementation
  *
  *  Separates POST diagnostic results from boot decisions.
- *  Evaluates required stage failures, warnings, and unavailable stages
- *  to determine if boot should proceed, warn, or halt.
+ *  Validates the POST context and evaluates stage results to determine
+ *  whether boot should proceed, warn, or halt.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *
@@ -19,16 +19,28 @@
   Evaluate boot policy based on POST context.
 
   Policy mapping:
-    PASS + no issues        -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
-    NOT_PERFORMED           -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
-    SKIPPED                 -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
-    WARNING                 -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=WARN
-    UNAVAILABLE             -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=CONTINUE
-    ERROR + required stage  -> EFI_DEVICE_ERROR, ShouldHalt=TRUE, Action=HALT
-    ERROR + optional stage  -> EFI_SUCCESS,   ShouldHalt=FALSE, Action=WARN
+    PASS                  -> EFI_SUCCESS,        CONTINUE unless required
+                            stage failures are recorded.
+    NOT_PERFORMED         -> EFI_SUCCESS,        CONTINUE unless required
+                            stages remain unsatisfied.
+    SKIPPED               -> EFI_SUCCESS,        CONTINUE unless required
+                            stages remain unsatisfied.
+    WARNING               -> EFI_SUCCESS,        WARN.
+    UNAVAILABLE           -> EFI_SUCCESS,        CONTINUE unless required
+                            stages remain unsatisfied.
+    ERROR + required fail -> EFI_DEVICE_ERROR,   HALT.
+    ERROR + optional fail -> EFI_SUCCESS,        WARN.
+    Invalid context       -> EFI_INVALID_PARAMETER or EFI_DEVICE_ERROR,
+                            HALT.
+
+  A required stage is considered passed only when its recorded result
+  is PostResultPass. Required stages that are not passed prevent boot
+  from continuing, regardless of the aggregate result.
 
   @param[in]  Context  The POST manager context with all stage results.
   @param[out] Policy   The boot policy decision.
+
+  @retval None
 **/
 VOID
 PostBootPolicyEvaluate (
@@ -36,11 +48,17 @@ PostBootPolicyEvaluate (
   OUT WS_POST_BOOT_POLICY           *Policy
   )
 {
+  UINT32 Index;
+  BOOLEAN RequiredStageNotPassed;
+  BOOLEAN RequiredStageFailed;
+  BOOLEAN InvalidContext;
+
   if (Policy == NULL) {
     return;
   }
 
   Policy->PostResult          = PostResultPass;
+  Policy->OverallStatus       = EFI_SUCCESS;
   Policy->ShouldHalt          = FALSE;
   Policy->RequiredStageFailed = FALSE;
   Policy->HasWarnings         = FALSE;
@@ -51,85 +69,111 @@ PostBootPolicyEvaluate (
 
   if (Context == NULL) {
     Policy->OverallStatus = EFI_INVALID_PARAMETER;
-    Policy->ShouldHalt   = TRUE;
+    Policy->ShouldHalt    = TRUE;
     Policy->Action        = L"HALT";
     return;
   }
 
-  Policy->PostResult          = Context->OverallResult;
-  Policy->RequiredStageFailed = Context->RequiredStageFailed;
+  Policy->PostResult     = Context->OverallResult;
+  Policy->HasWarnings    = Context->HasWarnings;
+  Policy->HasUnavailable = Context->HasUnavailable;
+
+  InvalidContext         = FALSE;
+  RequiredStageFailed    = Context->RequiredStageFailed;
+  RequiredStageNotPassed = FALSE;
 
   //
-  // Derive required-stage progress from the actual recorded stages.
-  // A required stage is considered passed only when its result is PASS.
+  // Validate the stage count before accessing the stage array.
   //
-  {
-    UINT32 Index;
-    Policy->RequiredPassed = 0;
-    Policy->RequiredTotal  = 0;
+  if (Context->StageCount > WS_POST_MAX_STAGES) {
+    InvalidContext = TRUE;
+  } else {
+    //
+    // Derive required-stage progress from recorded stage results.
+    //
+    for (Index = 0; Index < Context->StageCount; Index++) {
+      if (!Context->Stages[Index].Required) {
+        continue;
+      }
 
-    for (Index = 0; Index < Context->StageCount && Index < WS_POST_MAX_STAGES; Index++) {
-      if (Context->Stages[Index].Required) {
-        Policy->RequiredTotal++;
-        if (Context->Stages[Index].Result == PostResultPass) {
-          Policy->RequiredPassed++;
+      Policy->RequiredTotal++;
+
+      if (Context->Stages[Index].Result == PostResultPass) {
+        Policy->RequiredPassed++;
+      } else {
+        RequiredStageNotPassed = TRUE;
+
+        if (Context->Stages[Index].Result == PostResultError) {
+          RequiredStageFailed = TRUE;
         }
       }
     }
   }
-  Policy->HasWarnings         = Context->HasWarnings;
-  Policy->HasUnavailable      = Context->HasUnavailable;
+
+  Policy->RequiredStageFailed = RequiredStageFailed;
 
   //
-  // Decision logic based on overall result and context flags.
+  // An invalid context cannot be trusted to authorize boot.
+  //
+  if (InvalidContext) {
+    Policy->OverallStatus = EFI_DEVICE_ERROR;
+    Policy->ShouldHalt    = TRUE;
+    Policy->Action        = L"HALT";
+    return;
+  }
+
+  //
+  // A failed required stage or an unsatisfied required stage prevents
+  // boot, even if the aggregate result incorrectly reports PASS.
+  //
+  if (RequiredStageFailed || RequiredStageNotPassed) {
+    Policy->OverallStatus = EFI_DEVICE_ERROR;
+    Policy->ShouldHalt    = TRUE;
+    Policy->Action        = L"HALT";
+    return;
+  }
+
+  //
+  // Apply the aggregate POST result after validating required stages.
   //
   switch (Context->OverallResult) {
     case PostResultPass:
       Policy->OverallStatus = EFI_SUCCESS;
-      Policy->Action = L"CONTINUE";
+      Policy->Action        = L"CONTINUE";
       break;
 
     case PostResultNotPerformed:
       Policy->OverallStatus = EFI_SUCCESS;
-      Policy->Action = L"CONTINUE";
+      Policy->Action        = L"CONTINUE";
       break;
 
     case PostResultSkipped:
       Policy->OverallStatus = EFI_SUCCESS;
-      Policy->Action = L"CONTINUE";
+      Policy->Action        = L"CONTINUE";
       break;
 
     case PostResultWarning:
       Policy->OverallStatus = EFI_SUCCESS;
-      Policy->Action = L"WARN";
+      Policy->Action        = L"WARN";
       break;
 
     case PostResultUnavailable:
       Policy->OverallStatus = EFI_SUCCESS;
-      Policy->Action = L"CONTINUE";
+      Policy->Action        = L"CONTINUE";
       break;
 
     case PostResultError:
-      if (Context->RequiredStageFailed) {
-        //
-        // A required stage failed: critical error, halt boot.
-        //
-        Policy->OverallStatus = EFI_DEVICE_ERROR;
-        Policy->ShouldHalt = TRUE;
-        Policy->Action = L"HALT";
-      } else {
-        //
-        // Only optional stages had errors: warn but allow boot.
-        //
-        Policy->OverallStatus = EFI_SUCCESS;
-        Policy->Action = L"WARN";
-      }
+      Policy->OverallStatus = EFI_SUCCESS;
+      Policy->Action        = L"WARN";
       break;
 
     default:
+      //
+      // Unknown aggregate results are treated as errors.
+      //
       Policy->OverallStatus = EFI_DEVICE_ERROR;
-      Policy->ShouldHalt = TRUE;
-      Policy->Action = L"HALT";
+      Policy->ShouldHalt    = TRUE;
+      Policy->Action        = L"HALT";
       break;
   }
 }

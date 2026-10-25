@@ -39,11 +39,20 @@ PostExecStorage (
   UINTN                 Index;
   UINTN                 DeviceCount;
   UINTN                 PresentCount;
-  CHAR16                    Detail[80];
-  CHAR16                    SizeStr[32];
+  UINTN                 FailedDevices;
+  CHAR16                Detail[80];
+  CHAR16                SizeStr[32];
 
   StartUs = PostGetTimeUs ();
   HandleBuffer = NULL;
+  HandleCount = 0;
+  DeviceCount = 0;
+  PresentCount = 0;
+  FailedDevices = 0;
+
+  if (Record == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
 
   PostDisplayDetail (L"Detecting storage devices", L"...");
 
@@ -55,7 +64,7 @@ PostExecStorage (
                   &HandleBuffer
                   );
 
-  if (EFI_ERROR (Status) || HandleCount == 0) {
+  if (Status == EFI_NOT_FOUND || (!EFI_ERROR (Status) && HandleCount == 0)) {
     PostDisplayDetail (L"Block I/O Devices", L"NONE");
     Record->Stage      = PostStageStorage;
     Record->Result     = PostResultUnavailable;
@@ -67,10 +76,20 @@ PostExecStorage (
     return EFI_SUCCESS;
   }
 
-  DeviceCount  = 0;
-  PresentCount = 0;
+  if (EFI_ERROR (Status) || HandleBuffer == NULL) {
+    if (HandleBuffer != NULL) {
+      gBS->FreePool (HandleBuffer);
+    }
+    Record->Stage = PostStageStorage;
+    Record->Result = PostResultWarning;
+    Record->StatusCode = EFI_ERROR (Status) ? Status : EFI_COMPROMISED_DATA;
+    Record->DurationUs = PostGetTimeUs () - StartUs;
+    UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"Block I/O enumeration failed: %r", Record->StatusCode);
+    return EFI_SUCCESS;
+  }
 
   for (Index = 0; Index < HandleCount; Index++) {
+    BlockIo = NULL;
     Status = gBS->HandleProtocol (
                     HandleBuffer[Index],
                     &gEfiBlockIoProtocolGuid,
@@ -88,6 +107,8 @@ PostExecStorage (
           if (BlockIo->Media->BlockSize > 0 &&
               BlockIo->Media->LastBlock < (MAX_UINT64 / BlockIo->Media->BlockSize)) {
             MediaSize = (BlockIo->Media->LastBlock + 1) * BlockIo->Media->BlockSize;
+          } else {
+            FailedDevices++;
           }
 
           if (MediaSize >= 1073741824ULL) {
@@ -100,7 +121,7 @@ PostExecStorage (
 
           UnicodeSPrint (
             Detail, sizeof (Detail),
-            L"%lu: %s, %s bytes/block, %s, %s%s",
+            L"%lu: %s, %u bytes/block, %s, %s%s",
             DeviceCount,
             SizeStr,
             BlockIo->Media->BlockSize,
@@ -111,11 +132,14 @@ PostExecStorage (
           PostDisplayDetail (L"  Device", Detail);
         }
       }
+    } else {
+      FailedDevices++;
     }
   }
 
   PostDisplayDetailInt (L"Block I/O Devices", DeviceCount);
   PostDisplayDetailInt (L"Media Present", PresentCount);
+  PostDisplayDetailInt (L"Enumeration Errors", FailedDevices);
 
   //
   // Technical noise: block I/O geometry
@@ -131,8 +155,10 @@ PostExecStorage (
   gBS->FreePool (HandleBuffer);
 
   Record->Stage      = PostStageStorage;
-  Record->Result     = (PresentCount > 0) ? PostResultPass : PostResultUnavailable;
-  Record->StatusCode = EFI_SUCCESS;
+  Record->Result     = (FailedDevices > 0) ? PostResultWarning :
+                       (PresentCount > 0) ? PostResultPass : PostResultUnavailable;
+  Record->StatusCode = (FailedDevices > 0) ? EFI_DEVICE_ERROR :
+                       (PresentCount > 0) ? EFI_SUCCESS : EFI_NOT_FOUND;
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }

@@ -1,11 +1,14 @@
 /** @file Shared POST display formatting helpers. */
+
 #include <Uefi.h>
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
+
 #include "PostDisplayFormat.h"
 #include "../UI/UiTheme.h"
+
 /* ===========================================================================
- *  FORMATTING HELPERS
+ * FORMATTING HELPERS
  * =========================================================================== */
 
 VOID
@@ -15,20 +18,35 @@ PostDisplayFormatDuration (
   IN  UINTN   BufSize
   )
 {
-  if (Buf == NULL || BufSize == 0) {
+  if ((Buf == NULL) || (BufSize < sizeof (CHAR16))) {
     return;
   }
 
+  Buf[0] = L'\0';
+
   if (DurationUs >= 1000000) {
-    UnicodeSPrint (Buf, BufSize, L"%lu.%03lu s",
-      (UINT64)(DurationUs / 1000000),
-      (UINT64)((DurationUs % 1000000) / 1000));
+    UnicodeSPrint (
+      Buf,
+      BufSize,
+      L"%lu.%03lu s",
+      DurationUs / 1000000,
+      (DurationUs % 1000000) / 1000
+      );
   } else if (DurationUs >= 1000) {
-    UnicodeSPrint (Buf, BufSize, L"%lu.%02lu ms",
-      (UINT64)(DurationUs / 1000),
-      (UINT64)((DurationUs % 1000) / 10));
+    UnicodeSPrint (
+      Buf,
+      BufSize,
+      L"%lu.%02lu ms",
+      DurationUs / 1000,
+      (DurationUs % 1000) / 10
+      );
   } else {
-    UnicodeSPrint (Buf, BufSize, L"%lu us", DurationUs);
+    UnicodeSPrint (
+      Buf,
+      BufSize,
+      L"%lu us",
+      DurationUs
+      );
   }
 }
 
@@ -44,15 +62,25 @@ PostDisplayFormatElapsed (
   UINT64 Min;
   UINT64 Sec;
 
-  if (Buf == NULL || BufSize == 0) {
+  if ((Buf == NULL) || (BufSize < sizeof (CHAR16))) {
     return;
   }
 
+  Buf[0] = L'\0';
+
   TotalSec = ElapsedUs / 1000000;
-  Hour = TotalSec / 3600;
-  Min = (TotalSec % 3600) / 60;
-  Sec = TotalSec % 60;
-  UnicodeSPrint (Buf, BufSize, L"%02lu:%02lu:%02lu", Hour, Min, Sec);
+  Hour     = TotalSec / 3600;
+  Min      = (TotalSec % 3600) / 60;
+  Sec      = TotalSec % 60;
+
+  UnicodeSPrint (
+    Buf,
+    BufSize,
+    L"%02lu:%02lu:%02lu",
+    Hour,
+    Min,
+    Sec
+    );
 }
 
 VOID
@@ -62,12 +90,32 @@ PostDisplayModeString (
   IN  UINTN         BufSize
   )
 {
+  if ((Buf == NULL) || (BufSize < sizeof (CHAR16))) {
+    return;
+  }
+
+  Buf[0] = L'\0';
+
   switch (Mode) {
-    case PostModeQuick:      UnicodeSPrint (Buf, BufSize, L"QUICK");      break;
-    case PostModeNormal:     UnicodeSPrint (Buf, BufSize, L"NORMAL");     break;
-    case PostModeExtended:   UnicodeSPrint (Buf, BufSize, L"EXTENDED");   break;
-    case PostModeDiagnostic: UnicodeSPrint (Buf, BufSize, L"DIAGNOSTIC"); break;
-    default:                 UnicodeSPrint (Buf, BufSize, L"UNKNOWN");    break;
+    case PostModeQuick:
+      UnicodeSPrint (Buf, BufSize, L"QUICK");
+      break;
+
+    case PostModeNormal:
+      UnicodeSPrint (Buf, BufSize, L"NORMAL");
+      break;
+
+    case PostModeExtended:
+      UnicodeSPrint (Buf, BufSize, L"EXTENDED");
+      break;
+
+    case PostModeDiagnostic:
+      UnicodeSPrint (Buf, BufSize, L"DIAGNOSTIC");
+      break;
+
+    default:
+      UnicodeSPrint (Buf, BufSize, L"UNKNOWN");
+      break;
   }
 }
 
@@ -77,12 +125,23 @@ PostDisplayResultColor (
   )
 {
   switch (Result) {
-    case PostResultPass:        return WS_COLOR_PASS;
-    case PostResultWarning:     return WS_COLOR_WARN;
-    case PostResultError:       return WS_COLOR_ERROR;
-    case PostResultSkipped:     return WS_COLOR_MUTED;
-    case PostResultUnavailable: return WS_COLOR_DIM;
-    default:                    return WS_COLOR_DIM;
+    case PostResultPass:
+      return WS_COLOR_PASS;
+
+    case PostResultWarning:
+      return WS_COLOR_WARN;
+
+    case PostResultError:
+      return WS_COLOR_ERROR;
+
+    case PostResultSkipped:
+      return WS_COLOR_MUTED;
+
+    case PostResultUnavailable:
+      return WS_COLOR_DIM;
+
+    default:
+      return WS_COLOR_DIM;
   }
 }
 
@@ -92,13 +151,26 @@ PostDisplayResultSymbol (
   )
 {
   switch (Result) {
-    case PostResultPass:         return L"+";
-    case PostResultWarning:      return L"!";
-    case PostResultError:        return L"x";
-    case PostResultSkipped:      return L"-";
-    case PostResultUnavailable:  return L"o";
-    case PostResultNotPerformed: return L"-";
-    default:                     return L"?";
+    case PostResultPass:
+      return L"+";
+
+    case PostResultWarning:
+      return L"!";
+
+    case PostResultError:
+      return L"x";
+
+    case PostResultSkipped:
+      return L"-";
+
+    case PostResultUnavailable:
+      return L"o";
+
+    case PostResultNotPerformed:
+      return L"-";
+
+    default:
+      return L"?";
   }
 }
 
@@ -108,13 +180,26 @@ PostDisplayResultLabel (
   )
 {
   switch (Result) {
-    case PostResultPass:         return L"OK";
-    case PostResultWarning:      return L"WARN";
-    case PostResultError:        return L"FAIL";
-    case PostResultSkipped:      return L"SKIP";
-    case PostResultUnavailable:  return L" N/A";
-    case PostResultNotPerformed: return L" -- ";
-    default:                     return L" ?? ";
+    case PostResultPass:
+      return L"OK";
+
+    case PostResultWarning:
+      return L"WARN";
+
+    case PostResultError:
+      return L"FAIL";
+
+    case PostResultSkipped:
+      return L"SKIP";
+
+    case PostResultUnavailable:
+      return L" N/A";
+
+    case PostResultNotPerformed:
+      return L" -- ";
+
+    default:
+      return L" ?? ";
   }
 }
 
@@ -124,13 +209,26 @@ PostDisplayResultBracket (
   )
 {
   switch (Result) {
-    case PostResultPass:         return L"[  OK  ]";
-    case PostResultWarning:      return L"[ WARN ]";
-    case PostResultError:        return L"[ FAIL ]";
-    case PostResultSkipped:      return L"[ SKIP ]";
-    case PostResultUnavailable:  return L"[  N/A ]";
-    case PostResultNotPerformed: return L"[  --  ]";
-    default:                     return L"[  ??  ]";
+    case PostResultPass:
+      return L"[  OK  ]";
+
+    case PostResultWarning:
+      return L"[ WARN ]";
+
+    case PostResultError:
+      return L"[ FAIL ]";
+
+    case PostResultSkipped:
+      return L"[ SKIP ]";
+
+    case PostResultUnavailable:
+      return L"[  N/A ]";
+
+    case PostResultNotPerformed:
+      return L"[  --  ]";
+
+    default:
+      return L"[  ??  ]";
   }
 }
 
@@ -140,10 +238,19 @@ PostDisplayModeTag (
   )
 {
   switch (Mode) {
-    case PostModeQuick:      return L"Q";
-    case PostModeNormal:     return L"N";
-    case PostModeExtended:   return L"E";
-    case PostModeDiagnostic: return L"D";
-    default:                 return L"?";
+    case PostModeQuick:
+      return L"Q";
+
+    case PostModeNormal:
+      return L"N";
+
+    case PostModeExtended:
+      return L"E";
+
+    case PostModeDiagnostic:
+      return L"D";
+
+    default:
+      return L"?";
   }
 }

@@ -1,31 +1,51 @@
-/** @file WS.firmware POST stage module. */
+/** @file Check UEFI console input and pointer protocols. */
 #include <Uefi.h>
-#include <Library/UefiBootServicesTableLib.h>
-#include <Library/UefiRuntimeServicesTableLib.h>
-#include <Library/UefiLib.h>
-#include <Library/PrintLib.h>
-#include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/PrintLib.h>
 #include <Library/MemoryAllocationLib.h>
-#include <IndustryStandard/SmBios.h>
-#include <Guid/SmBios.h>
-#include <Protocol/BlockIo.h>
 #include <Protocol/SimplePointer.h>
 #include <Protocol/AbsolutePointer.h>
-#include <Protocol/SimpleTextIn.h>
-#include <Protocol/GraphicsOutput.h>
-#include <Protocol/PciRootBridgeIo.h>
-#include <Protocol/UsbIo.h>
-#include <Protocol/Usb2HostController.h>
-#include <Protocol/SimpleNetwork.h>
-#include <Guid/GlobalVariable.h>
-#include <Guid/Acpi.h>
 #include "WsPostManager.h"
 #include "PostDisplay.h"
 #include "PostStages.h"
-#include "PostStagesCommon.h"
 
-STATIC EFI_GUID mEfiSimpleTextInputProtocolGuid = EFI_SIMPLE_TEXT_INPUT_PROTOCOL_GUID;
+STATIC
+EFI_STATUS
+PostInputCountProtocol (
+  IN  EFI_GUID *ProtocolGuid,
+  OUT UINTN    *Count
+  )
+{
+  EFI_STATUS Status;
+  EFI_HANDLE *Handles;
+
+  if (ProtocolGuid == NULL || Count == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  Handles = NULL;
+  *Count = 0;
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  ProtocolGuid,
+                  NULL,
+                  Count,
+                  &Handles
+                  );
+  if (Status == EFI_NOT_FOUND) {
+    *Count = 0;
+    return EFI_SUCCESS;
+  }
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  if (Handles == NULL) {
+    return (*Count == 0) ? EFI_SUCCESS : EFI_COMPROMISED_DATA;
+  }
+
+  return gBS->FreePool (Handles);
+}
 
 EFI_STATUS
 EFIAPI
@@ -34,87 +54,53 @@ PostExecInput (
   )
 {
   UINT64  StartUs;
-  EFI_STATUS  Status;
-  EFI_SIMPLE_TEXT_INPUT_PROTOCOL *TextIn;
-  EFI_SIMPLE_POINTER_PROTOCOL *SimplePtr;
-  EFI_ABSOLUTE_POINTER_PROTOCOL *AbsPtr;
-  UINTN   DeviceCount;
-  CHAR16  Detail[64];
+  UINTN   PointerCount;
+  UINTN   SimplePointerCount;
+  UINTN   AbsolutePointerCount;
+  BOOLEAN ConsoleInputReady;
+  EFI_STATUS Status;
+  EFI_STATUS AbsoluteStatus;
+  CHAR16  Detail[WS_POST_DETAIL_MAX];
+
+  if (Record == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
 
   StartUs = PostGetTimeUs ();
 
-  PostDisplayDetail (L"Detecting input devices", L"...");
+  ConsoleInputReady = (gST != NULL && gST->ConIn != NULL &&
+                       gST->ConIn->ReadKeyStroke != NULL &&
+                       gST->ConIn->WaitForKey != NULL);
+  SimplePointerCount = 0;
+  AbsolutePointerCount = 0;
+  Status = PostInputCountProtocol (&gEfiSimplePointerProtocolGuid, &SimplePointerCount);
+  AbsoluteStatus = PostInputCountProtocol (&gEfiAbsolutePointerProtocolGuid, &AbsolutePointerCount);
 
-  TextIn   = NULL;
-  SimplePtr = NULL;
-  AbsPtr    = NULL;
-  DeviceCount = 0;
-
-  //
-  // Keyboard (Simple Text Input)
-  //
-  Status = gBS->LocateProtocol (
-                  &mEfiSimpleTextInputProtocolGuid,
-                  NULL,
-                  (VOID **)&TextIn
-                  );
-  if (!EFI_ERROR (Status) && TextIn != NULL) {
-    PostDisplayDetail (L"Keyboard", L"PRESENT");
-    DeviceCount++;
+  if (Status == EFI_SUCCESS && EFI_ERROR (AbsoluteStatus)) {
+    Status = AbsoluteStatus;
+  }
+  if (AbsolutePointerCount > MAX_UINTN - SimplePointerCount) {
+    Status = EFI_COMPROMISED_DATA;
+    PointerCount = 0;
   } else {
-    PostDisplayDetail (L"Keyboard", L"NOT FOUND");
+    PointerCount = SimplePointerCount + AbsolutePointerCount;
   }
 
-  //
-  // Simple Pointer
-  //
-  Status = gBS->LocateProtocol (
-                  &gEfiSimplePointerProtocolGuid,
-                  NULL,
-                  (VOID **)&SimplePtr
-                  );
-  if (!EFI_ERROR (Status) && SimplePtr != NULL) {
-    PostDisplayDetail (L"Simple Pointer", L"PRESENT");
-    DeviceCount++;
-  } else {
-    PostDisplayDetail (L"Simple Pointer", L"NOT FOUND");
-  }
-
-  //
-  // Absolute Pointer
-  //
-  Status = gBS->LocateProtocol (
-                  &gEfiAbsolutePointerProtocolGuid,
-                  NULL,
-                  (VOID **)&AbsPtr
-                  );
-  if (!EFI_ERROR (Status) && AbsPtr != NULL) {
-    PostDisplayDetail (L"Absolute Pointer", L"PRESENT");
-    DeviceCount++;
-  } else {
-    PostDisplayDetail (L"Absolute Pointer", L"NOT FOUND");
-  }
-
-  UnicodeSPrint (Detail, sizeof (Detail), L"%lu input devices found", DeviceCount);
-  CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
-  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
-
-  //
-  // Technical noise: HID enumeration
-  //
-  {
-    CHAR16 Noise[80];
-    UnicodeSPrint (Noise, sizeof (Noise),
-      L"HID KEY=%s PTR=%s ABS=%s",
-      TextIn != NULL ? L"1" : L"0",
-      SimplePtr != NULL ? L"1" : L"0",
-      AbsPtr != NULL ? L"1" : L"0");
-    PostDisplayNoiseUpdate (Noise);
-  }
+  UnicodeSPrint (
+    Detail,
+    sizeof (Detail),
+    L"UEFI console input %s, %lu pointer device(s)",
+    ConsoleInputReady ? L"available" : L"not available",
+    PointerCount
+    );
+  UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"%s", Detail);
+  PostDisplayDetail (L"Input", Detail);
 
   Record->Stage      = PostStageInput;
-  Record->Result     = (DeviceCount > 0) ? PostResultPass : PostResultUnavailable;
-  Record->StatusCode = EFI_SUCCESS;
+  Record->Result     = EFI_ERROR (Status) ? PostResultWarning :
+                       ConsoleInputReady ? PostResultPass : PostResultUnavailable;
+  Record->StatusCode = EFI_ERROR (Status) ? Status :
+                       ConsoleInputReady ? EFI_SUCCESS : EFI_NOT_READY;
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }

@@ -20,6 +20,7 @@
 #include "../POST/PostHistory.h"
 #include "../POST/PostEvents.h"
 #include "../POST/PostLogger.h"
+#include "../UI/UiRenderer.h"
 
 ///
 /// Test counters.
@@ -42,10 +43,10 @@ TestResult (
 {
   if (Passed) {
     mTestsPassed++;
-    Print (L"  [PASS] %s\n", Name);
+    UiRenderPrintf (L"  [PASS] %s\n", Name);
   } else {
     mTestsFailed++;
-    Print (L"  [FAIL] %s\n", Name);
+    UiRenderPrintf (L"  [FAIL] %s\n", Name);
   }
 }
 
@@ -609,80 +610,89 @@ PostTestAppEntry (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
+  EFI_STATUS Status;
+
+  Status = UiRendererInitialize ();
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  UiRendererSetSize (80, 25);
+  (VOID)UiRenderClearScreen ();
+
   mTestsPassed = 0;
   mTestsFailed = 0;
 
-  Print (L"\n");
-  Print (L"  ========================================\n");
-  Print (L"  WS.firmware POST Manager Test v1.0\n");
-  Print (L"  ========================================\n\n");
+  UiRenderPrintf (L"\n");
+  UiRenderPrintf (L"  ========================================\n");
+  UiRenderPrintf (L"  WS.firmware POST Manager Test v1.0\n");
+  UiRenderPrintf (L"  ========================================\n\n");
 
-  Print (L"[SUITE] Stage Names\n");
+  UiRenderPrintf (L"[SUITE] Stage Names\n");
   TestStageNames ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] Result Names\n");
+  UiRenderPrintf (L"[SUITE] Result Names\n");
   TestResultNames ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] Not Ready State\n");
+  UiRenderPrintf (L"[SUITE] Not Ready State\n");
   TestGetContextNotReady ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] Initialize and Reset\n");
+  UiRenderPrintf (L"[SUITE] Initialize and Reset\n");
   TestInitializeAndReset ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"  --- Press any key to continue ---\n");
+  UiRenderPrintf (L"  --- Press any key to continue ---\n");
   {
     EFI_INPUT_KEY  Key;
     UINTN          WaitIndex;
     gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &WaitIndex);
     gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
   }
-  gST->ConOut->ClearScreen (gST->ConOut);
+  (VOID)UiRenderClearScreen ();
 
-  Print (L"[SUITE] NULL Parameters\n");
+  UiRenderPrintf (L"[SUITE] NULL Parameters\n");
   TestNullParameters ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] Boot Policy\n");
+  UiRenderPrintf (L"[SUITE] Boot Policy\n");
   TestBootPolicy ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] Timing\n");
+  UiRenderPrintf (L"[SUITE] Timing\n");
   TestTiming ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] Mode\n");
+  UiRenderPrintf (L"[SUITE] Mode\n");
   TestMode ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] Stage Descriptor\n");
+  UiRenderPrintf (L"[SUITE] Stage Descriptor\n");
   TestStageDescriptor ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] Category Names\n");
+  UiRenderPrintf (L"[SUITE] Category Names\n");
   TestCategoryNames ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] Logger\n");
+  UiRenderPrintf (L"[SUITE] Logger\n");
   TestLogger ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] Event Names\n");
+  UiRenderPrintf (L"[SUITE] Event Names\n");
   TestEventNames ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"[SUITE] History\n");
+  UiRenderPrintf (L"[SUITE] History\n");
   TestHistory ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
-  Print (L"  ========================================\n");
-  Print (L"  Results: %d passed, %d failed\n", mTestsPassed, mTestsFailed);
-  Print (L"  ========================================\n\n");
+  UiRenderPrintf (L"  ========================================\n");
+  UiRenderPrintf (L"  Results: %d passed, %d failed\n", mTestsPassed, mTestsFailed);
+  UiRenderPrintf (L"  ========================================\n\n");
 
-  Print (L"Press any key to exit...\n");
+  UiRenderPrintf (L"Press any key to exit...\n");
 
   {
     EFI_INPUT_KEY  Key;

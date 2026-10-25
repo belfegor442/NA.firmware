@@ -37,6 +37,10 @@ PostExecFirmware (
   STATIC CHAR16       Buf[32];
 
   StartUs = PostGetTimeUs ();
+
+  if (Record == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
   Result  = PostResultPass;
   Status  = EFI_SUCCESS;
 

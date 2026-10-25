@@ -1,25 +1,11 @@
 /** @file WS.firmware POST stage module. */
 #include <Uefi.h>
 #include <Library/UefiBootServicesTableLib.h>
-#include <Library/UefiRuntimeServicesTableLib.h>
-#include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
-#include <Library/MemoryAllocationLib.h>
-#include <IndustryStandard/SmBios.h>
-#include <Guid/SmBios.h>
-#include <Protocol/BlockIo.h>
-#include <Protocol/SimplePointer.h>
-#include <Protocol/AbsolutePointer.h>
-#include <Protocol/SimpleTextIn.h>
-#include <Protocol/GraphicsOutput.h>
-#include <Protocol/PciRootBridgeIo.h>
-#include <Protocol/UsbIo.h>
-#include <Protocol/Usb2HostController.h>
-#include <Protocol/SimpleNetwork.h>
-#include <Guid/GlobalVariable.h>
-#include <Guid/Acpi.h>
+#include <Pi/PiMultiPhase.h>
+#include <Protocol/MpService.h>
 #include "WsPostManager.h"
 #include "PostDisplay.h"
 #include "PostStages.h"
@@ -31,10 +17,12 @@ PostExecCpu (
   OUT WS_POST_STAGE_RECORD *Record
   )
 {
-  STATIC CHAR16  BrandW[48];
+  STATIC CHAR16  BrandW[49];
   STATIC CHAR16  VendorW[16];
-  STATIC CHAR8   Brand[48];
+  STATIC CHAR8   Brand[49];
   STATIC CHAR16  Detail[WS_POST_DETAIL_MAX];
+  EFI_STATUS  Status;
+  EFI_MP_SERVICES_PROTOCOL *MpServices;
   UINT64  StartUs;
   UINT32  Eax;
   UINT32  Ebx;
@@ -47,6 +35,12 @@ PostExecCpu (
   UINT32  MaxLeaf;
   UINT32  MaxExtendedLeaf;
   UINT32  LogicalCpus;
+  UINTN   TotalProcessors;
+  UINTN   EnabledProcessors;
+  UINT32  BrandEax;
+  UINT32  BrandEbx;
+  UINT32  BrandEcx;
+  UINT32  BrandEdx;
   UINT32  InitialApicId;
   BOOLEAN HasLongMode;
   BOOLEAN HasNx;
@@ -61,6 +55,14 @@ PostExecCpu (
   BOOLEAN HasApic;
 
   StartUs = PostGetTimeUs ();
+
+  if (Record == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  ZeroMem (BrandW, sizeof (BrandW));
+  ZeroMem (VendorW, sizeof (VendorW));
+  ZeroMem (Brand, sizeof (Brand));
 
   PostDisplayDetail (L"Detecting processor", L"...");
 
@@ -77,16 +79,36 @@ PostExecCpu (
   PostAsciiToUnicode (Vendor, VendorW, 13);
   PostDisplayDetail (L"Vendor", VendorW);
 
+  if (MaxLeaf < 1) {
+    Record->Stage      = PostStageCpu;
+    Record->Result     = PostResultError;
+    Record->StatusCode = EFI_UNSUPPORTED;
+    Record->DurationUs = PostGetTimeUs () - StartUs;
+    CopyMem (Record->Detail, L"CPUID leaf 1 is unavailable", sizeof (L"CPUID leaf 1 is unavailable"));
+    return EFI_SUCCESS;
+  }
+
   //
   // CPUID leaf 0x80000002-0x80000004: Brand string (if supported)
   //
-  ZeroMem (Brand, sizeof (Brand));
   if (MaxExtendedLeaf >= 0x80000004) {
-    AsmCpuid (0x80000002, (UINT32 *)&Brand[0],  (UINT32 *)&Brand[4],  (UINT32 *)&Brand[8],  (UINT32 *)&Brand[12]);
-    AsmCpuid (0x80000003, (UINT32 *)&Brand[16], (UINT32 *)&Brand[20], (UINT32 *)&Brand[24], (UINT32 *)&Brand[28]);
-    AsmCpuid (0x80000004, (UINT32 *)&Brand[32], (UINT32 *)&Brand[36], (UINT32 *)&Brand[40], (UINT32 *)&Brand[44]);
-    Brand[47] = '\0';
-    PostAsciiToUnicode (Brand, BrandW, 48);
+    AsmCpuid (0x80000002, &BrandEax, &BrandEbx, &BrandEcx, &BrandEdx);
+    CopyMem (&Brand[0], &BrandEax, sizeof (BrandEax));
+    CopyMem (&Brand[4], &BrandEbx, sizeof (BrandEbx));
+    CopyMem (&Brand[8], &BrandEcx, sizeof (BrandEcx));
+    CopyMem (&Brand[12], &BrandEdx, sizeof (BrandEdx));
+    AsmCpuid (0x80000003, &BrandEax, &BrandEbx, &BrandEcx, &BrandEdx);
+    CopyMem (&Brand[16], &BrandEax, sizeof (BrandEax));
+    CopyMem (&Brand[20], &BrandEbx, sizeof (BrandEbx));
+    CopyMem (&Brand[24], &BrandEcx, sizeof (BrandEcx));
+    CopyMem (&Brand[28], &BrandEdx, sizeof (BrandEdx));
+    AsmCpuid (0x80000004, &BrandEax, &BrandEbx, &BrandEcx, &BrandEdx);
+    CopyMem (&Brand[32], &BrandEax, sizeof (BrandEax));
+    CopyMem (&Brand[36], &BrandEbx, sizeof (BrandEbx));
+    CopyMem (&Brand[40], &BrandEcx, sizeof (BrandEcx));
+    CopyMem (&Brand[44], &BrandEdx, sizeof (BrandEdx));
+    Brand[48] = '\0';
+    PostAsciiToUnicode (Brand, BrandW, 49);
     PostDisplayDetail (L"Brand", BrandW);
   }
 
@@ -118,6 +140,22 @@ PostExecCpu (
   if (LogicalCpus == 0) {
     LogicalCpus = 1;
   }
+  TotalProcessors = 0;
+  EnabledProcessors = 0;
+  MpServices = NULL;
+  Status = gBS->LocateProtocol (&gEfiMpServiceProtocolGuid, NULL, (VOID **)&MpServices);
+  if (!EFI_ERROR (Status) && MpServices != NULL && MpServices->GetNumberOfProcessors != NULL) {
+    Status = MpServices->GetNumberOfProcessors (MpServices, &TotalProcessors, &EnabledProcessors);
+    if (!EFI_ERROR (Status) && EnabledProcessors > 0 && EnabledProcessors <= MAX_UINT32) {
+      LogicalCpus = (UINT32)EnabledProcessors;
+      PostDisplayDetailInt (L"Processors Present", TotalProcessors);
+      PostDisplayDetailInt (L"Processors Enabled", EnabledProcessors);
+    } else {
+      PostDisplayDetail (L"Processor Topology", L"MP services unavailable; using CPUID");
+    }
+  } else {
+    PostDisplayDetail (L"Processor Topology", L"MP services unavailable; using CPUID");
+  }
   PostDisplayDetailInt (L"Logical CPUs", LogicalCpus);
 
   //
@@ -147,8 +185,6 @@ PostExecCpu (
   PostDisplayDetail (L"SSE4.1",       HasSse41  ? L"YES" : L"NO");
   PostDisplayDetail (L"SSE4.2",       HasSse42  ? L"YES" : L"NO");
   PostDisplayDetail (L"AVX",          HasAvx    ? L"YES" : L"NO");
-  PostDisplayDetail (L"NX (Execute Disable)", HasNx ? L"YES" : L"NO");
-
   //
   // CPUID extended leaf 0x80000001: NX and long-mode support.
   //
@@ -157,9 +193,9 @@ PostExecCpu (
     AsmCpuid (0x80000001, &Eax, &Ebx, &Ecx, &Edx);
     HasNx       = (Edx >> 20) & 1;
     HasLongMode = (Edx >> 29) & 1;
-    PostDisplayDetail (L"NX (Execute Disable)", HasNx ? L"YES" : L"NO");
-    PostDisplayDetail (L"Long Mode (64-bit)", HasLongMode ? L"YES" : L"NO");
   }
+  PostDisplayDetail (L"NX (Execute Disable)", HasNx ? L"YES" : L"NO");
+  PostDisplayDetail (L"Long Mode (64-bit)", HasLongMode ? L"YES" : L"NO");
 
   //
   // CPUID leaf 7: AVX2 support
@@ -174,13 +210,20 @@ PostExecCpu (
   //
   // Build summary detail string.
   //
-  UnicodeSPrint (
-    Detail, sizeof (Detail),
-    L"%a, Family %u Model %u Stepping %u, %u logical CPUs",
-    Vendor, Family, Model, Stepping, LogicalCpus
-    );
-  CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
-  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
+  if (BrandW[0] != L'\0') {
+    UnicodeSPrint (
+      Detail, sizeof (Detail),
+      L"%s, Family %u Model %u Stepping %u, %u logical CPUs",
+      BrandW, Family, Model, Stepping, LogicalCpus
+      );
+  } else {
+    UnicodeSPrint (
+      Detail, sizeof (Detail),
+      L"%a, Family %u Model %u Stepping %u, %u logical CPUs",
+      Vendor, Family, Model, Stepping, LogicalCpus
+      );
+  }
+  UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"%s", Detail);
 
   //
   // Technical noise: CPUID registers

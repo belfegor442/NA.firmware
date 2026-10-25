@@ -54,6 +54,7 @@
   ../UI/UiRenderer.c
   ../UI/UiLayout.c
   ../UI/UiInput.c
+  ../UI/UiSettings.c
   ../POST/PostDisplayEvents.c
   ../POST/PostDiagnostic.c
   ../POST/PostDiagnosticEngine.c
@@ -65,6 +66,7 @@
 
 [Protocols]
   gEfiPciRootBridgeIoProtocolGuid
+  gEfiPciIoProtocolGuid
   gEfiBlockIoProtocolGuid
   gEfiGraphicsOutputProtocolGuid
   gEfiSimplePointerProtocolGuid
@@ -72,10 +74,14 @@
   gEfiUsbIoProtocolGuid
   gEfiUsb2HcProtocolGuid
   gEfiSimpleNetworkProtocolGuid
+  gEfiMpServiceProtocolGuid
+  gEfiTcg2ProtocolGuid
 
 [Guids]
   gEfiSmbiosTableGuid
+  gEfiSmbios3TableGuid
   gEfiAcpiTableGuid
+  gEfiGlobalVariableGuid
 
 [BuildOptions]
   GCC:*_GCC_*_CC_FLAGS = -Wno-unused-function -Wno-unused-but-set-variable

@@ -1,1223 +1,2907 @@
-﻿/** @file
- *  POST Display Implementation - WS.firmware Two-Column Industrial Layout
+/** @file
+ *  North Assembly POST and boot display.
  *
- *  Two-column layout with multiple titled panels, adaptive sizing,
- *  technical noise/system trace, and mode-specific presentations.
+ *  The POST dashboard expands to the active GOP text grid and falls back to
+ *  the compact firmware page when the display cannot fit the full layout.
  *
- *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *  SPDX-License-Identifier: BSD-2-Clause-Patent
  */
 
 #include <Uefi.h>
 #include <Library/UefiLib.h>
+#include <Library/BaseLib.h>
 #include <Library/PrintLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/TimerLib.h>
+#include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
+#include <Protocol/BlockIo.h>
+#include <Protocol/SimpleNetwork.h>
+#include <Protocol/UsbIo.h>
+#include <Protocol/Tcg2Protocol.h>
+#include <Guid/GlobalVariable.h>
 
 #include "WsPostManager.h"
 #include "PostDiagnosticTypes.h"
 #include "PostDisplayFormat.h"
 #include "PostDisplayEvents.h"
+#include "../Core/WSFirmwareCore.h"
 #include "../UI/UiRenderer.h"
 #include "../UI/UiTheme.h"
-#include "../UI/UiLayout.h"
+#include "../UI/UiBrandingData.h"
+#include "../UI/UiSettings.h"
 
-UINT64
-PostGetTimeUs (
-  VOID
-  );
+#define WS_UI_PAGE_COLUMNS       80
+#define WS_UI_PAGE_ROWS          25
+#define WS_UI_POST_GROUP_COUNT   8
+#define WS_UI_MAX_TEXT           96
+#define WS_UI_MEMORY_REGION_TILES 66
+#define WS_UI_EVENT_CAPACITY     32
+#define WS_UI_EVENT_TEXT_MAX     80
 
-///
-/// Wrap extension for small free-running performance counters. The ACPI PM
-/// timer used on this platform is 24 bits and wraps every ~4.7 seconds, so a
-/// naive "end - start" subtraction underflows to ~2^64 microseconds whenever
-/// the wrap happens to fall inside a POST run. Every POST timestamp (stage
-/// durations, the header clock, log entries) goes through PostGetTimeUs(),
-/// which reconstructs a monotonic tick count here first.
-///
-STATIC BOOLEAN  mPerfExtended   = FALSE;
-STATIC UINT64   mPerfLastTicks  = 0;
-STATIC UINT64   mPerfExtension  = 0;
+typedef enum {
+  UiGroupCpu = 0,
+  UiGroupMemory,
+  UiGroupMotherboard,
+  UiGroupStorage,
+  UiGroupGraphics,
+  UiGroupPeripherals,
+  UiGroupSecurity,
+  UiGroupBootDevices
+} WS_UI_POST_GROUP;
 
-///
-/// Resolved at runtime from SMBIOS by the PLATFORM stage (PostStagePlatform.c).
-///
-CONST CHAR16 *
-PostPlatformGetName (
-  VOID
-  );
+STATIC CONST CHAR16 *mGroupNames[WS_UI_POST_GROUP_COUNT] = {
+  L"CPU",
+  L"MEMORY",
+  L"MOTHERBOARD",
+  L"STORAGE",
+  L"GRAPHICS",
+  L"PERIPHERALS",
+  L"SECURITY",
+  L"BOOT DEVICES"
+};
 
-/* ===========================================================================
- *  LAYOUT CONSTANTS
- * =========================================================================== */
-
-#define WS_MIN_COLUMNS      60
-#define WS_MIN_ROWS         20
-#define WS_HEADER_ROWS      2
-#define WS_STATUS_ROWS      1
-#define WS_FRAME_TOP        0
-#define WS_COL_DIV_GAP      1
-
-/* ===========================================================================
- *  LAYOUT VARIABLES
- * =========================================================================== */
-
-STATIC INT32  mScreenCols   = 80;
-STATIC INT32  mScreenRows   = 25;
-
-STATIC INT32  mLeftColEnd;
-STATIC INT32  mRightColStart;
-STATIC INT32  mContentStartRow;
-STATIC INT32  mContentEndRow;
-STATIC INT32  mStatusRow;
-
-STATIC INT32  mSeqTableTitleRow;
-STATIC INT32  mSeqTableHeaderRow;
-STATIC INT32  mSeqTableFirstRow;
-STATIC INT32  mSeqTableRowCount;
-STATIC INT32  mCurrentOpTitleRow;
-STATIC INT32  mCurrentOpStartRow;
-STATIC INT32  mCurrentOpEndRow;
-STATIC INT32  mTraceTitleRow;
-STATIC INT32  mTraceFirstRow;
-STATIC INT32  mTraceEndRow;
-STATIC INT32  mTraceRowCount;
-
-STATIC INT32  mHwStatusTitleRow;
-STATIC INT32  mHwStatusFirstRow;
-STATIC INT32  mSysInfoTitleRow;
-STATIC INT32  mSysInfoFirstRow;
-STATIC INT32  mMetricsTitleRow;
-STATIC INT32  mMetricsFirstRow;
-STATIC INT32  mModeTitleRow;
-STATIC INT32  mModeFirstRow;
-STATIC INT32  mQuickInfoTitleRow;
-STATIC INT32  mQuickInfoFirstRow;
-
-///
-/// GOP framebuffer pixels, cached while sizing the grid. Shown as the
-/// RESOLUTION line of the QUICK INFO panel.
-///
-STATIC UINTN  mGopWidth  = 0;
-STATIC UINTN  mGopHeight = 0;
-
-STATIC INT32  mPostDisplayCurrentStageRow = -1;
-STATIC INT32  mPostDisplayCurrentDetailRow;
-STATIC BOOLEAN mPostDisplayLive = FALSE;
-STATIC WS_POST_MODE mPostDisplayMode = PostModeNormal;
-
-STATIC UINT8  mCurrentPostCode;
-STATIC UINT8  mCurrentStageNum;
-STATIC UINT8  mTotalStages;
-STATIC WS_POST_RESULT mPostDisplayStageResults[PostStageCount];
-STATIC BOOLEAN mPostDisplayStageKnown[PostStageCount];
-STATIC INT32  mDetailWriteRow;
-
-/* ===========================================================================
- *  TECHNICAL NOISE / SYSTEM TRACE BUFFER
- * =========================================================================== */
-
-#define WS_NOISE_MAX_LINES  8
-
+STATIC INT32          mScreenCols = WS_UI_PAGE_COLUMNS;
+STATIC INT32          mScreenRows = WS_UI_PAGE_ROWS;
+STATIC INT32          mFrameLeft;
+STATIC INT32          mFrameRight;
+STATIC INT32          mFrameTop;
+STATIC INT32          mFrameBottom;
+STATIC INT32          mStageFirstRow;
+STATIC INT32          mCurrentStage = -1;
+STATIC BOOLEAN        mPostLive;
+STATIC BOOLEAN        mDashboardMode;
+STATIC WS_POST_RESULT mStageResults[PostStageCount];
+STATIC BOOLEAN       mStageKnown[PostStageCount];
+STATIC BOOLEAN       mStageCompleted[PostStageCount];
+STATIC UINT64         mStageDurations[PostStageCount];
+STATIC CHAR16        mCurrentDetailLabel[WS_UI_MAX_TEXT];
+STATIC CHAR16        mCurrentDetailValue[WS_UI_MAX_TEXT];
+STATIC CHAR16        mCpuBrand[64];
+STATIC CHAR16        mCpuLogicalCount[16];
+STATIC CHAR16        mCpuFamily[16];
+STATIC CHAR16        mCpuModel[16];
+STATIC CHAR16        mCpuStepping[16];
+STATIC CHAR16        mCpuCoreCount[32];
+STATIC CHAR16        mCpuAvx2[8];
+STATIC CHAR16        mCpuReportedMhz[32];
+STATIC CHAR16        mMemoryAddressable[24];
+STATIC CHAR16        mMemoryConventional[24];
+STATIC CHAR16        mMemorySmbios[72];
+STATIC CHAR16        mBootOrderSummary[64];
+STATIC CHAR16        mBootOptionCount[12];
+STATIC CHAR16        mBootValidCount[12];
+STATIC CHAR16        mBootInvalidCount[12];
+STATIC CHAR16        mBootVolumeCount[12];
+STATIC CHAR16        mPlatformName[64];
+STATIC CHAR16        mBiosVendor[48];
+STATIC CHAR16        mBiosVersion[48];
+STATIC CHAR16        mGpuPciIdentity[32];
+STATIC CHAR16        mPciDeviceLines[3][40];
+STATIC UINTN         mPciDeviceCount;
+STATIC UINTN         mPciReadErrors;
+STATIC UINTN         mSataControllerCount;
+STATIC UINTN         mNvmeControllerCount;
+STATIC UINTN         mUsbControllerCount;
+STATIC BOOLEAN       mPciScanActive;
+STATIC BOOLEAN       mPciScanComplete;
+STATIC UINTN          mDashboardPage;
+STATIC UINTN          mDashboardSelectedRegion;
+STATIC UINTN          mDashboardLogFilter;
+STATIC BOOLEAN        mDashboardResultKnown;
+STATIC WS_POST_RESULT mDashboardOverallResult;
 typedef struct {
-  CHAR16  Lines[WS_NOISE_MAX_LINES][80];
-  UINT64  Timestamps[WS_NOISE_MAX_LINES];
-  UINT8   Count;
-  UINT8   Index;
-} WS_NOISE_BUFFER;
+  UINT64 TimestampUs;
+  UINT8  PostCode;
+  UINT8  Type;
+  CHAR16 Detail[WS_UI_EVENT_TEXT_MAX];
+} WS_UI_DASHBOARD_EVENT;
+STATIC WS_UI_DASHBOARD_EVENT mDashboardEvents[WS_UI_EVENT_CAPACITY];
+STATIC UINTN                 mDashboardEventHead;
+STATIC UINTN                 mDashboardEventCount;
+STATIC UINT64                mDashboardEventTotal;
+STATIC UINT64                mDashboardStartUs;
+STATIC UINTN         mActivityFrame;
 
-STATIC WS_NOISE_BUFFER mNoiseBuffer;
-
-/* ===========================================================================
- *  LOW-LEVEL HELPERS
- * =========================================================================== */
-
-/* ===========================================================================
- *  BOX DRAWING HELPERS
- * =========================================================================== */
+STATIC BOOLEAN  mPerfExtended;
+STATIC UINT64   mPerfLastTicks;
+STATIC UINT64   mPerfExtension;
 
 STATIC
 VOID
-PostDisplayDrawVLine (
+PostDisplayDrawDashboard (
+  IN BOOLEAN                       Final,
+  IN CONST WS_POST_MANAGER_CONTEXT *Context OPTIONAL
+  );
+
+STATIC
+VOID
+PostDisplayDrawDashboardFooter (
+  VOID
+  );
+
+STATIC
+VOID
+PostDisplayRefreshDashboard (
+  VOID
+  );
+
+STATIC
+VOID
+PostDisplayGetVersion (
+  OUT CHAR16 *Buffer,
+  IN UINTN   BufferSize
+  )
+{
+  UnicodeSPrint (
+    Buffer,
+    BufferSize,
+    L"%u.%u.%u",
+    WS_FIRMWARE_VERSION_MAJOR,
+    WS_FIRMWARE_VERSION_MINOR,
+    WS_FIRMWARE_VERSION_PATCH
+    );
+}
+
+STATIC
+VOID
+PostDisplayReadSecurityState (
+  OUT CHAR16 *SecureBoot,
+  IN UINTN   SecureBootSize,
+  OUT CHAR16 *SetupMode,
+  IN UINTN   SetupModeSize,
+  OUT CHAR16 *Tpm2,
+  IN UINTN   Tpm2Size
+  )
+{
+  EFI_STATUS Status;
+  UINTN      DataSize;
+  UINT8      Value;
+  VOID       *Tcg2Protocol;
+
+  if (SecureBoot == NULL || SecureBootSize < sizeof (L"UNKNOWN") ||
+      SetupMode == NULL || SetupModeSize < sizeof (L"UNKNOWN") ||
+      Tpm2 == NULL || Tpm2Size < sizeof (L"UNKNOWN")) {
+    return;
+  }
+
+  UnicodeSPrint (SecureBoot, SecureBootSize, L"UNKNOWN");
+  UnicodeSPrint (SetupMode, SetupModeSize, L"UNKNOWN");
+  UnicodeSPrint (Tpm2, Tpm2Size, L"UNKNOWN");
+
+  if (gRT == NULL || gRT->GetVariable == NULL) {
+    UnicodeSPrint (SecureBoot, SecureBootSize, L"RUNTIME UNAVAILABLE");
+    UnicodeSPrint (SetupMode, SetupModeSize, L"RUNTIME UNAVAILABLE");
+  } else {
+    Value = 0;
+    DataSize = sizeof (Value);
+    Status = gRT->GetVariable (
+                    L"SecureBoot",
+                    &gEfiGlobalVariableGuid,
+                    NULL,
+                    &DataSize,
+                    &Value
+                    );
+    if (Status == EFI_NOT_FOUND) {
+      UnicodeSPrint (SecureBoot, SecureBootSize, L"NOT PRESENT");
+    } else if (EFI_ERROR (Status)) {
+      UnicodeSPrint (SecureBoot, SecureBootSize, L"READ ERROR");
+    } else if (DataSize != sizeof (Value) || Value > 1) {
+      UnicodeSPrint (SecureBoot, SecureBootSize, L"INVALID DATA");
+    } else if (Value != 0) {
+      UnicodeSPrint (SecureBoot, SecureBootSize, L"ENABLED");
+    } else {
+      UnicodeSPrint (SecureBoot, SecureBootSize, L"DISABLED");
+    }
+
+    Value = 0;
+    DataSize = sizeof (Value);
+    Status = gRT->GetVariable (
+                    L"SetupMode",
+                    &gEfiGlobalVariableGuid,
+                    NULL,
+                    &DataSize,
+                    &Value
+                    );
+    if (Status == EFI_NOT_FOUND) {
+      UnicodeSPrint (SetupMode, SetupModeSize, L"NOT PRESENT");
+    } else if (EFI_ERROR (Status)) {
+      UnicodeSPrint (SetupMode, SetupModeSize, L"READ ERROR");
+    } else if (DataSize != sizeof (Value) || Value > 1) {
+      UnicodeSPrint (SetupMode, SetupModeSize, L"INVALID DATA");
+    } else if (Value != 0) {
+      UnicodeSPrint (SetupMode, SetupModeSize, L"SETUP");
+    } else {
+      UnicodeSPrint (SetupMode, SetupModeSize, L"USER");
+    }
+  }
+
+  Tcg2Protocol = NULL;
+  if (gBS == NULL || gBS->LocateProtocol == NULL) {
+    UnicodeSPrint (Tpm2, Tpm2Size, L"BOOT SERVICES UNAVAILABLE");
+    return;
+  }
+
+  Status = gBS->LocateProtocol (
+                  &gEfiTcg2ProtocolGuid,
+                  NULL,
+                  &Tcg2Protocol
+                  );
+  if (!EFI_ERROR (Status) && Tcg2Protocol != NULL) {
+    UnicodeSPrint (Tpm2, Tpm2Size, L"PRESENT");
+  } else if (Status == EFI_NOT_FOUND) {
+    UnicodeSPrint (Tpm2, Tpm2Size, L"NOT DETECTED");
+  } else {
+    UnicodeSPrint (Tpm2, Tpm2Size, L"QUERY ERROR");
+  }
+}
+
+/**
+  Select a centered firmware-sized viewport and cache its bounds.
+**/
+STATIC
+VOID
+PostDisplayInitPage (
+  VOID
+  )
+{
+  UINTN Columns;
+  UINTN Rows;
+
+  Columns = WS_UI_PAGE_COLUMNS;
+  Rows    = WS_UI_PAGE_ROWS;
+  (VOID)UiRendererGetSize (&Columns, &Rows);
+
+  if (Columns == 0) {
+    Columns = WS_UI_PAGE_COLUMNS;
+  }
+  if (Rows == 0) {
+    Rows = WS_UI_PAGE_ROWS;
+  }
+  if (Columns > MAX_INT32) {
+    Columns = MAX_INT32;
+  }
+  if (Rows > MAX_INT32) {
+    Rows = MAX_INT32;
+  }
+
+  UiRendererSetSize ((INT32)Columns, (INT32)Rows);
+  mScreenCols = UiRendererColumns ();
+  mScreenRows = UiRendererRows ();
+  mDashboardMode = (mScreenCols >= 140 && mScreenRows >= 42);
+
+  mFrameLeft     = (mScreenCols >= 64) ? 1 : 0;
+  mFrameRight    = mScreenCols - 2;
+  mFrameTop      = (mScreenRows >= 22) ? 4 : 2;
+  mFrameBottom   = mScreenRows - 4;
+  mStageFirstRow = mFrameTop + 3;
+
+  if (mFrameRight <= mFrameLeft) {
+    mFrameRight = mScreenCols - 1;
+  }
+  if (mFrameBottom <= mFrameTop) {
+    mFrameBottom = mScreenRows - 1;
+  }
+}
+
+STATIC
+VOID
+PostDisplayWriteAt (
+  IN INT32       Row,
+  IN INT32       Column,
+  IN CONST CHAR16 *Text,
+  IN UINTN       Attribute
+  )
+{
+  UINTN  Index;
+  UINTN  Limit;
+  CHAR16 Buffer[256];
+
+  if (Text == NULL || Row < 0 || Row >= mScreenRows ||
+      Column < 0 || Column >= mScreenCols ||
+      !UiRenderSetCursor (Column, Row)) {
+    return;
+  }
+
+  Limit = (UINTN)(mScreenCols - Column);
+  if (Limit > 0) {
+    Limit--;
+  }
+  if (Limit >= ARRAY_SIZE (Buffer)) {
+    Limit = ARRAY_SIZE (Buffer) - 1;
+  }
+
+  UiRenderColor (Attribute);
+  for (Index = 0; Text[Index] != L'\0' && Index < Limit; Index++) {
+    Buffer[Index] = Text[Index];
+  }
+  Buffer[Index] = L'\0';
+  UiRenderWriteString (Buffer);
+  UiRenderResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayWriteField (
+  IN INT32         Row,
+  IN INT32         Column,
+  IN INT32         Width,
+  IN CONST CHAR16  *Text,
+  IN UINTN         Attribute
+  )
+{
+  INT32 Index;
+  INT32 Limit;
+  CHAR16 Buffer[256];
+
+  if (Text == NULL || Width <= 0 || Row < 0 || Row >= mScreenRows ||
+      Column < 0 || Column >= mScreenCols ||
+      !UiRenderSetCursor (Column, Row)) {
+    return;
+  }
+
+  Limit = mScreenCols - Column - 1;
+  if (Width > Limit) {
+    Width = Limit;
+  }
+  if (Width >= (INT32)ARRAY_SIZE (Buffer)) {
+    Width = (INT32)ARRAY_SIZE (Buffer) - 1;
+  }
+
+  UiRenderColor (Attribute);
+  for (Index = 0; Text[Index] != L'\0' && Index < Width; Index++) {
+    Buffer[Index] = Text[Index];
+  }
+  Buffer[Index] = L'\0';
+  UiRenderWriteString (Buffer);
+  UiRenderResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayFillRow (
+  IN INT32 Row,
+  IN INT32 StartColumn,
+  IN INT32 EndColumn,
+  IN UINTN Attribute
+  )
+{
+  if (Row < 0 || Row >= mScreenRows || mScreenCols <= 0 ||
+      EndColumn < StartColumn || StartColumn >= mScreenCols ||
+      EndColumn < 0) {
+    return;
+  }
+
+  if (StartColumn < 0) {
+    StartColumn = 0;
+  }
+  if (EndColumn >= mScreenCols) {
+    EndColumn = mScreenCols - 1;
+  }
+  if (EndColumn < StartColumn || !UiRenderSetCursor (StartColumn, Row)) {
+    return;
+  }
+
+  UiRenderColor (Attribute);
+  UiRenderRepeatChar (L' ', EndColumn - StartColumn + 1);
+  UiRenderResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayWriteRight (
+  IN INT32        Row,
+  IN INT32        RightColumn,
+  IN CONST CHAR16 *Text,
+  IN UINTN        Attribute
+  )
+{
+  INT32 Length;
+  INT32 Column;
+
+  if (Text == NULL || Row < 0 || Row >= mScreenRows ||
+      RightColumn < 0 || RightColumn >= mScreenCols) {
+    return;
+  }
+
+  Length = UiRenderStrLen (Text);
+  Column = RightColumn - Length + 1;
+  if (Column < 0) {
+    Column = 0;
+  }
+  PostDisplayWriteAt (Row, Column, Text, Attribute);
+}
+
+STATIC
+VOID
+PostDisplayCopyText (
+  OUT CHAR16       *Destination,
+  IN UINTN         DestinationSize,
+  IN CONST CHAR16  *Source
+  )
+{
+  UINTN Index;
+  UINTN Capacity;
+
+  if (Destination == NULL || DestinationSize < sizeof (CHAR16)) {
+    return;
+  }
+
+  Capacity = DestinationSize / sizeof (CHAR16) - 1;
+  for (Index = 0; Index < Capacity && Source != NULL && Source[Index] != L'\0'; Index++) {
+    Destination[Index] = Source[Index];
+  }
+  Destination[Index] = L'\0';
+}
+
+STATIC
+VOID
+PostDisplayDrawFrame (
+  IN INT32 Left,
+  IN INT32 Top,
+  IN INT32 Right,
+  IN INT32 Bottom,
+  IN UINTN Attribute
+  )
+{
+  (VOID)UiRendererDrawOutline (Left, Top, Right, Bottom, Attribute);
+}
+
+STATIC
+VOID
+PostDisplayDrawRule (
   IN INT32 Row
   )
 {
-  if (Row >= 0 && Row < mScreenRows) {
-    UiRenderSetCursor (mLeftColEnd + 1, Row);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"|");
-    UiRenderResetColor ();
-  }
-}
-
-/* ===========================================================================
- *  NOISE / TRACE BUFFER
- * =========================================================================== */
-
-STATIC
-VOID
-PostDisplayNoiseRender (
-  VOID
-  );
-
-VOID
-PostDisplayNoiseUpdate (
-  IN CONST CHAR16 *Line
-  )
-{
-  UINTN Len;
-  UINTN Src;
-  UINT64 Now;
-
-  if (Line == NULL || mScreenCols < 1) {
+  if (Row < 0 || Row >= mScreenRows) {
     return;
   }
 
-  Now = PostGetTimeUs ();
-
-  Len = 0;
-  while (Line[Len] != L'\0' && Len < 77) {
-    Len++;
-  }
-
-  for (Src = 0; Src < Len; Src++) {
-    mNoiseBuffer.Lines[mNoiseBuffer.Index][Src] = Line[Src];
-  }
-  mNoiseBuffer.Lines[mNoiseBuffer.Index][Len] = L'\0';
-  mNoiseBuffer.Timestamps[mNoiseBuffer.Index] = Now;
-
-  mNoiseBuffer.Index = (mNoiseBuffer.Index + 1) % WS_NOISE_MAX_LINES;
-  if (mNoiseBuffer.Count < WS_NOISE_MAX_LINES) {
-    mNoiseBuffer.Count++;
-  }
-
-  if (mPostDisplayLive) {
-    PostDisplayNoiseRender ();
-  }
+  UiRenderColor (WS_COLOR_DIM);
+  UiRenderDrawHLine (
+    Row,
+    mFrameLeft + 1,
+    mFrameRight,
+    L' ',
+    L' ',
+    L' '
+    );
+  UiRenderResetColor ();
 }
 
-/* ===========================================================================
- *  LAYOUT INITIALIZATION
- * =========================================================================== */
-
 STATIC
-VOID
-PostDisplayGetSafeDimensions (
-  OUT UINTN *Columns,
-  OUT UINTN *Rows
+INT32
+PostDisplayGetGroup (
+  IN WS_POST_STAGE Stage
   )
 {
-  UINTN Cols;
-  UINTN Rws;
-
-  if (Columns == NULL || Rows == NULL) {
-    return;
-  }
-
-  *Columns = 80;
-  *Rows = 25;
-
-  //
-  // Make every console device agree with the GOP before sizing the grid;
-  // otherwise the splitter can report an oversized serial mode (e.g. 240x56)
-  // that the graphics console cannot render.
-  //
-  UiRendererSyncGraphicsMode ();
-  (VOID)UiRendererGetGopResolution (&mGopWidth, &mGopHeight);
-
-  if (!EFI_ERROR (UiRendererGetSize (&Cols, &Rws))) {
-    *Columns = Cols;
-    *Rows = Rws;
+  switch (Stage) {
+    case PostStageCpu:
+      return UiGroupCpu;
+    case PostStageMemory:
+      return UiGroupMemory;
+    case PostStageFirmware:
+    case PostStagePlatform:
+      return UiGroupMotherboard;
+    case PostStageStorage:
+      return UiGroupStorage;
+    case PostStageDisplay:
+      return UiGroupGraphics;
+    case PostStagePci:
+    case PostStageInput:
+    case PostStageUsb:
+    case PostStageNetwork:
+      return UiGroupPeripherals;
+    case PostStageBoot:
+      return UiGroupBootDevices;
+    default:
+      return -1;
   }
 }
 
 STATIC
-VOID
-PostDisplayInitLayout (
-  VOID
+UINTN
+PostDisplayGroupStageCount (
+  IN WS_UI_POST_GROUP Group
   )
 {
-  WS_UI_LAYOUT Layout;
-  UINTN Cols;
-  UINTN Rows;
-
-  PostDisplayGetSafeDimensions (&Cols, &Rows);
-  UiLayoutCalculate (
-    (Cols > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Cols,
-    (Rows > 0x7FFFFFFF) ? 0x7FFFFFFF : (INT32)Rows,
-    (PostStageCount > 255) ? 255 : (UINT8)PostStageCount,
-    &Layout);
-
-  mScreenCols = Layout.ScreenCols;
-  mScreenRows = Layout.ScreenRows;
-  mLeftColEnd = Layout.LeftColEnd;
-  mRightColStart = Layout.RightColStart;
-  mContentStartRow = Layout.ContentStartRow;
-  mContentEndRow = Layout.ContentEndRow;
-  mStatusRow = Layout.StatusRow;
-  mSeqTableTitleRow = Layout.SeqTableTitleRow;
-  mSeqTableHeaderRow = Layout.SeqTableHeaderRow;
-  mSeqTableFirstRow = Layout.SeqTableFirstRow;
-  mSeqTableRowCount = Layout.SeqTableRowCount;
-  mCurrentOpTitleRow = Layout.CurrentOpTitleRow;
-  mCurrentOpStartRow = Layout.CurrentOpStartRow;
-  mCurrentOpEndRow = Layout.CurrentOpEndRow;
-  mTraceTitleRow = Layout.TraceTitleRow;
-  mTraceFirstRow = Layout.TraceFirstRow;
-  mTraceEndRow = Layout.TraceEndRow;
-  mTraceRowCount = Layout.TraceRowCount;
-  mHwStatusTitleRow = Layout.HwStatusTitleRow;
-  mHwStatusFirstRow = Layout.HwStatusFirstRow;
-  mSysInfoTitleRow = Layout.SysInfoTitleRow;
-  mSysInfoFirstRow = Layout.SysInfoFirstRow;
-  mMetricsTitleRow = Layout.MetricsTitleRow;
-  mMetricsFirstRow = Layout.MetricsFirstRow;
-  mModeTitleRow = Layout.ModeTitleRow;
-  mModeFirstRow = Layout.ModeFirstRow;
-  mQuickInfoTitleRow = Layout.QuickInfoTitleRow;
-  mQuickInfoFirstRow = Layout.QuickInfoFirstRow;
-  mTotalStages = (PostStageCount > 255) ? 255 : (UINT8)PostStageCount;
-  if (mTotalStages == 0) mTotalStages = 1;
-  UiRendererSetSize (mScreenCols, mScreenRows);
+  switch (Group) {
+    case UiGroupCpu:
+    case UiGroupMemory:
+    case UiGroupStorage:
+    case UiGroupGraphics:
+    case UiGroupBootDevices:
+      return 1;
+    case UiGroupMotherboard:
+      return 2;
+    case UiGroupPeripherals:
+      return 4;
+    case UiGroupSecurity:
+    default:
+      return 0;
+  }
 }
 
-
-/* ===========================================================================
- *  SECTION RENDERERS
- * =========================================================================== */
-
 STATIC
-VOID
-PostDisplayDrawHeader (
-  VOID
+WS_POST_RESULT
+PostDisplayCombineGroupResult (
+  IN WS_POST_RESULT Current,
+  IN WS_POST_RESULT New
   )
 {
-  CHAR16 ModeStr[16];
+  if (New == PostResultError || Current == PostResultError) {
+    return PostResultError;
+  }
+  if (New == PostResultWarning || Current == PostResultWarning) {
+    return PostResultWarning;
+  }
 
-  PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
+  // An optional device being absent does not negate a working peer device.
+  if (New == PostResultPass || Current == PostResultPass) {
+    return PostResultPass;
+  }
+  if (New == PostResultUnavailable || Current == PostResultUnavailable) {
+    return PostResultUnavailable;
+  }
+  if (New == PostResultSkipped || Current == PostResultSkipped) {
+    return PostResultSkipped;
+  }
+  return PostResultNotPerformed;
+}
 
-  UiRenderClearRow (0);
-  UiRenderClearRow (1);
+STATIC
+WS_POST_RESULT
+PostDisplayGetGroupResult (
+  IN WS_UI_POST_GROUP Group,
+  IN BOOLEAN          FromLiveState,
+  IN CONST WS_POST_MANAGER_CONTEXT *Context OPTIONAL
+  )
+{
+  UINTN          Index;
+  UINTN          Found;
+  UINTN          Expected;
+  WS_POST_STAGE  Stage;
+  WS_POST_RESULT Result;
+  WS_POST_RESULT StageResult;
 
-  if (mScreenCols >= 60) {
-    UiRenderSetCursor (0, 0);
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L" w ");
-    UiRenderColor (WS_COLOR_BRIGHT);
-    Print (L"WS.firmware");
-    UiRenderResetColor ();
+  Expected = PostDisplayGroupStageCount (Group);
+  if (Expected == 0) {
+    return PostResultUnavailable;
+  }
 
-    UiRenderSetCursor (20, 0);
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L"WS.FIRMWARE POST ENVIRONMENT");
-    UiRenderResetColor ();
-
-    if (mScreenCols >= 50) {
-      UiRenderSetCursor (mScreenCols - 10, 0);
-      UiRenderColor (WS_COLOR_BADGE);
-      Print (L"0x%02X", mCurrentPostCode);
-      UiRenderResetColor ();
+  Found  = 0;
+  Result = PostResultNotPerformed;
+  for (Index = 0; Index < PostStageCount; Index++) {
+    Stage = (WS_POST_STAGE)Index;
+    if (PostDisplayGetGroup (Stage) != (INT32)Group) {
+      continue;
     }
 
-    UiRenderSetCursor (0, 1);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"BOOT MODE: ");
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L"%s", ModeStr);
-    UiRenderResetColor ();
-
-    if (mScreenCols >= 80) {
-      UiRenderColor (WS_COLOR_DIM);
-      Print (L"   |   BUILD: %d.%d.%d   |   PLATFORM: %s",
-        WS_POST_MANAGER_VERSION_MAJOR,
-        WS_POST_MANAGER_VERSION_MINOR,
-        0,
-        PostPlatformGetName ());
-      UiRenderResetColor ();
-
-      {
-        CHAR16 ElapsedStr[16];
-        PostDisplayFormatElapsed (PostGetTimeUs (), ElapsedStr, sizeof (ElapsedStr));
-        UiRenderSetCursor (mScreenCols - 12, 1);
-        UiRenderColor (WS_COLOR_CYAN);
-        Print (L"%s", ElapsedStr);
-        UiRenderResetColor ();
+    if (FromLiveState) {
+      if (!mStageKnown[Index]) {
+        continue;
       }
+      StageResult = mStageResults[Index];
     } else {
-      UiRenderColor (WS_COLOR_DIM);
-      Print (L" | %d.%d.%d | %s",
-        WS_POST_MANAGER_VERSION_MAJOR,
-        WS_POST_MANAGER_VERSION_MINOR,
-        0,
-        PostPlatformGetName ());
-      UiRenderResetColor ();
-    }
-  } else if (mScreenCols >= 32) {
-    UiRenderSetCursor (0, 0);
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L"WS.firmware");
-    UiRenderResetColor ();
-    UiRenderSetCursor (mScreenCols - 10, 0);
-    UiRenderColor (WS_COLOR_BADGE);
-    Print (L"0x%02X", mCurrentPostCode);
-    UiRenderResetColor ();
+      UINTN RecordIndex;
+      BOOLEAN RecordFound;
 
-    UiRenderSetCursor (0, 1);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"POST %s | %d.%d.%d",
-      ModeStr,
-      WS_POST_MANAGER_VERSION_MAJOR,
-      WS_POST_MANAGER_VERSION_MINOR,
-      0);
-    UiRenderResetColor ();
-  } else {
-    UiRenderSetCursor (0, 0);
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L"POST");
-    UiRenderResetColor ();
-    if (mScreenCols >= 10) {
-      UiRenderSetCursor (5, 0);
-      Print (L"%02X", mCurrentPostCode);
-    }
-
-    UiRenderSetCursor (0, 1);
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L"%s", ModeStr);
-    UiRenderResetColor ();
-  }
-
-  UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
-}
-STATIC
-VOID
-PostDisplayDrawVerticalDividers (
-  VOID
-  )
-{
-  INT32 Row;
-  for (Row = mContentStartRow; Row <= mContentEndRow; Row++) {
-    PostDisplayDrawVLine (Row);
-  }
-}
-
-STATIC
-VOID
-PostDisplayDrawSequenceFrame (
-  VOID
-  )
-{
-  UiRenderDrawBoxTitle (mSeqTableTitleRow, 0, mLeftColEnd, L"POST SEQUENCE");
-
-  if (mSeqTableHeaderRow < mCurrentOpTitleRow) {
-    UiRenderClearRowRegion (mSeqTableHeaderRow, 1, mLeftColEnd);
-    UiRenderSetCursor (1, mSeqTableHeaderRow);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L" #  STAGE               POST    TIME       STATUS");
-    UiRenderResetColor ();
-  }
-}
-
-STATIC
-VOID
-PostDisplayDrawSequenceRow (
-  IN INT32   Row,
-  IN UINT8   Index,
-  IN UINT8   PostCode,
-  IN CONST CHAR16 *Name,
-  IN UINT64  DurationUs,
-  IN WS_POST_RESULT Result,
-  IN BOOLEAN IsRunning
-  )
-{
-  CHAR16 DurationStr[16];
-  INT32 Col;
-
-  if (Row < 0 || Row >= mScreenRows || mLeftColEnd < 2) {
-    return;
-  }
-
-  UiRenderClearRowRegion (Row, 1, mLeftColEnd);
-
-  //
-  // Compact terminals cannot accommodate the full table columns. Render a
-  // bounded single-line representation rather than relying on off-screen
-  // cursor writes.
-  //
-  if (mLeftColEnd < 59) {
-    INT32 MaxName;
-    INT32 NameLen;
-    INT32 I;
-
-    MaxName = mLeftColEnd - 13;
-    if (MaxName < 1) {
-      MaxName = 1;
-    }
-
-    UiRenderSetCursor (1, Row);
-    UiRenderColor (IsRunning ? WS_COLOR_BADGE : WS_COLOR_DIM);
-    Print (L"%02u ", (UINT32)Index + 1);
-    UiRenderResetColor ();
-
-    UiRenderColor (IsRunning ? WS_COLOR_BADGE : WS_COLOR_CYAN);
-    NameLen = UiRenderStrLen (Name);
-    for (I = 0; I < NameLen && I < MaxName; I++) {
-      Print (L"%c", Name[I]);
-    }
-    UiRenderResetColor ();
-    Print (L" ");
-
-    if (IsRunning) {
-      UiRenderColor (WS_COLOR_BADGE);
-      Print (L"[RUN]");
-    } else {
-      UiRenderColor (PostDisplayResultColor (Result));
-      Print (L"%s", PostDisplayResultBracket (Result));
-    }
-    UiRenderResetColor ();
-    return;
-  }
-  Col = 1;
-
-  //
-  // The running stage gets a full-width accent fill painted with the
-  // HEADER attribute so no black-background text punches holes in it.
-  //
-  if (IsRunning) {
-    UiRenderSetCursor (Col, Row);
-    UiRenderColor (WS_COLOR_HEADER);
-    {
-      INT32 C;
-      for (C = 0; C < mLeftColEnd - 1; C++) {
-        Print (L" ");
+      RecordFound = FALSE;
+      StageResult = PostResultNotPerformed;
+      if (Context != NULL) {
+        for (RecordIndex = 0; RecordIndex < Context->StageCount; RecordIndex++) {
+          if (Context->Stages[RecordIndex].Stage == Stage) {
+            StageResult = Context->Stages[RecordIndex].Result;
+            RecordFound = TRUE;
+            break;
+          }
+        }
+      }
+      if (!RecordFound) {
+        continue;
       }
     }
-    UiRenderSetCursor (Col, Row);
-    Print (L">%02X ", Index + 1);
-  } else {
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L" %02X ", Index + 1);
+
+    Result = (Found == 0)
+               ? StageResult
+               : PostDisplayCombineGroupResult (Result, StageResult);
+    Found++;
   }
 
-  UiRenderSetCursor (6, Row);
-  if (IsRunning) {
-    UiRenderColor (WS_COLOR_HEADER);
-  } else {
-    UiRenderColor (WS_COLOR_CYAN);
+  if (Found == 0) {
+    return PostResultNotPerformed;
   }
-  {
-    INT32 NameLen;
-    INT32 Pad;
-    NameLen = UiRenderStrLen (Name);
-    Print (L"%s", Name);
-    Pad = 20 - NameLen;
-    while (Pad > 0) {
-      Print (L" ");
-      Pad--;
-    }
+  if (Found < Expected && Result != PostResultError && Result != PostResultWarning) {
+    return PostResultNotPerformed;
   }
-
-  UiRenderSetCursor (27, Row);
-  if (IsRunning) {
-    UiRenderColor (WS_COLOR_HEADER);
-  } else {
-    UiRenderColor (WS_COLOR_DIM);
-  }
-  Print (L"  0x%02X  ", PostCode);
-
-  UiRenderSetCursor (37, Row);
-  if (DurationUs > 0) {
-    PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
-    if (IsRunning) {
-      UiRenderColor (WS_COLOR_HEADER);
-    } else {
-      UiRenderColor (WS_COLOR_DIM);
-    }
-    Print (L"%-10s", DurationStr);
-  } else {
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"  --:--   ");
-  }
-
-  UiRenderSetCursor (48, Row);
-  if (IsRunning) {
-    UiRenderColor (WS_COLOR_HEADER);
-    Print (L"[ RUNNING ]");
-  } else {
-    UiRenderColor (PostDisplayResultColor (Result));
-    Print (L"%s", PostDisplayResultBracket (Result));
-  }
-
-  UiRenderResetColor ();
+  return Result;
 }
 
 STATIC
 VOID
-PostDisplayDrawCurrentOpFrame (
+PostDisplayDrawStageRow (
+  IN INT32          Row,
+  IN WS_UI_POST_GROUP Group,
+  IN WS_POST_RESULT Result
+  )
+{
+  CONST CHAR16 *Status;
+  INT32        LabelColumn;
+  INT32        StatusColumn;
+  INT32        DotStart;
+  INT32        DotCount;
+
+  if (Row < 0 || Row >= mScreenRows ||
+      (INT32)Group < 0 || Group >= WS_UI_POST_GROUP_COUNT) {
+    return;
+  }
+
+  PostDisplayFillRow (Row, mFrameLeft + 1, mFrameRight - 1, WS_COLOR_NORMAL);
+  LabelColumn  = mFrameLeft + 2;
+  StatusColumn = mFrameRight - 7;
+  if (StatusColumn < LabelColumn + 20) {
+    StatusColumn = mScreenCols - 8;
+  }
+
+  PostDisplayWriteAt (Row, LabelColumn, mGroupNames[Group], WS_COLOR_NORMAL);
+  DotStart = LabelColumn + UiRenderStrLen (mGroupNames[Group]) + 1;
+  DotCount = StatusColumn - DotStart - 2;
+  if (DotCount > 0 && UiRenderSetCursor (DotStart, Row)) {
+    UiRenderColor (WS_COLOR_DIM);
+    UiRenderRepeatChar (L'.', DotCount);
+    UiRenderResetColor ();
+  }
+
+  switch (Result) {
+    case PostResultPass:
+      Status = L"OK";
+      break;
+    case PostResultWarning:
+      Status = L"WARN";
+      break;
+    case PostResultError:
+      Status = L"FAIL";
+      break;
+    case PostResultSkipped:
+      Status = L"SKIP";
+      break;
+    case PostResultUnavailable:
+      Status = L"N/A";
+      break;
+    default:
+      Status = L"...";
+      break;
+  }
+  PostDisplayWriteAt (Row, StatusColumn, Status, PostDisplayResultColor (Result));
+}
+
+STATIC
+VOID
+PostDisplayDrawLiveStatus (
+  IN INT32   StatusRow,
+  IN BOOLEAN UpdateProgress
+  )
+{
+  STATIC CONST CHAR16 ActivityFrames[] = L"|/-\\";
+  UINTN Completed;
+  UINTN Index;
+  UINT8 Percent;
+  INT32 ProgressColumn;
+  INT32 ProgressWidth;
+  CHAR16 Line[WS_UI_MAX_TEXT];
+
+  if (mCurrentStage >= 0 && mCurrentStage < PostStageCount) {
+    PostDisplayFillRow (
+      StatusRow + 1,
+      mFrameLeft + 1,
+      mFrameRight - 1,
+      WS_COLOR_NORMAL
+      );
+    if (mStageCompleted[mCurrentStage]) {
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"%s  %s",
+        PostDisplayResultLabel (mStageResults[mCurrentStage]),
+        PostGetStageName ((WS_POST_STAGE)mCurrentStage)
+        );
+      PostDisplayWriteAt (
+        StatusRow + 1,
+        mFrameLeft + 2,
+        Line,
+        PostDisplayResultColor (mStageResults[mCurrentStage])
+        );
+    } else {
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"CHECK %c %s",
+        ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+        PostGetStageName ((WS_POST_STAGE)mCurrentStage)
+        );
+      PostDisplayWriteAt (
+        StatusRow + 1,
+        mFrameLeft + 2,
+        Line,
+        WS_COLOR_ACCENT
+        );
+    }
+  }
+
+  PostDisplayFillRow (
+    StatusRow + 2,
+    mFrameLeft + 1,
+    mFrameRight - 1,
+    WS_COLOR_NORMAL
+    );
+  if (mCurrentDetailLabel[0] != L'\0' || mCurrentDetailValue[0] != L'\0') {
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"%-18s %s",
+      mCurrentDetailLabel,
+      mCurrentDetailValue
+      );
+    PostDisplayWriteAt (StatusRow + 2, mFrameLeft + 2, Line, WS_COLOR_NORMAL);
+  } else {
+    PostDisplayWriteAt (
+      StatusRow + 2,
+      mFrameLeft + 2,
+      L"Waiting for hardware check result",
+      WS_COLOR_MUTED
+      );
+  }
+
+  if (UpdateProgress) {
+    Completed = 0;
+    for (Index = 0; Index < PostStageCount; Index++) {
+      if (mStageCompleted[Index]) {
+        Completed++;
+      }
+    }
+    Percent = (UINT8)((Completed * 100) / PostStageCount);
+    ProgressColumn = mFrameLeft + 2;
+    ProgressWidth = mFrameRight - ProgressColumn - 1;
+    if (ProgressWidth >= 8 && StatusRow + 3 < mFrameBottom) {
+      PostDisplayFillRow (
+        StatusRow + 3,
+        mFrameLeft + 1,
+        mFrameRight - 1,
+        WS_COLOR_NORMAL
+        );
+      UiRenderSetCursor (ProgressColumn, StatusRow + 3);
+      UiRenderColor (WS_COLOR_NORMAL);
+      UiRenderPrintf (L"STAGES %02u/%02u ", Completed, PostStageCount);
+      ProgressColumn = mFrameLeft + 16;
+      ProgressWidth = mFrameRight - ProgressColumn - 1;
+      UiRenderDrawProgressBar (StatusRow + 3, ProgressColumn, ProgressWidth, Percent);
+      UiRenderResetColor ();
+    }
+  }
+}
+
+STATIC
+VOID
+PostDisplayRefreshLive (
   VOID
   )
 {
-  UiRenderDrawBoxTitle (mCurrentOpTitleRow, 0, mLeftColEnd, L"CURRENT OPERATION");
+  INT32 Group;
+  INT32 Row;
 
-  if (mLeftColEnd >= 16) {
-    UiRenderSetCursor (mLeftColEnd - 14, mCurrentOpTitleRow);
-    if (mPostDisplayCurrentStageRow >= 0) {
-      UiRenderColor (WS_COLOR_BADGE);
-      Print (L" RUNNING ");
-    } else {
-      UiRenderColor (WS_COLOR_DIM);
-      Print (L"  READY  ");
-    }
-    UiRenderResetColor ();
+  if (!mPostLive) {
+    return;
   }
+  if (mDashboardMode) {
+    PostDisplayRefreshDashboard ();
+    return;
+  }
+
+  if (mCurrentStage >= 0 && mCurrentStage < PostStageCount) {
+    Group = PostDisplayGetGroup ((WS_POST_STAGE)mCurrentStage);
+    if (Group >= 0 && Group < WS_UI_POST_GROUP_COUNT) {
+      Row = mStageFirstRow + Group;
+      PostDisplayDrawStageRow (
+        Row,
+        (WS_UI_POST_GROUP)Group,
+        PostDisplayGetGroupResult ((WS_UI_POST_GROUP)Group, TRUE, NULL)
+        );
+    }
+  }
+
+  PostDisplayDrawLiveStatus (mFrameTop + 12, TRUE);
 }
 
 STATIC
 VOID
-PostDisplayDrawCurrentOpContent (
-  IN UINT8        PostCode,
-  IN CONST CHAR16 *Name,
-  IN UINT8        StageNum
+PostDisplayDrawPostPage (
+  IN BOOLEAN                     Final,
+  IN CONST WS_POST_MANAGER_CONTEXT *Context OPTIONAL
   )
 {
-  INT32 Row;
-  INT32 RightBadgeCol;
+  UINTN          Group;
+  INT32          Row;
+  INT32          StatusRow;
+  WS_POST_RESULT Result;
+  CHAR16         Header[WS_UI_MAX_TEXT];
+  CHAR16         Version[16];
 
-  RightBadgeCol = mLeftColEnd - 14;
-
-  Row = mCurrentOpStartRow;
-  UiRenderClearRowRegion (Row, 1, mLeftColEnd);
-  UiRenderSetCursor (1, Row);
-  UiRenderColor (WS_COLOR_BRIGHT);
-  Print (L"%s", Name != NULL ? Name : L"Unknown");
+  PostDisplayInitPage ();
+  mPostLive = !Final;
   UiRenderResetColor ();
+  (VOID)UiRenderClearScreen ();
 
-  UiRenderSetCursor (RightBadgeCol, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"+----------+");
-  UiRenderSetCursor (RightBadgeCol, Row + 1);
-  Print (L"| POST CODE|");
-  UiRenderSetCursor (RightBadgeCol, Row + 2);
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L"|  0x%02X    |", PostCode);
-  UiRenderResetColor ();
-  UiRenderSetCursor (RightBadgeCol, Row + 3);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"+----------+");
+  if (mDashboardMode) {
+    PostDisplayDrawDashboard (Final, Context);
+    return;
+  }
 
-  {
-    INT32 PRow;
-    PRow = mCurrentOpEndRow;
-    if (PRow < mTraceTitleRow - 1) {
-      UiRenderClearRowRegion (PRow, 1, mLeftColEnd);
-      {
-        UINT8 Percent;
-        Percent = (StageNum * 100) / mTotalStages;
-        UiRenderDrawProgressBar (PRow, 2, RightBadgeCol - 3, Percent);
+  if (mScreenCols < 54 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 0, L"NA.FIRMWARE POST", WS_COLOR_BRIGHT);
+    for (Group = 0; Group < WS_UI_POST_GROUP_COUNT; Group++) {
+      Result = PostDisplayGetGroupResult (
+                 (WS_UI_POST_GROUP)Group,
+                 !Final,
+                 Context
+                 );
+      PostDisplayWriteAt (
+        (INT32)Group + 2,
+        1,
+        mGroupNames[Group],
+        WS_COLOR_NORMAL
+        );
+      PostDisplayWriteAt (
+        (INT32)Group + 2,
+        20,
+        (Result == PostResultPass) ? L"OK" :
+        (Result == PostResultUnavailable) ? L"N/A" :
+        (Result == PostResultError) ? L"FAIL" : L"...",
+        PostDisplayResultColor (Result)
+        );
+    }
+    return;
+  }
+
+  mFrameTop      = 4;
+  mFrameBottom   = 20;
+  mFrameLeft     = 1;
+  mFrameRight    = mScreenCols - 2;
+  mStageFirstRow = mFrameTop + 3;
+
+  PostDisplayWriteAt (1, 2, L"POST", WS_COLOR_BRIGHT);
+  PostDisplayDrawFrame (
+    mFrameLeft,
+    mFrameTop,
+    mFrameRight,
+    mFrameBottom,
+    WS_COLOR_DIM
+    );
+
+  PostDisplayWriteAt (
+    mFrameTop + 1,
+    mFrameLeft + 2,
+    L"NORTH ASSEMBLY",
+    WS_COLOR_BRIGHT
+    );
+  PostDisplayGetVersion (Version, sizeof (Version));
+  UnicodeSPrint (
+    Header,
+    sizeof (Header),
+    L"NA.FIRMWARE POST v%s",
+    Version
+    );
+  PostDisplayWriteRight (
+    mFrameTop + 1,
+    mFrameRight - 1,
+    Header,
+    WS_COLOR_BRIGHT
+    );
+
+  PostDisplayDrawRule (mFrameTop + 2);
+
+  for (Group = 0; Group < WS_UI_POST_GROUP_COUNT; Group++) {
+    Row = mStageFirstRow + (INT32)Group;
+    Result = PostDisplayGetGroupResult (
+               (WS_UI_POST_GROUP)Group,
+               !Final,
+               Context
+               );
+    PostDisplayDrawStageRow (Row, (WS_UI_POST_GROUP)Group, Result);
+  }
+
+  StatusRow = mFrameTop + 12;
+  PostDisplayDrawRule (StatusRow);
+  if (Final) {
+    PostDisplayWriteAt (
+      StatusRow + 1,
+      mFrameLeft + 2,
+      L"POST COMPLETE",
+      (Context != NULL) ? PostDisplayResultColor (Context->OverallResult) : WS_COLOR_BRIGHT
+      );
+    PostDisplayWriteAt (
+      StatusRow + 2,
+      mFrameLeft + 2,
+      L"Press any key to continue...",
+      WS_COLOR_NORMAL
+      );
+  } else {
+    PostDisplayDrawLiveStatus (StatusRow, TRUE);
+  }
+}
+
+typedef struct {
+  EFI_STATUS Status;
+  UINTN      DescriptorCount;
+  UINTN      ShownCount;
+  UINT8     Types[96];
+  UINT64     Pages[96];
+  EFI_PHYSICAL_ADDRESS Starts[96];
+  UINT64     Attributes[96];
+  UINT64     ConventionalPages;
+} WS_UI_MEMORY_SNAPSHOT;
+STATIC WS_UI_MEMORY_SNAPSHOT mDashboardMemorySnapshot;
+
+STATIC
+EFI_STATUS
+PostDisplayGetMemorySnapshot (
+  OUT WS_UI_MEMORY_SNAPSHOT *Snapshot
+  )
+{
+  EFI_STATUS            Status;
+  EFI_MEMORY_DESCRIPTOR *Map;
+  UINTN                 MapSize;
+  UINTN                 MapCapacity;
+  UINTN                 MapKey;
+  UINTN                 DescriptorSize;
+  UINT32                DescriptorVersion;
+  UINTN                 Attempt;
+  UINTN                 Index;
+  BOOLEAN               MapReady;
+
+  if (Snapshot == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  if (gBS == NULL || gBS->GetMemoryMap == NULL ||
+      gBS->AllocatePool == NULL || gBS->FreePool == NULL) {
+    ZeroMem (Snapshot, sizeof (*Snapshot));
+    Snapshot->Status = EFI_UNSUPPORTED;
+    return EFI_UNSUPPORTED;
+  }
+
+  ZeroMem (Snapshot, sizeof (*Snapshot));
+  Map          = NULL;
+  MapCapacity  = 0;
+  MapSize      = 0;
+  DescriptorSize = 0;
+  DescriptorVersion = 0;
+  Status       = EFI_BUFFER_TOO_SMALL;
+  MapReady     = FALSE;
+
+  for (Attempt = 0; Attempt < 3; Attempt++) {
+    MapSize = MapCapacity;
+    Status = gBS->GetMemoryMap (
+                    &MapSize,
+                    Map,
+                    &MapKey,
+                    &DescriptorSize,
+                    &DescriptorVersion
+                    );
+    if (Status != EFI_BUFFER_TOO_SMALL) {
+      MapReady = !EFI_ERROR (Status);
+      break;
+    }
+
+    if (DescriptorSize == 0 ||
+        DescriptorSize > (MAX_UINTN - MapSize) / 2) {
+      Status = EFI_OUT_OF_RESOURCES;
+      break;
+    }
+
+    if (Map != NULL) {
+      gBS->FreePool (Map);
+      Map = NULL;
+    }
+
+    MapCapacity = MapSize + (2 * DescriptorSize);
+    Status = gBS->AllocatePool (
+                    EfiBootServicesData,
+                    MapCapacity,
+                    (VOID **)&Map
+                    );
+    if (EFI_ERROR (Status)) {
+      break;
+    }
+  }
+
+  if (!MapReady && !EFI_ERROR (Status)) {
+    Status = EFI_BUFFER_TOO_SMALL;
+  }
+  if (!EFI_ERROR (Status) &&
+      (Map == NULL || MapSize == 0 ||
+       DescriptorVersion != EFI_MEMORY_DESCRIPTOR_VERSION ||
+       DescriptorSize < sizeof (EFI_MEMORY_DESCRIPTOR) ||
+       (MapSize % DescriptorSize) != 0)) {
+    Status = EFI_COMPROMISED_DATA;
+  }
+
+  if (!EFI_ERROR (Status)) {
+    for (Index = 0; Index < MapSize / DescriptorSize; Index++) {
+      EFI_MEMORY_DESCRIPTOR *Descriptor;
+
+      Descriptor = (EFI_MEMORY_DESCRIPTOR *)
+                   ((UINT8 *)Map + (Index * DescriptorSize));
+      if ((Descriptor->PhysicalStart & (EFI_PAGE_SIZE - 1)) != 0 ||
+          Descriptor->NumberOfPages >
+            (MAX_UINT64 - Descriptor->PhysicalStart) / EFI_PAGE_SIZE) {
+        Status = EFI_COMPROMISED_DATA;
+        break;
+      }
+
+      Snapshot->DescriptorCount++;
+      if (Snapshot->ShownCount < ARRAY_SIZE (Snapshot->Types)) {
+        Snapshot->Types[Snapshot->ShownCount] = (UINT8)Descriptor->Type;
+        Snapshot->Pages[Snapshot->ShownCount] = Descriptor->NumberOfPages;
+        Snapshot->Starts[Snapshot->ShownCount] = Descriptor->PhysicalStart;
+        Snapshot->Attributes[Snapshot->ShownCount] = Descriptor->Attribute;
+        Snapshot->ShownCount++;
+      }
+
+      if (Descriptor->Type == EfiConventionalMemory) {
+        if (Descriptor->NumberOfPages >
+            MAX_UINT64 - Snapshot->ConventionalPages) {
+          Status = EFI_COMPROMISED_DATA;
+          break;
+        }
+        Snapshot->ConventionalPages += Descriptor->NumberOfPages;
       }
     }
   }
 
-  UiRenderResetColor ();
+  if (Map != NULL) {
+    gBS->FreePool (Map);
+  }
+  Snapshot->Status = Status;
+  return Status;
 }
 
 STATIC
-VOID
-PostDisplayDrawCurrentOpDetails (
-  IN CONST CHAR16 *Label,
-  IN CONST CHAR16 *Value
+EFI_STATUS
+PostDisplayGetProtocolCount (
+  IN  EFI_GUID *ProtocolGuid,
+  OUT UINTN    *Count
   )
 {
-  INT32 RightBadgeCol;
+  EFI_STATUS Status;
+  EFI_HANDLE *Handles;
 
-  RightBadgeCol = mLeftColEnd - 14;
-
-  if (mDetailWriteRow < 0 || mDetailWriteRow >= mCurrentOpEndRow) {
-    return;
+  if (ProtocolGuid == NULL || Count == NULL) {
+    return EFI_INVALID_PARAMETER;
   }
 
-  UiRenderClearRowRegion (mDetailWriteRow, 1, RightBadgeCol - 1);
-  UiRenderSetCursor (1, mDetailWriteRow);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"%s: ", Label);
-  UiRenderResetColor ();
-  Print (L"%s", Value != NULL ? Value : L"-");
-  UiRenderResetColor ();
-
-  mDetailWriteRow++;
-}
-
-STATIC
-VOID
-PostDisplayDrawTraceFrame (
-  VOID
-  )
-{
-  UiRenderDrawBoxTitle (mTraceTitleRow, 0, mLeftColEnd, L"SYSTEM TRACE");
-}
-
-STATIC
-VOID
-PostDisplayNoiseRender (
-  VOID
-  )
-{
-  UINT8 LinesToShow;
-  UINT8 I;
-  UINT8 BufIdx;
-  INT32 Row;
-  CHAR16 TimeStr[16];
-
-  if (!mPostDisplayLive || mNoiseBuffer.Count == 0) {
-    return;
+  if (gBS == NULL || gBS->LocateHandleBuffer == NULL ||
+      gBS->FreePool == NULL) {
+    *Count = 0;
+    return EFI_UNSUPPORTED;
   }
 
-  switch (mPostDisplayMode) {
-    case PostModeQuick:      LinesToShow = 0; break;
-    case PostModeNormal:     LinesToShow = 4; break;
-    case PostModeExtended:   LinesToShow = 6; break;
-    case PostModeDiagnostic: LinesToShow = WS_NOISE_MAX_LINES; break;
-    default:                 LinesToShow = 4; break;
+  *Count = 0;
+  Handles = NULL;
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  ProtocolGuid,
+                  NULL,
+                  Count,
+                  &Handles
+                  );
+  if (Status == EFI_NOT_FOUND) {
+    return EFI_SUCCESS;
   }
-
-  if ((INT32)LinesToShow > mTraceRowCount) {
-    LinesToShow = (UINT8)mTraceRowCount;
-  }
-  if (LinesToShow > mNoiseBuffer.Count) {
-    LinesToShow = mNoiseBuffer.Count;
-  }
-
-  BufIdx = (mNoiseBuffer.Index + WS_NOISE_MAX_LINES - LinesToShow) %
-           WS_NOISE_MAX_LINES;
-
-  Row = mTraceFirstRow + mTraceRowCount - LinesToShow;
-
-  for (I = 0; I < LinesToShow; I++) {
-    if (BufIdx >= WS_NOISE_MAX_LINES) {
-      BufIdx = 0;
+  if (EFI_ERROR (Status)) {
+    if (Handles != NULL) {
+      gBS->FreePool (Handles);
     }
-    UiRenderClearRowRegion (Row, 1, mLeftColEnd);
-    UiRenderSetCursor (1, Row);
-    PostDisplayFormatElapsed (mNoiseBuffer.Timestamps[BufIdx], TimeStr, sizeof (TimeStr));
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"[%s]  ", TimeStr);
-    UiRenderResetColor ();
-    Print (L"%s", mNoiseBuffer.Lines[BufIdx]);
-    Row++;
-    BufIdx++;
+    return Status;
   }
-
-  UiRenderResetColor ();
+  if (Handles == NULL && *Count != 0) {
+    *Count = 0;
+    return EFI_COMPROMISED_DATA;
+  }
+  if (Handles != NULL) {
+    gBS->FreePool (Handles);
+  }
+  return EFI_SUCCESS;
 }
 
-/* Right column panel renderers */
+STATIC
+CHAR16
+PostDisplayGetMemoryTypeCode (
+  IN UINT8 Type
+  )
+{
+  switch (Type) {
+    case EfiConventionalMemory:
+      return L'C';
+    case EfiBootServicesCode:
+    case EfiBootServicesData:
+      return L'B';
+    case EfiLoaderCode:
+    case EfiLoaderData:
+      return L'L';
+    case EfiRuntimeServicesCode:
+    case EfiRuntimeServicesData:
+      return L'R';
+    case EfiACPIReclaimMemory:
+    case EfiACPIMemoryNVS:
+      return L'A';
+    default:
+      return L'X';
+  }
+}
 
 STATIC
-BOOLEAN
-PostDisplayGetStageResult (
-  IN WS_POST_MANAGER_CONTEXT *Context,
-  IN WS_POST_STAGE            Stage,
-  OUT WS_POST_RESULT          *Result
+UINTN
+PostDisplayGetMemoryTypeColor (
+  IN UINT8 Type
+  )
+{
+  switch (Type) {
+    case EfiConventionalMemory:
+      return WS_COLOR_PASS;
+    case EfiBootServicesCode:
+    case EfiBootServicesData:
+    case EfiLoaderCode:
+    case EfiLoaderData:
+      return WS_COLOR_ACCENT;
+    case EfiRuntimeServicesCode:
+    case EfiRuntimeServicesData:
+      return WS_COLOR_WARN;
+    default:
+      return WS_COLOR_MUTED;
+  }
+}
+
+STATIC
+CONST CHAR16 *
+PostDisplayGetMemoryTypeName (
+  IN UINT8 Type
+  )
+{
+  switch (Type) {
+    case EfiReservedMemoryType:       return L"Reserved";
+    case EfiLoaderCode:               return L"Loader code";
+    case EfiLoaderData:               return L"Loader data";
+    case EfiBootServicesCode:         return L"Boot services code";
+    case EfiBootServicesData:         return L"Boot services data";
+    case EfiRuntimeServicesCode:      return L"Runtime code";
+    case EfiRuntimeServicesData:      return L"Runtime data";
+    case EfiConventionalMemory:       return L"Conventional";
+    case EfiUnusableMemory:           return L"Unusable";
+    case EfiACPIReclaimMemory:        return L"ACPI reclaim";
+    case EfiACPIMemoryNVS:            return L"ACPI NVS";
+    case EfiMemoryMappedIO:           return L"MMIO";
+    case EfiMemoryMappedIOPortSpace:  return L"MMIO port space";
+    case EfiPalCode:                  return L"PAL code";
+    default:                          return L"Other / reserved";
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardPanel (
+  IN INT32        Left,
+  IN INT32        Top,
+  IN INT32        Right,
+  IN INT32        Bottom,
+  IN CONST CHAR16 *Title
+  )
+{
+  WS_UI_ICON Icon;
+  INT32      TitleColumn;
+
+  Icon = UiIconCount;
+  if (Title != NULL && (StrCmp (Title, L"UEFI MEMORY MAP") == 0 ||
+      StrCmp (Title, L"UEFI MEMORY DESCRIPTOR DETAILS") == 0)) {
+    Icon = UiIconMemory;
+  } else if (Title != NULL && StrCmp (Title, L"CPU / CPUID") == 0) {
+    Icon = UiIconProcessor;
+  } else if (Title != NULL && StrCmp (Title, L"GRAPHICS / GOP") == 0) {
+    Icon = UiIconGraphics;
+  } else if (Title != NULL && StrCmp (Title, L"UEFI DEVICE PROTOCOLS") == 0) {
+    Icon = UiIconSsd;
+  } else if (Title != NULL && StrCmp (Title, L"POST CHECKLIST") == 0) {
+    Icon = UiIconTests;
+  } else if (Title != NULL && StrnCmp (Title, L"POST EVENT LOG", 14) == 0) {
+    Icon = UiIconTests;
+  } else if (Title != NULL && StrCmp (Title, L"SENSOR SOURCES / AVAILABILITY") == 0) {
+    Icon = UiIconTemperature;
+  } else if (Title != NULL && StrCmp (Title, L"PLATFORM SECURITY STATE (READ-ONLY)") == 0) {
+    Icon = UiIconWarning;
+  }
+
+  PostDisplayDrawFrame (Left, Top, Right, Bottom, WS_COLOR_ACCENT);
+  TitleColumn = Left + 2;
+  if (Icon != UiIconCount) {
+    (VOID)UiRendererDrawIcon (Icon, (UINTN)TitleColumn, (UINTN)Top);
+    TitleColumn += 3;
+  }
+  if (Title != NULL) {
+    PostDisplayWriteAt (Top, TitleColumn, Title, WS_COLOR_ACCENT);
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardMetric (
+  IN UINTN   Slot,
+  IN WS_UI_ICON Icon,
+  IN CONST CHAR16 *Text,
+  IN UINTN   Attribute
+  )
+{
+  INT32 GroupWidth;
+  INT32 Column;
+
+  GroupWidth = (mScreenCols - 4) / 5;
+  Column = 2 + (INT32)Slot * GroupWidth;
+  (VOID)UiRendererDrawIcon (Icon, (UINTN)Column, 2);
+  PostDisplayWriteField (
+    2,
+    Column + 3,
+    GroupWidth - 3,
+    Text,
+    Attribute
+    );
+}
+
+STATIC
+CONST CHAR16 *
+PostDisplayDashboardResultLabel (
+  IN WS_POST_RESULT Result
+  )
+{
+  if (Result == PostResultUnavailable || Result == PostResultSkipped) {
+    return L"PARTIAL";
+  }
+  return PostDisplayResultLabel (Result);
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardHeader (
+  IN BOOLEAN                       Final,
+  IN CONST WS_POST_MANAGER_CONTEXT *Context OPTIONAL
+  )
+{
+  EFI_STATUS Status;
+  UINTN      Index;
+  UINTN      Completed;
+  UINTN      Warnings;
+  UINTN      Errors;
+  UINTN      Unavailable;
+  UINTN      BlockCount;
+  UINTN      UsbCount;
+  UINTN      NetworkCount;
+  UINTN      Width;
+  UINTN      Height;
+  WS_UI_ICON ResultIcon;
+  CHAR16     Line[160];
+  CHAR16     Version[16];
+  CHAR16     Metric[48];
+
+  Completed = 0;
+  Warnings = 0;
+  Errors = 0;
+  Unavailable = 0;
+  for (Index = 0; Index < PostStageCount; Index++) {
+    if (mStageCompleted[Index]) {
+      Completed++;
+    }
+    if (mStageKnown[Index] && mStageResults[Index] == PostResultWarning) {
+      Warnings++;
+    } else if (mStageKnown[Index] && mStageResults[Index] == PostResultError) {
+      Errors++;
+    } else if (mStageKnown[Index] &&
+               (mStageResults[Index] == PostResultUnavailable ||
+                mStageResults[Index] == PostResultSkipped)) {
+      Unavailable++;
+    }
+  }
+
+  PostDisplayFillRow (0, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+  PostDisplayWriteAt (
+    0,
+    2,
+    L"NORTH ASSEMBLY / NA.FIRMWARE :: POST DIAGNOSTIC ENVIRONMENT",
+    WS_COLOR_BRIGHT
+    );
+  PostDisplayGetVersion (Version, sizeof (Version));
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"POST v%s | UEFI READ-ONLY",
+    Version
+    );
+  PostDisplayWriteRight (0, mScreenCols - 2, Line, WS_COLOR_ACCENT);
+
+  PostDisplayFillRow (1, 1, mScreenCols - 2, WS_COLOR_NORMAL);
+  if (Final) {
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"POST COMPLETE  |  %u/%u stages  |  result: %s",
+      Completed,
+      PostStageCount,
+      (Context != NULL)
+        ? PostDisplayDashboardResultLabel (Context->OverallResult)
+        : (mDashboardResultKnown
+             ? PostDisplayDashboardResultLabel (mDashboardOverallResult) : L"N/A")
+      );
+  } else if (mCurrentStage >= 0 && mCurrentStage < PostStageCount) {
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"POST RUNNING  |  %u/%u stages complete  |  CHECK: %s",
+      Completed,
+      PostStageCount,
+      PostGetStageName ((WS_POST_STAGE)mCurrentStage)
+      );
+  } else {
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"POST INITIALIZING  |  %u/%u stages complete",
+      Completed,
+      PostStageCount
+      );
+  }
+  PostDisplayWriteField (
+    1,
+    2,
+    76,
+    Line,
+    Final ? WS_COLOR_PASS : WS_COLOR_NORMAL
+    );
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"PLATFORM: %s | BIOS: %s %s",
+    (mPlatformName[0] != L'\0') ? mPlatformName : L"PC",
+    (mBiosVendor[0] != L'\0') ? mBiosVendor : L"N/A",
+    (mBiosVersion[0] != L'\0') ? mBiosVersion : L""
+    );
+  PostDisplayWriteField (
+    1,
+    81,
+    mScreenCols - 85,
+    Line,
+    (mBiosVendor[0] != L'\0') ? WS_COLOR_NORMAL : WS_COLOR_MUTED
+    );
+
+  PostDisplayFillRow (2, 1, mScreenCols - 2, WS_COLOR_NORMAL);
+  UnicodeSPrint (
+    Metric,
+    sizeof (Metric),
+    (mCpuLogicalCount[0] != L'\0')
+      ? L"CPU: %s logical" : L"CPU: probing",
+    (mCpuLogicalCount[0] != L'\0') ? mCpuLogicalCount : L""
+    );
+  PostDisplayDrawDashboardMetric (0, UiIconProcessor, Metric, WS_COLOR_ACCENT);
+
+  if (!EFI_ERROR (mDashboardMemorySnapshot.Status) &&
+      mDashboardMemorySnapshot.ConventionalPages != 0) {
+    UnicodeSPrint (
+      Metric,
+      sizeof (Metric),
+      L"FREE: %lu MiB",
+      mDashboardMemorySnapshot.ConventionalPages / 256
+      );
+  } else {
+    UnicodeSPrint (Metric, sizeof (Metric), L"RAM: measuring");
+  }
+  PostDisplayDrawDashboardMetric (1, UiIconMemory, Metric, WS_COLOR_NORMAL);
+
+  Status = UiRendererGetGopResolution (&Width, &Height);
+  if (!EFI_ERROR (Status)) {
+    UnicodeSPrint (Metric, sizeof (Metric), L"GOP: %ux%u", Width, Height);
+  } else {
+    UnicodeSPrint (Metric, sizeof (Metric), L"GOP: unavailable");
+  }
+  PostDisplayDrawDashboardMetric (2, UiIconGraphics, Metric, WS_COLOR_NORMAL);
+
+  if (EFI_ERROR (PostDisplayGetProtocolCount (&gEfiBlockIoProtocolGuid, &BlockCount))) {
+    BlockCount = 0;
+    UnicodeSPrint (Metric, sizeof (Metric), L"I/O: query error");
+  } else if (EFI_ERROR (PostDisplayGetProtocolCount (&gEfiUsbIoProtocolGuid, &UsbCount)) ||
+             EFI_ERROR (PostDisplayGetProtocolCount (&gEfiSimpleNetworkProtocolGuid, &NetworkCount))) {
+    UnicodeSPrint (Metric, sizeof (Metric), L"I/O: blk %u", BlockCount);
+  } else {
+    UnicodeSPrint (
+      Metric,
+      sizeof (Metric),
+      L"I/O B%u U%u N%u",
+      BlockCount,
+      UsbCount,
+      NetworkCount
+      );
+  }
+  PostDisplayDrawDashboardMetric (3, UiIconSsd, Metric, WS_COLOR_NORMAL);
+
+  if (Errors != 0 || Warnings != 0) {
+    ResultIcon = (Errors != 0) ? UiIconError : UiIconWarning;
+    UnicodeSPrint (Metric, sizeof (Metric), L"POST W%u E%u", Warnings, Errors);
+  } else {
+    ResultIcon = UiIconTests;
+    if (Unavailable != 0) {
+      UnicodeSPrint (
+        Metric,
+        sizeof (Metric),
+        L"POST %u/%u | N/A %u",
+        Completed,
+        PostStageCount,
+        Unavailable
+        );
+    } else {
+      UnicodeSPrint (Metric, sizeof (Metric), L"POST %u/%u stages", Completed, PostStageCount);
+    }
+  }
+  PostDisplayDrawDashboardMetric (
+    4,
+    ResultIcon,
+    Metric,
+    (Errors != 0) ? WS_COLOR_ERROR :
+    (Warnings != 0) ? WS_COLOR_WARN : WS_COLOR_PASS
+    );
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardMemory (
+  IN CONST WS_UI_MEMORY_SNAPSHOT *Snapshot
+  )
+{
+  UINTN   Index;
+  INT32   Row;
+  INT32   Column;
+  CHAR16  Tile[12];
+  CHAR16  Line[96];
+  UINT64  ConventionalMb;
+  UINT64  RegionBytes;
+  UINTN   Selected;
+
+  PostDisplayDrawDashboardPanel (1, 3, 65, mScreenRows - 3, L"UEFI MEMORY MAP");
+  if (Snapshot == NULL) {
+    PostDisplayWriteField (6, 3, 58, L"Memory snapshot unavailable.", WS_COLOR_ERROR);
+    return;
+  }
+
+  if (EFI_ERROR (Snapshot->Status)) {
+    UnicodeSPrint (Line, sizeof (Line), L"GetMemoryMap: %r", Snapshot->Status);
+    PostDisplayWriteField (6, 3, 58, Line, WS_COLOR_ERROR);
+    PostDisplayWriteField (
+      8,
+      3,
+      58,
+      L"Map data unavailable; no synthetic regions shown.",
+      WS_COLOR_MUTED
+      );
+    return;
+  }
+
+  for (Index = 0; Index < Snapshot->ShownCount && Index < WS_UI_MEMORY_REGION_TILES; Index++) {
+    Row = 6 + (INT32)(Index / 6);
+    Column = 3 + (INT32)(Index % 6) * 10;
+    UnicodeSPrint (
+      Tile,
+      sizeof (Tile),
+      L"[%02u%c%03u]",
+      Index + 1,
+      PostDisplayGetMemoryTypeCode (Snapshot->Types[Index]),
+      (Snapshot->Pages[Index] / 256 > 999)
+        ? 999 : (UINTN)(Snapshot->Pages[Index] / 256)
+      );
+    PostDisplayWriteField (
+      Row,
+      Column,
+      8,
+      Tile,
+      PostDisplayGetMemoryTypeColor (Snapshot->Types[Index])
+      );
+  }
+
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"Rendering %u of %u descriptors",
+    (Snapshot->ShownCount < WS_UI_MEMORY_REGION_TILES)
+      ? Snapshot->ShownCount : WS_UI_MEMORY_REGION_TILES,
+    Snapshot->DescriptorCount
+    );
+  PostDisplayWriteField (18, 3, 58, Line, WS_COLOR_NORMAL);
+  PostDisplayWriteField (
+    19,
+    3,
+    58,
+    L"C=Conventional B=Boot Services L=Loader",
+    WS_COLOR_MUTED
+    );
+  PostDisplayWriteField (
+    20,
+    3,
+    58,
+    L"R=Runtime A=ACPI X=Other/Reserved",
+    WS_COLOR_MUTED
+    );
+  PostDisplayWriteField (
+    21,
+    3,
+    58,
+    L"Tile: descriptor index, type, MiB (999 means 999 MiB or more)",
+    WS_COLOR_MUTED
+    );
+
+  ConventionalMb = Snapshot->ConventionalPages / 256;
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"Conventional available: %lu MiB",
+    ConventionalMb
+    );
+  PostDisplayWriteField (22, 3, 58, Line, WS_COLOR_BRIGHT);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"Conventional pages: %lu",
+    Snapshot->ConventionalPages
+    );
+  PostDisplayWriteField (23, 3, 58, Line, WS_COLOR_NORMAL);
+  if (mMemorySmbios[0] != L'\0') {
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"SMBIOS installed: %s",
+      mMemorySmbios
+      );
+    PostDisplayWriteField (27, 3, 58, Line, WS_COLOR_NORMAL);
+  }
+  if (mMemoryAddressable[0] != L'\0') {
+    UnicodeSPrint (Line, sizeof (Line), L"POST addressable: %s MiB", mMemoryAddressable);
+    PostDisplayWriteField (25, 3, 58, Line, WS_COLOR_NORMAL);
+  }
+  if (mMemoryConventional[0] != L'\0') {
+    UnicodeSPrint (Line, sizeof (Line), L"POST conventional: %s MiB", mMemoryConventional);
+    PostDisplayWriteField (26, 3, 58, Line, WS_COLOR_NORMAL);
+  }
+  PostDisplayWriteField (
+    28,
+    3,
+    58,
+    L"Descriptor view only; not a DRAM",
+    WS_COLOR_MUTED
+    );
+  PostDisplayWriteField (29, 3, 58, L"utilization or pressure sample.", WS_COLOR_MUTED);
+
+  if (Snapshot->ShownCount == 0) {
+    PostDisplayWriteField (31, 3, 58, L"No memory descriptors were returned.", WS_COLOR_WARN);
+    return;
+  }
+
+  Selected = mDashboardSelectedRegion;
+  if (Selected >= Snapshot->ShownCount) {
+    Selected = Snapshot->ShownCount - 1;
+    mDashboardSelectedRegion = Selected;
+  }
+  RegionBytes = Snapshot->Pages[Selected] * EFI_PAGE_SIZE;
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"SELECTED DESCRIPTOR %u / %u",
+    Selected + 1,
+    Snapshot->DescriptorCount
+    );
+  PostDisplayWriteField (31, 3, 58, Line, WS_COLOR_ACCENT);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"TYPE: %s",
+    PostDisplayGetMemoryTypeName (Snapshot->Types[Selected])
+    );
+  PostDisplayWriteField (32, 3, 58, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"BASE: 0x%016lx",
+    Snapshot->Starts[Selected]
+    );
+  PostDisplayWriteField (33, 3, 58, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"PAGES: %lu | SIZE: %lu KiB",
+    Snapshot->Pages[Selected],
+    RegionBytes / 1024
+    );
+  PostDisplayWriteField (34, 3, 58, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"UEFI ATTRIBUTES: 0x%016lx",
+    Snapshot->Attributes[Selected]
+    );
+  PostDisplayWriteField (35, 3, 58, Line, WS_COLOR_NORMAL);
+  PostDisplayWriteField (36, 3, 58, L"F3, then UP/DOWN to inspect descriptors.", WS_COLOR_MUTED);
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardStage (
+  IN UINTN                            StageIndex,
+  IN CONST WS_POST_MANAGER_CONTEXT    *Context OPTIONAL
+  )
+{
+  WS_POST_RESULT Result;
+  UINT64         DurationUs;
+  UINTN          Index;
+  UINTN          ColumnIndex;
+  INT32          Row;
+  INT32          Column;
+  INT32          TextColumn;
+  INT32          ColumnWidth;
+  CHAR16         Line[96];
+
+  if (StageIndex >= PostStageCount) {
+    return;
+  }
+
+  Result = mStageKnown[StageIndex] ? mStageResults[StageIndex] : PostResultNotPerformed;
+  DurationUs = mStageDurations[StageIndex];
+  if (Context != NULL) {
+    for (Index = 0; Index < Context->StageCount && Index < WS_POST_MAX_STAGES; Index++) {
+      if (Context->Stages[Index].Stage == (WS_POST_STAGE)StageIndex) {
+        Result = Context->Stages[Index].Result;
+        DurationUs = Context->Stages[Index].DurationUs;
+        break;
+      }
+    }
+  }
+
+  ColumnWidth = (mScreenCols - 2 - 2 - 69 + 1 - 2) / 2;
+  ColumnIndex = StageIndex % 2;
+  Column = 69 + (INT32)ColumnIndex * (ColumnWidth + 2);
+  Row = 21 + (INT32)(StageIndex / 2);
+  if (Row >= mScreenRows - 13) {
+    return;
+  }
+
+  PostDisplayFillRow (Row, Column, Column + ColumnWidth - 2, WS_COLOR_NORMAL);
+  TextColumn = Column;
+  if (Result == PostResultError || Result == PostResultWarning) {
+    (VOID)UiRendererDrawIcon (
+            (Result == PostResultError) ? UiIconError : UiIconWarning,
+            (UINTN)Column,
+            (UINTN)Row
+            );
+    TextColumn += 3;
+  }
+  if (DurationUs != 0 && DurationUs < 1000) {
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"%-14s %-4s %4lu us",
+      PostGetStageName ((WS_POST_STAGE)StageIndex),
+      PostDisplayResultLabel (Result),
+      DurationUs
+      );
+  } else {
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"%-14s %-4s %4lu ms",
+      PostGetStageName ((WS_POST_STAGE)StageIndex),
+      PostDisplayResultLabel (Result),
+      DurationUs / 1000
+      );
+  }
+  PostDisplayWriteField (
+    Row,
+    TextColumn,
+    ColumnWidth - 2 - (TextColumn - Column),
+    Line,
+    PostDisplayResultColor (Result)
+    );
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardStageTimings (
+  IN CONST WS_POST_MANAGER_CONTEXT *Context OPTIONAL
+  )
+{
+  UINTN  Index;
+  UINTN  RecordIndex;
+  UINTN  LineIndex;
+  UINTN  BarWidth;
+  UINTN  BarLength;
+  INT32  Row;
+  UINT64 DurationUs;
+  UINT64 MaximumDurationUs;
+  CHAR16 Line[192];
+
+  if (mScreenRows < 46) {
+    return;
+  }
+
+  MaximumDurationUs = 0;
+  for (Index = 0; Index < PostStageCount; Index++) {
+    DurationUs = mStageDurations[Index];
+    if (Context != NULL) {
+      for (RecordIndex = 0;
+           RecordIndex < Context->StageCount && RecordIndex < WS_POST_MAX_STAGES;
+           RecordIndex++) {
+        if (Context->Stages[RecordIndex].Stage == (WS_POST_STAGE)Index) {
+          DurationUs = Context->Stages[RecordIndex].DurationUs;
+          break;
+        }
+      }
+    }
+    if (DurationUs > MaximumDurationUs) {
+      MaximumDurationUs = DurationUs;
+    }
+  }
+
+  PostDisplayWriteField (
+    29,
+    69,
+    mScreenCols - 74,
+    L"MEASURED POST STAGE DURATION | BARS RELATIVE TO SLOWEST",
+    WS_COLOR_ACCENT
+    );
+  BarWidth = (UINTN)(mScreenCols - 74 - 31);
+  if (BarWidth > 96) {
+    BarWidth = 96;
+  }
+
+  for (Index = 0; Index < PostStageCount; Index++) {
+    Row = 30 + (INT32)Index;
+    if (Row >= mScreenRows - 3) {
+      break;
+    }
+
+    DurationUs = mStageDurations[Index];
+    if (Context != NULL) {
+      for (RecordIndex = 0;
+           RecordIndex < Context->StageCount && RecordIndex < WS_POST_MAX_STAGES;
+           RecordIndex++) {
+        if (Context->Stages[RecordIndex].Stage == (WS_POST_STAGE)Index) {
+          DurationUs = Context->Stages[RecordIndex].DurationUs;
+          break;
+        }
+      }
+    }
+
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"%-17s %8lu us ",
+      PostGetStageName ((WS_POST_STAGE)Index),
+      DurationUs
+      );
+    LineIndex = (UINTN)UiRenderStrLen (Line);
+    if (MaximumDurationUs == 0 || DurationUs == 0) {
+      BarLength = 0;
+    } else if (DurationUs >= MaximumDurationUs) {
+      BarLength = BarWidth;
+    } else if (MaximumDurationUs <= MAX_UINT64 / BarWidth) {
+      BarLength = (UINTN)((DurationUs * BarWidth) / MaximumDurationUs);
+    } else {
+      BarLength = (UINTN)(DurationUs / (MaximumDurationUs / BarWidth + 1));
+    }
+    if (BarLength > BarWidth) {
+      BarLength = BarWidth;
+    }
+    if (DurationUs != 0 && BarLength == 0 && BarWidth != 0) {
+      BarLength = 1;
+    }
+    if (BarLength > ARRAY_SIZE (Line) - LineIndex - 1) {
+      BarLength = ARRAY_SIZE (Line) - LineIndex - 1;
+    }
+    SetMem16 (&Line[LineIndex], BarLength * sizeof (CHAR16), L'=');
+    Line[LineIndex + BarLength] = L'\0';
+    PostDisplayWriteField (
+      Row,
+      69,
+      mScreenCols - 74,
+      Line,
+      PostDisplayResultColor (
+        mStageKnown[Index] ? mStageResults[Index] : PostResultNotPerformed
+        )
+      );
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardStages (
+  IN CONST WS_POST_MANAGER_CONTEXT *Context OPTIONAL
   )
 {
   UINTN Index;
 
-  if (Result == NULL) {
-    return FALSE;
+  PostDisplayDrawDashboardPanel (
+    67,
+    20,
+    mScreenCols - 2,
+    mScreenRows - 13,
+    L"POST CHECKLIST"
+    );
+  for (Index = 0; Index < PostStageCount; Index++) {
+    PostDisplayDrawDashboardStage (Index, Context);
   }
-
-  if (Context != NULL) {
-    for (Index = 0; Index < Context->StageCount; Index++) {
-      if (Context->Stages[Index].Stage == Stage) {
-        *Result = Context->Stages[Index].Result;
-        return TRUE;
-      }
-    }
-  }
-
-  if ((UINTN)Stage < PostStageCount && mPostDisplayStageKnown[Stage]) {
-    *Result = mPostDisplayStageResults[Stage];
-    return TRUE;
-  }
-
-  return FALSE;
+  PostDisplayDrawDashboardStageTimings (Context);
 }
 
 STATIC
 VOID
-PostDisplayDrawHwStatusFrame (
+PostDisplayDrawDashboardLogs (
   VOID
   )
 {
-  UiRenderDrawBoxTitle (mHwStatusTitleRow, mRightColStart, mScreenCols - 1, L"HARDWARE STATUS");
-}
+  UINTN                   Count;
+  UINTN                   First;
+  UINTN                   Index;
+  UINTN                   Slot;
+  UINT64                  ElapsedUs;
+  UINTN                   Minutes;
+  UINTN                   Seconds;
+  UINTN                   Milliseconds;
+  INT32                   Row;
+  WS_UI_DASHBOARD_EVENT   *Event;
+  CHAR16                  Line[192];
+  CHAR16                  Title[64];
 
-STATIC
-VOID
-PostDisplayDrawHwStatusDots (
-  IN WS_POST_MANAGER_CONTEXT *Context
-  )
-{
-  CONST CHAR16 *Names[] = { L"SYS", L"CPU", L"MEM", L"PCI", L"IO", L"STORAGE", L"NET" };
-  WS_POST_STAGE StageIds[] = {
-    PostStageEntry, PostStageCpu, PostStageMemory, PostStagePci,
-    PostStageInput, PostStageStorage, PostStageNetwork
-  };
-  INT32 I;
-  INT32 Row;
-  INT32 DotCol;
-
-  DotCol = mRightColStart + 14;
-
-  for (I = 0; I < 7; I++) {
-    WS_POST_RESULT StageResult;
-    BOOLEAN Found;
-
-    Row = mHwStatusFirstRow + I;
-    if (Row >= mSysInfoTitleRow) {
-      break;
-    }
-
-    UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-    UiRenderSetCursor (mRightColStart + 1, Row);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"[*] ");
-    UiRenderResetColor ();
-    Print (L"%-8s", Names[I]);
-
-    Found = PostDisplayGetStageResult (Context, StageIds[I], &StageResult);
-    UiRenderSetCursor (DotCol, Row);
-
-    if (!Found) {
-      UiRenderColor (WS_COLOR_DIM);
-      Print (L".");
-    } else {
-      switch (StageResult) {
-        case PostResultPass:
-          UiRenderColor (WS_COLOR_PASS);
-          Print (L"*");
-          break;
-        case PostResultWarning:
-          UiRenderColor (WS_COLOR_WARN);
-          Print (L"*");
-          break;
-        case PostResultError:
-          UiRenderColor (WS_COLOR_ERROR);
-          Print (L"*");
-          break;
-        default:
-          UiRenderColor (WS_COLOR_DIM);
-          Print (L".");
-          break;
-      }
-    }
-
-    UiRenderResetColor ();
-  }
-}
-STATIC
-VOID
-PostDisplayDrawSysInfoFrame (
-  VOID
-  )
-{
-  UiRenderDrawBoxTitle (mSysInfoTitleRow, mRightColStart, mScreenCols - 1, L"SYSTEM INFO");
-}
-
-STATIC
-VOID
-PostDisplayDrawSysInfo (
-  VOID
-  )
-{
-  CONST CHAR16 *Labels[5] = {
-    L"CPU",
-    L"MEMORY",
-    L"STORAGE",
-    L"DISPLAY",
-    L"NETWORK"
-  };
-  WS_POST_STAGE Stages[5] = {
-    PostStageCpu,
-    PostStageMemory,
-    PostStageStorage,
-    PostStageDisplay,
-    PostStageNetwork
-  };
-  WS_POST_MANAGER_CONTEXT Context;
-  INT32 Row;
-  UINTN I;
-  CHAR16 Buf[48];
-
-  ZeroMem (&Context, sizeof (Context));
-  if (EFI_ERROR (WsPostManagerGetContext (&Context))) {
-    ZeroMem (&Context, sizeof (Context));
-  }
-
-  for (I = 0; I < 5; I++) {
-    WS_POST_RESULT StageResult;
-    BOOLEAN Found;
-
-    Row = mSysInfoFirstRow + (INT32)I;
-    if (Row >= mMetricsTitleRow) {
-      break;
-    }
-
-    UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-    UiRenderSetCursor (mRightColStart + 1, Row);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"%-9s", Labels[I]);
-    UiRenderResetColor ();
-
-    Found = PostDisplayGetStageResult (&Context, Stages[I], &StageResult);
-
-    if (Found) {
-      UiRenderColor (PostDisplayResultColor (StageResult));
-      Print (L"%s", PostDisplayResultLabel (StageResult));
-      UiRenderResetColor ();
-    } else {
-      UiRenderColor (WS_COLOR_DIM);
-      Print (L"N/A");
-      UiRenderResetColor ();
-    }
-  }
-
-  //
-  // Static identity rows. The layout grants up to 10 SYSTEM INFO rows;
-  // anything beyond the granted height is clipped by the guard above.
-  //
-  for (I = 5; I < 10; I++) {
-    CONST CHAR16 *Label;
-    CONST CHAR16 *Value;
-
-    Row = mSysInfoFirstRow + (INT32)I;
-    if (Row >= mMetricsTitleRow) {
-      break;
-    }
-
-    switch (I) {
-      case 5:
-        Label = L"POST API";
-        UnicodeSPrint (Buf, sizeof (Buf), L"%d.%d.%d",
-          WS_POST_MANAGER_VERSION_MAJOR,
-          WS_POST_MANAGER_VERSION_MINOR,
-          0);
-        Value = Buf;
-        break;
-      case 6:
-        Label = L"BUILD";
-        Value = L"N/A";
-        break;
-      case 7:
-        Label = L"PLATFORM";
-        UnicodeSPrint (Buf, sizeof (Buf), L"%s",
-          (PostPlatformGetName () != NULL) ? PostPlatformGetName () : L"N/A");
-        Value = Buf;
-        break;
-      case 8:
-        Label = L"UEFI REV";
-        UnicodeSPrint (Buf, sizeof (Buf), L"%u.%02u",
-          (UINT32)(gST->Hdr.Revision >> 16),
-          (UINT32)((gST->Hdr.Revision >> 8) & 0xFF));
-        Value = Buf;
-        break;
-      default:
-        Label = L"FIRMWARE";
-        Value = L"WS.firmware";
-        break;
-    }
-
-    UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-    UiRenderSetCursor (mRightColStart + 1, Row);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"%-9s", Label);
-    UiRenderResetColor ();
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L"%s", Value);
-    UiRenderResetColor ();
-  }
-}
-STATIC
-VOID
-PostDisplayDrawMetricsFrame (
-  VOID
-  )
-{
-  UiRenderDrawBoxTitle (mMetricsTitleRow, mRightColStart, mScreenCols - 1, L"SYSTEM TELEMETRY");
-
-  UiRenderClearRowRegion (mMetricsFirstRow, mRightColStart + 1, mScreenCols - 1);
-  UiRenderSetCursor (mRightColStart + 1, mMetricsFirstRow);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"TEMP    ");
-  UiRenderResetColor ();
-  Print (L" N/A   ");
-
-  UiRenderClearRowRegion (mMetricsFirstRow + 1, mRightColStart + 1, mScreenCols - 1);
-  UiRenderSetCursor (mRightColStart + 1, mMetricsFirstRow + 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"VOLTAGE ");
-  UiRenderResetColor ();
-  Print (L"N/A   ");
-
-  UiRenderClearRowRegion (mMetricsFirstRow + 2, mRightColStart + 1, mScreenCols - 1);
-  UiRenderSetCursor (mRightColStart + 1, mMetricsFirstRow + 2);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"FAN     ");
-  UiRenderResetColor ();
-  Print (L"N/A   ");
-}
-
-STATIC
-VOID
-PostDisplayDrawModeFrame (
-  VOID
-  )
-{
-  INT32 I;
-  CONST CHAR16 *Modes[] = { L"QUICK", L"NORMAL", L"EXTENDED", L"DIAGNOSTIC" };
-  WS_POST_MODE ModeIds[] = { PostModeQuick, PostModeNormal, PostModeExtended, PostModeDiagnostic };
-  INT32 Row;
-
-  UiRenderDrawBoxTitle (mModeTitleRow, mRightColStart, mScreenCols - 1, L"MODE");
-
-  for (I = 0; I < 4; I++) {
-    Row = mModeFirstRow + I;
-    if (Row >= mQuickInfoTitleRow) {
-      break;
-    }
-    UiRenderClearRowRegion (Row, mRightColStart + 1, mScreenCols - 1);
-    UiRenderSetCursor (mRightColStart + 1, Row);
-
-    if (ModeIds[I] == mPostDisplayMode) {
-      UiRenderColor (WS_COLOR_HEADER);
-      UiRenderRepeatChar (L' ', mScreenCols - mRightColStart - 1);
-      UiRenderSetCursor (mRightColStart + 1, Row);
-      UiRenderColor (WS_COLOR_HEADER);
-      Print (L" %s ", Modes[I]);
-    } else {
-      UiRenderColor (WS_COLOR_DIM);
-      Print (L"  %s", Modes[I]);
-    }
-    UiRenderResetColor ();
-  }
-}
-
-STATIC
-VOID
-PostDisplayQuickInfoRow (
-  IN INT32 Row,
-  IN CONST CHAR16 *Label,
-  IN CONST CHAR16 *Value
-  )
-{
-  INT32 Col;
-
-  if (Row < mQuickInfoFirstRow || Row > mContentEndRow) {
+  Count = mDashboardEventCount;
+  UnicodeSPrint (
+    Title,
+    sizeof (Title),
+    L"POST EVENT LOG (%u/%u, DROPPED %Lu)",
+    Count,
+    WS_UI_EVENT_CAPACITY,
+    mDashboardEventTotal - Count
+    );
+  PostDisplayDrawDashboardPanel (
+    67,
+    mScreenRows - 12,
+    mScreenCols - 2,
+    mScreenRows - 3,
+    Title
+    );
+  if (Count == 0) {
+    PostDisplayWriteAt (
+      mScreenRows - 10,
+      69,
+      L"No POST events recorded.",
+      WS_COLOR_MUTED
+      );
     return;
   }
 
-  Col = mRightColStart + 1;
-  UiRenderClearRowRegion (Row, Col, mScreenCols - 1);
-  UiRenderSetCursor (Col, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"%-12s", Label);
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L"%s", Value != NULL ? Value : L"-");
-  UiRenderResetColor ();
+  First = (Count > 6) ? Count - 6 : 0;
+  for (Index = First; Index < Count; Index++) {
+    Row = mScreenRows - 10 + (INT32)(Index - First);
+    Slot = (mDashboardEventHead + WS_UI_EVENT_CAPACITY - Count + Index) %
+           WS_UI_EVENT_CAPACITY;
+    Event = &mDashboardEvents[Slot];
+    ElapsedUs = (Event->TimestampUs >= mDashboardStartUs)
+                  ? Event->TimestampUs - mDashboardStartUs
+                  : 0;
+    Minutes = (UINTN)(ElapsedUs / 60000000);
+    Seconds = (UINTN)((ElapsedUs / 1000000) % 60);
+    Milliseconds = (UINTN)((ElapsedUs / 1000) % 1000);
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"%02u:%02u.%03u %-15s %s",
+      Minutes,
+      Seconds,
+      Milliseconds,
+      PostEventTypeName ((WS_POST_EVENT_TYPE)Event->Type),
+      Event->Detail
+      );
+    PostDisplayWriteField (
+      Row,
+      69,
+      mScreenCols - 74,
+      Line,
+      (Event->Type == PostEventError) ? WS_COLOR_ERROR :
+      (Event->Type == PostEventWarning) ? WS_COLOR_WARN : WS_COLOR_NORMAL
+      );
+  }
 }
 
 STATIC
 VOID
-PostDisplayDrawQuickInfoFrame (
+PostDisplayDrawDashboardDevices (
+  IN INT32 Left,
+  IN INT32 Right,
+  IN BOOLEAN Graphics
+  )
+{
+  EFI_STATUS Status;
+  UINTN      Width;
+  UINTN      Height;
+  CHAR16     Line[96];
+  INT32      FieldWidth;
+
+  FieldWidth = Right - Left - 1;
+  if (Graphics) {
+    PostDisplayDrawDashboardPanel (Left, 3, Right, 11, L"GRAPHICS / GOP");
+    Status = UiRendererGetGopResolution (&Width, &Height);
+    if (EFI_ERROR (Status)) {
+      PostDisplayWriteField (
+        5,
+        Left + 2,
+        FieldWidth,
+        L"Graphics Output: unavailable",
+        WS_COLOR_WARN
+        );
+    } else {
+      UnicodeSPrint (Line, sizeof (Line), L"Framebuffer: %u x %u", Width, Height);
+      PostDisplayWriteField (5, Left + 2, FieldWidth, Line, WS_COLOR_NORMAL);
+    }
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"PCI adapter: %s",
+      (mGpuPciIdentity[0] != L'\0') ? mGpuPciIdentity : L"not reported"
+      );
+    PostDisplayWriteField (6, Left + 2, FieldWidth, Line, WS_COLOR_NORMAL);
+    (VOID)UiRendererDrawIcon (UiIconTemperature, (UINTN)(Left + 2), 7);
+    PostDisplayWriteField (
+      7,
+      Left + 5,
+      FieldWidth - 3,
+      L"GPU load / temperature / clock: N/A",
+      WS_COLOR_MUTED
+      );
+    PostDisplayWriteField (
+      10,
+      Left + 2,
+      FieldWidth,
+      L"No standard UEFI sensor protocol",
+      WS_COLOR_MUTED
+      );
+    return;
+  }
+
+  PostDisplayDrawDashboardPanel (Left, 3, Right, 11, L"CPU / CPUID");
+  PostDisplayWriteField (
+    5,
+    Left + 2,
+    FieldWidth,
+    (mCpuBrand[0] != L'\0') ? mCpuBrand : L"Processor identity: not reported",
+    WS_COLOR_NORMAL
+    );
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"Family %s  Model %s  Stepping %s",
+    (mCpuFamily[0] != L'\0') ? mCpuFamily : L"N/A",
+    (mCpuModel[0] != L'\0') ? mCpuModel : L"N/A",
+    (mCpuStepping[0] != L'\0') ? mCpuStepping : L"N/A"
+    );
+  PostDisplayWriteField (6, Left + 2, FieldWidth, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"Logical processors: %s",
+    (mCpuLogicalCount[0] != L'\0') ? mCpuLogicalCount : L"N/A"
+    );
+  PostDisplayWriteField (7, Left + 2, FieldWidth, Line, WS_COLOR_NORMAL);
+  PostDisplayWriteField (
+    8,
+    Left + 2,
+    FieldWidth,
+    (mCpuCoreCount[0] != L'\0') ? mCpuCoreCount : L"Core count: N/A",
+    WS_COLOR_MUTED
+    );
+  PostDisplayWriteField (
+    9,
+    Left + 2,
+    FieldWidth,
+    (mCpuReportedMhz[0] != L'\0') ? mCpuReportedMhz : L"SMBIOS speed: N/A",
+    WS_COLOR_NORMAL
+    );
+  (VOID)UiRendererDrawIcon (UiIconTemperature, (UINTN)(Left + 2), 10);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"%s | CPU load / temperature: N/A",
+    (mCpuAvx2[0] != L'\0') ? mCpuAvx2 : L"AVX2: N/A"
+    );
+  PostDisplayWriteField (10, Left + 5, FieldWidth - 3, Line, WS_COLOR_MUTED);
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardInventory (
+  IN INT32 Left,
+  IN INT32 Right
+  )
+{
+  EFI_STATUS Status;
+  UINTN      Count;
+  UINTN      Index;
+  CHAR16     Line[96];
+
+  PostDisplayDrawDashboardPanel (Left, 12, Right, 19, L"UEFI DEVICE PROTOCOLS");
+  if (mPciScanComplete) {
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"PCI %u devices / %u read errors",
+      mPciDeviceCount,
+      mPciReadErrors
+      );
+  } else {
+    UnicodeSPrint (Line, sizeof (Line), L"PCI scan: %s", mPciScanActive ? L"RUNNING" : L"WAITING");
+  }
+  PostDisplayWriteField (13, Left + 2, Right - Left - 1, Line, WS_COLOR_ACCENT);
+
+  for (Index = 0; Index < ARRAY_SIZE (mPciDeviceLines); Index++) {
+    if (mPciDeviceLines[Index][0] != L'\0') {
+      PostDisplayWriteField (
+        14 + (INT32)Index,
+        Left + 2,
+        Right - Left - 1,
+        mPciDeviceLines[Index],
+        WS_COLOR_NORMAL
+        );
+    } else {
+      PostDisplayFillRow (14 + (INT32)Index, Left + 2, Right - 1, WS_COLOR_NORMAL);
+    }
+  }
+
+  Status = PostDisplayGetProtocolCount (&gEfiBlockIoProtocolGuid, &Count);
+  if (EFI_ERROR (Status)) {
+    UnicodeSPrint (Line, sizeof (Line), L"B:ERR");
+  } else {
+    UnicodeSPrint (Line, sizeof (Line), L"B:%u", Count);
+  }
+  (VOID)UiRendererDrawIcon (UiIconHdd, (UINTN)(Left + 2), 17);
+  PostDisplayWriteField (17, Left + 5, 8, Line, WS_COLOR_NORMAL);
+
+  Status = PostDisplayGetProtocolCount (&gEfiUsbIoProtocolGuid, &Count);
+  if (EFI_ERROR (Status)) {
+    UnicodeSPrint (Line, sizeof (Line), L"U:ERR");
+  } else {
+    UnicodeSPrint (Line, sizeof (Line), L"U:%u", Count);
+  }
+  (VOID)UiRendererDrawIcon (UiIconUsb, (UINTN)(Left + 14), 17);
+  PostDisplayWriteField (17, Left + 17, 7, Line, WS_COLOR_NORMAL);
+
+  Status = PostDisplayGetProtocolCount (&gEfiSimpleNetworkProtocolGuid, &Count);
+  if (EFI_ERROR (Status)) {
+    UnicodeSPrint (Line, sizeof (Line), L"N:ERR");
+  } else {
+    UnicodeSPrint (Line, sizeof (Line), L"N:%u", Count);
+  }
+  PostDisplayWriteField (17, Left + 26, 8, Line, WS_COLOR_NORMAL);
+
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    mPciScanComplete ? L"SATA %u" : L"SATA --",
+    mSataControllerCount
+    );
+  (VOID)UiRendererDrawIcon (UiIconSata, (UINTN)(Left + 2), 18);
+  PostDisplayWriteField (18, Left + 5, 10, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    mPciScanComplete ? L"NVMe %u" : L"NVMe --",
+    mNvmeControllerCount
+    );
+  (VOID)UiRendererDrawIcon (UiIconSsd, (UINTN)(Left + 16), 18);
+  PostDisplayWriteField (18, Left + 19, 11, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    mPciScanComplete ? L"USB HC %u" : L"USB HC --",
+    mUsbControllerCount
+    );
+  (VOID)UiRendererDrawIcon (UiIconUsb, (UINTN)(Left + 31), 18);
+  PostDisplayWriteField (18, Left + 34, Right - Left - 35, Line, WS_COLOR_NORMAL);
+}
+
+STATIC
+VOID
+PostDisplayRefreshDashboardInventory (
   VOID
   )
 {
-  INT32 Row;
-  UINTN I;
-  INT32 Done;
-  INT32 Errors;
-  INT32 Warnings;
-  CHAR16 Val[32];
+  if (mDashboardMode && mPostLive) {
+    INT32 RightBound;
+    INT32 RightWidth;
+    INT32 LeftWidth;
 
-  UiRenderDrawBoxTitle (mQuickInfoTitleRow, mRightColStart, mScreenCols - 1, L"QUICK INFO");
-
-  //
-  // Completed-stage counters are recomputed on every redraw so the panel
-  // stays truthful while the sequence runs.
-  //
-  Done = 0;
-  Errors = 0;
-  Warnings = 0;
-  for (I = 0; I < PostStageCount; I++) {
-    if (!mPostDisplayStageKnown[I]) {
-      continue;
-    }
-    if (mPostDisplayStageResults[I] == PostResultNotPerformed) {
-      continue;
-    }
-    Done++;
-    if (mPostDisplayStageResults[I] == PostResultError) {
-      Errors++;
-    } else if (mPostDisplayStageResults[I] == PostResultWarning) {
-      Warnings++;
-    }
+    RightBound = mScreenCols - 2;
+    RightWidth = RightBound - 67 + 1;
+    LeftWidth = RightWidth / 2;
+    PostDisplayDrawDashboardInventory (67, 67 + LeftWidth - 1);
+    PostDisplayDrawDashboardDevices (
+      67 + LeftWidth + 1,
+      RightBound,
+      TRUE
+      );
   }
-
-  Row = mQuickInfoFirstRow;
-
-  PostDisplayQuickInfoRow (Row++, L"BOOT DEV", L"N/A");
-  PostDisplayQuickInfoRow (Row++, L"BOOT ORDER", L"N/A");
-
-  UnicodeSPrint (Val, sizeof (Val), L"0x%02X", mCurrentPostCode);
-  PostDisplayQuickInfoRow (Row++, L"POST CODE", Val);
-
-  PostDisplayModeString (mPostDisplayMode, Val, sizeof (Val));
-  PostDisplayQuickInfoRow (Row++, L"MODE", Val);
-
-  UnicodeSPrint (Val, sizeof (Val), L"%u/%u",
-    (UINT32)Done, (UINT32)mTotalStages);
-  PostDisplayQuickInfoRow (Row++, L"STAGES", Val);
-
-  UnicodeSPrint (Val, sizeof (Val), L"%uE %uW",
-    (UINT32)Errors, (UINT32)Warnings);
-  PostDisplayQuickInfoRow (Row++, L"ISSUES", Val);
-
-  PostDisplayFormatElapsed (PostGetTimeUs (), Val, sizeof (Val));
-  PostDisplayQuickInfoRow (Row++, L"UPTIME", Val);
-
-  UnicodeSPrint (Val, sizeof (Val), L"%dx%d", mScreenCols, mScreenRows);
-  PostDisplayQuickInfoRow (Row++, L"CONSOLE", Val);
-
-  if (mGopWidth > 0 && mGopHeight > 0) {
-    UnicodeSPrint (Val, sizeof (Val), L"%ux%u",
-      (UINT32)mGopWidth, (UINT32)mGopHeight);
-  } else {
-    UnicodeSPrint (Val, sizeof (Val), L"N/A");
-  }
-  PostDisplayQuickInfoRow (Row++, L"RESOLUTION", Val);
 }
 
-STATIC
 VOID
-PostDisplayDrawStatusBar (
-  IN UINT8          PostCode,
-  IN UINT8          StageNum,
-  IN WS_POST_RESULT Result,
-  IN UINT64         DurationUs
-  )
-{
-  CHAR16 DurationStr[16];
-  CHAR16 ModeStr[16];
-
-  PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
-  PostDisplayModeString (mPostDisplayMode, ModeStr, sizeof (ModeStr));
-
-  //
-  // Full-width accent strip. Every cell (including the text) carries the
-  // HEADER attribute: mixing black-background colours here would punch
-  // visible holes into the blue bar. RepeatChar clips the fill so the
-  // forbidden last cell of the screen is never written.
-  //
-  UiRenderSetCursor (0, mStatusRow);
-  UiRenderColor (WS_COLOR_HEADER);
-  UiRenderRepeatChar (L' ', mScreenCols);
-  UiRenderSetCursor (0, mStatusRow);
-
-  if (mScreenCols >= 80) {
-    Print (L" POST: 0x%02X  |  STAGE: %02u/%u  |  STATUS: %-8s  |  MODE: %s  |  %s",
-      PostCode, (UINT32)StageNum, (UINT32)mTotalStages,
-      PostDisplayResultLabel (Result), ModeStr, DurationStr);
-  } else if (mScreenCols >= 50) {
-    Print (L"POST %02X  STAGE %02u/%u  %s  %s",
-      PostCode, (UINT32)StageNum, (UINT32)mTotalStages,
-      PostDisplayResultLabel (Result), ModeStr);
-    if (mScreenCols >= 64) {
-      Print (L"  %s", DurationStr);
-    }
-  } else if (mScreenCols >= 30) {
-    Print (L"POST %02X  %02u/%u  %s  %s",
-      PostCode, (UINT32)StageNum, (UINT32)mTotalStages,
-      PostDisplayResultLabel (Result), ModeStr);
-  } else {
-    Print (L"%02X %02u/%u %s",
-      PostCode, (UINT32)StageNum, (UINT32)mTotalStages,
-      PostDisplayResultLabel (Result));
-  }
-
-  UiRenderResetColor ();
-}
-/* ===========================================================================
- *  FULL FRAME RENDERING
- * =========================================================================== */
-
-STATIC
-VOID
-PostDisplayLiveFrame (
+PostDisplayPciInventoryBegin (
   VOID
   )
 {
-  INT32 Row;
-
-  PostDisplayInitLayout ();
-
-  UiRenderClearScreen ();
-
-  mPostDisplayCurrentStageRow = -1;
-  mPostDisplayLive = TRUE;
-  mDetailWriteRow = mCurrentOpStartRow + 1;
-  ZeroMem (&mNoiseBuffer, sizeof (mNoiseBuffer));
-  ZeroMem (mPostDisplayStageResults, sizeof (mPostDisplayStageResults));
-  ZeroMem (mPostDisplayStageKnown, sizeof (mPostDisplayStageKnown));
-
-  PostDisplayDrawHeader ();
-  PostDisplayDrawVerticalDividers ();
-
-  PostDisplayDrawSequenceFrame ();
-  PostDisplayDrawCurrentOpFrame ();
-
-  {
-    Row = mCurrentOpStartRow + 1;
-    while (Row <= mCurrentOpEndRow) {
-      UiRenderClearRowRegion (Row, 1, mLeftColEnd);
-      Row++;
-    }
-  }
-
-  PostDisplayDrawTraceFrame ();
-  Row = mTraceFirstRow;
-  while (Row <= mTraceEndRow) {
-    UiRenderClearRowRegion (Row, 1, mLeftColEnd);
-    Row++;
-  }
-
-  PostDisplayDrawHwStatusFrame ();
-  PostDisplayDrawSysInfoFrame ();
-  PostDisplayDrawSysInfo ();
-  PostDisplayDrawMetricsFrame ();
-  PostDisplayDrawModeFrame ();
-  PostDisplayDrawQuickInfoFrame ();
-
-  PostDisplayDrawStatusBar (mCurrentPostCode, 0, PostResultPass, 0);
+  ZeroMem (mPciDeviceLines, sizeof (mPciDeviceLines));
+  mPciDeviceCount = 0;
+  mPciReadErrors = 0;
+  mSataControllerCount = 0;
+  mNvmeControllerCount = 0;
+  mUsbControllerCount = 0;
+  mPciScanActive = TRUE;
+  mPciScanComplete = FALSE;
+  PostDisplayRefreshDashboardInventory ();
 }
 
-/* ===========================================================================
- *  PUBLIC API - BANNER
- * =========================================================================== */
+VOID
+PostDisplayPciDevice (
+  IN UINTN Segment,
+  IN UINTN Bus,
+  IN UINTN Device,
+  IN UINTN Function,
+  IN UINT16 VendorId,
+  IN UINT16 DeviceId,
+  IN UINT8 BaseClass,
+  IN UINT8 SubClass
+  )
+{
+  UINTN Index;
+
+  if (BaseClass == 0x03 && mGpuPciIdentity[0] == L'\0') {
+    UnicodeSPrint (
+      mGpuPciIdentity,
+      sizeof (mGpuPciIdentity),
+      L"%04x:%04x",
+      VendorId,
+      DeviceId
+      );
+  }
+
+  if (BaseClass == 0x01 && SubClass == 0x06 &&
+      mSataControllerCount < MAX_UINTN) {
+    mSataControllerCount++;
+  } else if (BaseClass == 0x01 && SubClass == 0x08 &&
+             mNvmeControllerCount < MAX_UINTN) {
+    mNvmeControllerCount++;
+  } else if (BaseClass == 0x0C && SubClass == 0x03 &&
+             mUsbControllerCount < MAX_UINTN) {
+    mUsbControllerCount++;
+  }
+
+  if (mPciDeviceCount < MAX_UINTN) {
+    mPciDeviceCount++;
+  }
+
+  Index = mPciDeviceCount - 1;
+  if (Index < ARRAY_SIZE (mPciDeviceLines)) {
+    UnicodeSPrint (
+      mPciDeviceLines[Index],
+      sizeof (mPciDeviceLines[Index]),
+      L"%04x:%02x:%02x.%x %04x:%04x %02x:%02x",
+      Segment,
+      Bus,
+      Device,
+      Function,
+      VendorId,
+      DeviceId,
+      BaseClass,
+      SubClass
+      );
+  }
+
+  PostDisplayRefreshDashboardInventory ();
+}
+
+VOID
+PostDisplayPciInventoryEnd (
+  IN UINTN DeviceCount,
+  IN UINTN ReadErrors
+  )
+{
+  mPciDeviceCount = DeviceCount;
+  mPciReadErrors = ReadErrors;
+  mPciScanActive = FALSE;
+  mPciScanComplete = TRUE;
+  DEBUG ((
+    DEBUG_INFO,
+    "[NA] POST PCI inventory: devices=%lu read-errors=%lu\n",
+    DeviceCount,
+    ReadErrors
+    ));
+  PostDisplayRefreshDashboardInventory ();
+}
+
+VOID
+PostDisplayRecordEvent (
+  IN CONST WS_POST_EVENT *Event
+  )
+{
+  WS_UI_DASHBOARD_EVENT *Entry;
+
+  if (Event == NULL || Event->Type >= PostEventCount) {
+    return;
+  }
+
+  Entry = &mDashboardEvents[mDashboardEventHead];
+  Entry->TimestampUs = Event->TimestampUs;
+  Entry->PostCode = Event->PostCode;
+  Entry->Type = (UINT8)Event->Type;
+  PostDisplayCopyText (Entry->Detail, sizeof (Entry->Detail), Event->Detail);
+
+  mDashboardEventHead = (mDashboardEventHead + 1) % WS_UI_EVENT_CAPACITY;
+  if (mDashboardEventCount < WS_UI_EVENT_CAPACITY) {
+    mDashboardEventCount++;
+  }
+  if (mDashboardEventTotal < MAX_UINT64) {
+    mDashboardEventTotal++;
+  }
+
+  if (mDashboardMode && mPostLive) {
+    PostDisplayDrawDashboardLogs ();
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardFooter (
+  VOID
+  )
+{
+  CHAR16 Line[128];
+  UINTN  Attribute;
+
+  PostDisplayFillRow (mScreenRows - 2, 1, mScreenCols - 2, WS_COLOR_NORMAL);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"BOOT %s | OPTIONS %s VALID / %s INVALID | VOLUMES %s",
+    (mBootOrderSummary[0] != L'\0') ? mBootOrderSummary : L"N/A",
+    (mBootValidCount[0] != L'\0') ? mBootValidCount :
+      ((mBootOptionCount[0] != L'\0') ? L"0" : L"N/A"),
+    (mBootInvalidCount[0] != L'\0') ? mBootInvalidCount :
+      ((mBootOptionCount[0] != L'\0') ? L"0" : L"N/A"),
+    (mBootVolumeCount[0] != L'\0') ? mBootVolumeCount : L"N/A"
+    );
+  Attribute = (mBootInvalidCount[0] != L'\0' &&
+               StrCmp (mBootInvalidCount, L"0") != 0)
+                ? WS_COLOR_WARN : WS_COLOR_NORMAL;
+  PostDisplayWriteField (mScreenRows - 2, 2, 78, Line, Attribute);
+  PostDisplayWriteField (
+    mScreenRows - 2,
+    82,
+    mScreenCols - 85,
+    L"F2 Sensors  F3 RAM  F4 Logs  F5 Security  ESC Boot",
+    WS_COLOR_MUTED
+    );
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardInteractivePage (
+  VOID
+  )
+{
+  UINTN                   Index;
+  UINTN                   Count;
+  UINTN                   Slot;
+  UINTN                   Rendered;
+  UINTN                   Start;
+  UINTN                   End;
+  UINTN                   Minutes;
+  UINTN                   Seconds;
+  UINTN                   Milliseconds;
+  UINT64                  ElapsedUs;
+  UINT64                  RegionBytes;
+  INT32                   Row;
+  CHAR16                  Line[192];
+  CHAR16                  Title[72];
+  CHAR16                  SecureBoot[32];
+  CHAR16                  SetupMode[32];
+  CHAR16                  Tpm2[32];
+  WS_UI_DASHBOARD_EVENT   *Event;
+  EFI_STATUS              Status;
+
+  if (!mDashboardMode) {
+    return;
+  }
+
+  if (mDashboardPage == 0) {
+    PostDisplayDrawPostPage (TRUE, NULL);
+    return;
+  }
+
+  Status = UiRenderClearScreen ();
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_WARN, "[NA] Unable to clear dashboard page: %r\n", Status));
+  }
+  PostDisplayDrawDashboardHeader (TRUE, NULL);
+
+  switch (mDashboardPage) {
+    case 1:
+      PostDisplayDrawDashboardPanel (
+        1,
+        3,
+        mScreenCols - 2,
+        mScreenRows - 3,
+        L"SENSOR SOURCES / AVAILABILITY"
+        );
+      PostDisplayWriteField (6, 4, mScreenCols - 9, L"CPU identity: CPUID reported", WS_COLOR_NORMAL);
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"CPU cores: %s | SMBIOS speed: %s MHz (firmware-reported, not a live clock)",
+        (mCpuCoreCount[0] != L'\0') ? mCpuCoreCount : L"N/A",
+        (mCpuReportedMhz[0] != L'\0') ? mCpuReportedMhz : L"N/A"
+        );
+      PostDisplayWriteField (8, 4, mScreenCols - 9, Line, WS_COLOR_NORMAL);
+      PostDisplayWriteField (
+        10,
+        4,
+        mScreenCols - 9,
+        L"CPU utilization / temperature / current frequency: N/A (no standard UEFI sensor protocol)",
+        WS_COLOR_MUTED
+        );
+      PostDisplayWriteField (
+        12,
+        4,
+        mScreenCols - 9,
+        L"GPU utilization / temperature / VRAM / clock: N/A (GOP reports display modes only)",
+        WS_COLOR_MUTED
+        );
+      PostDisplayWriteField (
+        14,
+        4,
+        mScreenCols - 9,
+        L"Storage throughput / latency / SMART health: N/A (Block I/O exposes geometry and read-only state)",
+        WS_COLOR_MUTED
+        );
+      PostDisplayWriteField (
+        16,
+        4,
+        mScreenCols - 9,
+        L"RAM capacity: UEFI memory map and SMBIOS Type 17, where firmware provides them",
+        WS_COLOR_NORMAL
+        );
+      PostDisplayWriteField (
+        18,
+        4,
+        mScreenCols - 9,
+        L"Memory pressure / active pages / cache: N/A; UEFI descriptor totals are not OS usage metrics",
+        WS_COLOR_MUTED
+        );
+      PostDisplayWriteField (
+        20,
+        4,
+        mScreenCols - 9,
+        L"Temperature and voltage control are not exposed or modified by this generic UEFI application.",
+        WS_COLOR_WARN
+        );
+      break;
+
+    case 2:
+      PostDisplayDrawDashboardPanel (
+        1,
+        3,
+        mScreenCols - 2,
+        mScreenRows - 3,
+        L"UEFI MEMORY DESCRIPTOR DETAILS"
+        );
+      Count = mDashboardMemorySnapshot.ShownCount;
+      if (EFI_ERROR (mDashboardMemorySnapshot.Status) || Count == 0) {
+        UnicodeSPrint (
+          Line,
+          sizeof (Line),
+          L"Memory descriptors unavailable: %r",
+          mDashboardMemorySnapshot.Status
+          );
+        PostDisplayWriteField (6, 4, mScreenCols - 9, Line, WS_COLOR_WARN);
+        break;
+      }
+
+      if (mDashboardSelectedRegion >= Count) {
+        mDashboardSelectedRegion = Count - 1;
+      }
+      RegionBytes = mDashboardMemorySnapshot.Pages[mDashboardSelectedRegion] * EFI_PAGE_SIZE;
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"REGION %u of %u | type %u (%c)",
+        mDashboardSelectedRegion + 1,
+        Count,
+        mDashboardMemorySnapshot.Types[mDashboardSelectedRegion],
+        PostDisplayGetMemoryTypeCode (
+          mDashboardMemorySnapshot.Types[mDashboardSelectedRegion]
+          )
+        );
+      PostDisplayWriteField (6, 4, mScreenCols - 9, Line, WS_COLOR_ACCENT);
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"Physical base: 0x%016lx",
+        mDashboardMemorySnapshot.Starts[mDashboardSelectedRegion]
+        );
+      PostDisplayWriteField (8, 4, mScreenCols - 9, Line, WS_COLOR_NORMAL);
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"Pages: %lu | size: %lu bytes (%lu MiB)",
+        mDashboardMemorySnapshot.Pages[mDashboardSelectedRegion],
+        RegionBytes,
+        RegionBytes / 1048576ULL
+        );
+      PostDisplayWriteField (10, 4, mScreenCols - 9, Line, WS_COLOR_NORMAL);
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"UEFI attributes: 0x%016lx",
+        mDashboardMemorySnapshot.Attributes[mDashboardSelectedRegion]
+        );
+      PostDisplayWriteField (12, 4, mScreenCols - 9, Line, WS_COLOR_NORMAL);
+      PostDisplayWriteField (
+        14,
+        4,
+        mScreenCols - 9,
+        L"UP/DOWN selects a descriptor. This is a firmware memory map, not utilization.",
+        WS_COLOR_MUTED
+        );
+      break;
+
+    case 3:
+      UnicodeSPrint (
+        Title,
+        sizeof (Title),
+        L"POST EVENT LOG / FILTER: %s",
+        (mDashboardLogFilter == 0) ? L"ALL" :
+        (mDashboardLogFilter == 1) ? L"WARNINGS + ERRORS" : L"ERRORS"
+        );
+      PostDisplayDrawDashboardPanel (
+        1,
+        3,
+        mScreenCols - 2,
+        mScreenRows - 3,
+        Title
+        );
+      PostDisplayWriteField (
+        4,
+        4,
+        mScreenCols - 9,
+        L"F4 cycles the filter. Retained events are ordered oldest to newest.",
+        WS_COLOR_MUTED
+        );
+      Count = mDashboardEventCount;
+      Start = (mDashboardEventHead + WS_UI_EVENT_CAPACITY - Count) %
+              WS_UI_EVENT_CAPACITY;
+      Rendered = 0;
+      for (Index = 0; Index < Count; Index++) {
+        Slot = (Start + Index) % WS_UI_EVENT_CAPACITY;
+        Event = &mDashboardEvents[Slot];
+        if (mDashboardLogFilter == 1 &&
+            Event->Type != PostEventWarning &&
+            Event->Type != PostEventError) {
+          continue;
+        }
+        if (mDashboardLogFilter == 2 && Event->Type != PostEventError) {
+          continue;
+        }
+        Rendered++;
+      }
+
+      Start = (Rendered > 15) ? Rendered - 15 : 0;
+      End = 0;
+      Rendered = 0;
+      for (Index = 0; Index < Count; Index++) {
+        Slot = (mDashboardEventHead + WS_UI_EVENT_CAPACITY - Count + Index) %
+               WS_UI_EVENT_CAPACITY;
+        Event = &mDashboardEvents[Slot];
+        if (mDashboardLogFilter == 1 &&
+            Event->Type != PostEventWarning &&
+            Event->Type != PostEventError) {
+          continue;
+        }
+        if (mDashboardLogFilter == 2 && Event->Type != PostEventError) {
+          continue;
+        }
+        if (Rendered++ < Start) {
+          continue;
+        }
+        if (End >= 15) {
+          break;
+        }
+        ElapsedUs = (Event->TimestampUs >= mDashboardStartUs)
+                      ? Event->TimestampUs - mDashboardStartUs : 0;
+        Minutes = (UINTN)(ElapsedUs / 60000000);
+        Seconds = (UINTN)((ElapsedUs / 1000000) % 60);
+        Milliseconds = (UINTN)((ElapsedUs / 1000) % 1000);
+        UnicodeSPrint (
+          Line,
+          sizeof (Line),
+          L"%02u:%02u.%03u %-15s %s",
+          Minutes,
+          Seconds,
+          Milliseconds,
+          PostEventTypeName ((WS_POST_EVENT_TYPE)Event->Type),
+          Event->Detail
+          );
+        Row = 6 + (INT32)End;
+        PostDisplayWriteField (
+          Row,
+          4,
+          mScreenCols - 9,
+          Line,
+          (Event->Type == PostEventError) ? WS_COLOR_ERROR :
+          (Event->Type == PostEventWarning) ? WS_COLOR_WARN : WS_COLOR_NORMAL
+          );
+        End++;
+      }
+      if (End == 0) {
+        PostDisplayWriteField (6, 4, mScreenCols - 9, L"No events match this filter.", WS_COLOR_MUTED);
+      }
+      break;
+
+    case 4:
+      PostDisplayDrawDashboardPanel (
+        1,
+        3,
+        mScreenCols - 2,
+        mScreenRows - 3,
+        L"PLATFORM SECURITY STATE (READ-ONLY)"
+        );
+      PostDisplayReadSecurityState (
+        SecureBoot,
+        sizeof (SecureBoot),
+        SetupMode,
+        sizeof (SetupMode),
+        Tpm2,
+        sizeof (Tpm2)
+        );
+      DEBUG ((
+        DEBUG_INFO,
+        "[NA] Security audit: secure-boot=%s setup-mode=%s tpm2=%s\n",
+        SecureBoot,
+        SetupMode,
+        Tpm2
+        ));
+      PostDisplayWriteField (6, 4, 22, L"Secure Boot", WS_COLOR_NORMAL);
+      PostDisplayWriteField (6, 28, mScreenCols - 34, SecureBoot, WS_COLOR_BRIGHT);
+      PostDisplayWriteField (8, 4, 22, L"UEFI Setup Mode", WS_COLOR_NORMAL);
+      PostDisplayWriteField (8, 28, mScreenCols - 34, SetupMode, WS_COLOR_BRIGHT);
+      PostDisplayWriteField (10, 4, 22, L"TPM 2.0 protocol", WS_COLOR_NORMAL);
+      PostDisplayWriteField (10, 28, mScreenCols - 34, Tpm2, WS_COLOR_BRIGHT);
+      PostDisplayWriteField (
+        13,
+        4,
+        mScreenCols - 9,
+        L"Values are queried from standard UEFI variables and the installed TCG2 protocol.",
+        WS_COLOR_MUTED
+        );
+      PostDisplayWriteField (
+        15,
+        4,
+        mScreenCols - 9,
+        L"This view does not enroll keys, change Secure Boot policy, or modify TPM state.",
+        WS_COLOR_WARN
+        );
+      break;
+
+    default:
+      mDashboardPage = 0;
+      PostDisplayDrawDashboardInteractivePage ();
+      return;
+  }
+
+  PostDisplayDrawDashboardFooter ();
+}
+
+EFI_STATUS
+PostDisplayDashboardHandleKey (
+  IN CONST EFI_INPUT_KEY *Key,
+  OUT BOOLEAN            *ExitRequested
+  )
+{
+  if (Key == NULL || ExitRequested == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+  *ExitRequested = FALSE;
+  if (Key->ScanCode == SCAN_ESC || Key->UnicodeChar == 0x1B) {
+    DEBUG ((DEBUG_INFO, "[NA] Dashboard exit requested\n"));
+    *ExitRequested = TRUE;
+    return EFI_SUCCESS;
+  }
+  if (!mDashboardMode) {
+    return EFI_SUCCESS;
+  }
+
+  if (Key->ScanCode == SCAN_F2) {
+    mDashboardPage = 1;
+    DEBUG ((DEBUG_INFO, "[NA] Dashboard view: sensor sources\n"));
+  } else if (Key->ScanCode == SCAN_F3) {
+    mDashboardPage = 2;
+    DEBUG ((DEBUG_INFO, "[NA] Dashboard view: memory descriptor %u\n", mDashboardSelectedRegion + 1));
+  } else if (Key->ScanCode == SCAN_F4) {
+    mDashboardPage = 3;
+    mDashboardLogFilter = (mDashboardLogFilter + 1) % 3;
+    DEBUG ((DEBUG_INFO, "[NA] Dashboard view: event filter %u\n", mDashboardLogFilter));
+  } else if (Key->ScanCode == SCAN_F5) {
+    mDashboardPage = 4;
+    DEBUG ((DEBUG_INFO, "[NA] Dashboard view: platform security state\n"));
+  } else if (mDashboardPage == 2 && Key->ScanCode == SCAN_UP) {
+    if (mDashboardSelectedRegion > 0) {
+      mDashboardSelectedRegion--;
+    }
+    DEBUG ((DEBUG_INFO, "[NA] Dashboard memory selection: %u\n", mDashboardSelectedRegion + 1));
+  } else if (mDashboardPage == 2 && Key->ScanCode == SCAN_DOWN) {
+    if (mDashboardSelectedRegion + 1 < mDashboardMemorySnapshot.ShownCount) {
+      mDashboardSelectedRegion++;
+    }
+    DEBUG ((DEBUG_INFO, "[NA] Dashboard memory selection: %u\n", mDashboardSelectedRegion + 1));
+  } else if (mDashboardPage != 0) {
+    mDashboardPage = 0;
+    DEBUG ((DEBUG_INFO, "[NA] Dashboard view: main POST\n"));
+  } else {
+    return EFI_SUCCESS;
+  }
+
+  PostDisplayDrawDashboardInteractivePage ();
+  return EFI_SUCCESS;
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboard (
+  IN BOOLEAN                       Final,
+  IN CONST WS_POST_MANAGER_CONTEXT *Context OPTIONAL
+  )
+{
+  EFI_STATUS              Status;
+  WS_UI_MEMORY_SNAPSHOT   Snapshot;
+  INT32                   RightBound;
+  INT32                   RightWidth;
+  INT32                   LeftWidth;
+  INT32                   CpuLeft;
+  INT32                   CpuRight;
+  INT32                   GpuLeft;
+  INT32                   GpuRight;
+
+  RightBound = mScreenCols - 2;
+  RightWidth = RightBound - 67 + 1;
+  LeftWidth = RightWidth / 2;
+  if (Context != NULL) {
+    mDashboardOverallResult = Context->OverallResult;
+    mDashboardResultKnown = TRUE;
+  }
+  CpuLeft = 67;
+  CpuRight = CpuLeft + LeftWidth - 1;
+  GpuLeft = CpuRight + 2;
+  GpuRight = RightBound;
+
+  Status = PostDisplayGetMemorySnapshot (&Snapshot);
+  if (EFI_ERROR (Status)) {
+    Snapshot.Status = Status;
+  }
+  CopyMem (&mDashboardMemorySnapshot, &Snapshot, sizeof (Snapshot));
+  PostDisplayDrawDashboardHeader (Final, Context);
+  PostDisplayDrawDashboardMemory (&Snapshot);
+  PostDisplayDrawDashboardDevices (CpuLeft, CpuRight, FALSE);
+  PostDisplayDrawDashboardDevices (GpuLeft, GpuRight, TRUE);
+  PostDisplayDrawDashboardInventory (CpuLeft, CpuRight);
+  PostDisplayDrawDashboardStages (Context);
+  PostDisplayDrawDashboardLogs ();
+  PostDisplayDrawDashboardFooter ();
+
+  DEBUG ((
+    DEBUG_INFO,
+    "[NA] POST dashboard rendered: %dx%d; UEFI descriptors=%lu; memory-status=%r\n",
+    mScreenCols,
+    mScreenRows,
+    Snapshot.DescriptorCount,
+    Snapshot.Status
+    ));
+  DEBUG ((
+    DEBUG_INFO,
+    "[NA] POST dashboard memory tiles: visible=%u total=%u\n",
+    (Snapshot.ShownCount < WS_UI_MEMORY_REGION_TILES)
+      ? Snapshot.ShownCount : WS_UI_MEMORY_REGION_TILES,
+    Snapshot.DescriptorCount
+    ));
+  DEBUG ((
+    DEBUG_INFO,
+    "[NA] POST dashboard events: retained=%u total=%Lu\n",
+    mDashboardEventCount,
+    mDashboardEventTotal
+    ));
+  DEBUG ((
+    DEBUG_INFO,
+    "[NA] POST reported inventory: platform=%u bios=%u cpu-speed-present=%u smbios-memory=%u boot-order=%u\n",
+    (mPlatformName[0] != L'\0'),
+    (mBiosVendor[0] != L'\0'),
+    (mCpuReportedMhz[0] != L'\0'),
+    (mMemorySmbios[0] != L'\0'),
+    (mBootOrderSummary[0] != L'\0')
+    ));
+}
+
+STATIC
+VOID
+PostDisplayRefreshDashboard (
+  VOID
+  )
+{
+  PostDisplayDrawDashboardHeader (FALSE, NULL);
+  if (mCurrentStage >= 0 && mCurrentStage < PostStageCount) {
+    PostDisplayDrawDashboardStage ((UINTN)mCurrentStage, NULL);
+  }
+}
+
+STATIC
+UINT16
+PostDisplayGetBuildMonth (
+  IN CONST CHAR8 *Date
+  )
+{
+  STATIC CONST CHAR8 *Months[12] = {
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+  };
+  UINTN Index;
+
+  for (Index = 0; Index < 12; Index++) {
+    if ((Date[0] == Months[Index][0]) &&
+        (Date[1] == Months[Index][1]) &&
+        (Date[2] == Months[Index][2])) {
+      return (UINT16)(Index + 1);
+    }
+  }
+  return 0;
+}
+
+STATIC
+VOID
+PostDisplayGetBuildDate (
+  OUT CHAR16 *Buffer,
+  IN UINTN   BufferSize
+  )
+{
+  CONST CHAR8 *Date;
+  UINT16      Month;
+  UINT16      Day;
+  UINT16      Year;
+
+  Date  = __DATE__;
+  Month = PostDisplayGetBuildMonth (Date);
+  Day   = (UINT16)(((Date[4] == ' ') ? 0 : Date[4] - '0') * 10 + (Date[5] - '0'));
+  Year  = (UINT16)((Date[7] - '0') * 1000 + (Date[8] - '0') * 100 +
+                   (Date[9] - '0') * 10 + (Date[10] - '0'));
+  UnicodeSPrint (Buffer, BufferSize, L"%04u-%02u-%02u", Year, Month, Day);
+}
+
+/**
+  Get a monotonic microsecond timestamp from TimerLib's performance counter.
+**/
+UINT64
+PostGetTimeUs (
+  VOID
+  )
+{
+  UINT64 Counter;
+  UINT64 Start;
+  UINT64 End;
+
+  Counter = GetPerformanceCounter ();
+  (VOID)GetPerformanceCounterProperties (&Start, &End);
+
+  if (End > Start && End <= 0x00FFFFFF) {
+    if (mPerfExtended && Counter < mPerfLastTicks) {
+      mPerfExtension += End - Start + 1;
+    }
+    mPerfExtended = TRUE;
+    mPerfLastTicks = Counter;
+    Counter += mPerfExtension;
+  }
+
+  return GetTimeInNanoSecond (Counter) / 1000;
+}
+
+VOID
+PostDisplaySetMode (
+  IN WS_POST_MODE Mode
+  )
+{
+  (VOID)Mode;
+}
 
 VOID
 PostDisplayBanner (
   VOID
   )
 {
-  mPostDisplayMode = PostModeNormal;
-  mCurrentPostCode = 0x00;
-  mCurrentStageNum = 0;
-  PostDisplayLiveFrame ();
+  ZeroMem (mStageResults, sizeof (mStageResults));
+  ZeroMem (mStageKnown, sizeof (mStageKnown));
+  ZeroMem (mStageCompleted, sizeof (mStageCompleted));
+  ZeroMem (mStageDurations, sizeof (mStageDurations));
+  ZeroMem (mCurrentDetailLabel, sizeof (mCurrentDetailLabel));
+  ZeroMem (mCurrentDetailValue, sizeof (mCurrentDetailValue));
+  ZeroMem (mCpuBrand, sizeof (mCpuBrand));
+  ZeroMem (mCpuLogicalCount, sizeof (mCpuLogicalCount));
+  ZeroMem (mCpuFamily, sizeof (mCpuFamily));
+  ZeroMem (mCpuModel, sizeof (mCpuModel));
+  ZeroMem (mCpuStepping, sizeof (mCpuStepping));
+  ZeroMem (mCpuCoreCount, sizeof (mCpuCoreCount));
+  ZeroMem (mCpuAvx2, sizeof (mCpuAvx2));
+  ZeroMem (mCpuReportedMhz, sizeof (mCpuReportedMhz));
+  ZeroMem (mMemoryAddressable, sizeof (mMemoryAddressable));
+  ZeroMem (mMemoryConventional, sizeof (mMemoryConventional));
+  ZeroMem (mMemorySmbios, sizeof (mMemorySmbios));
+  ZeroMem (mBootOrderSummary, sizeof (mBootOrderSummary));
+  ZeroMem (mBootOptionCount, sizeof (mBootOptionCount));
+  ZeroMem (mBootValidCount, sizeof (mBootValidCount));
+  ZeroMem (mBootInvalidCount, sizeof (mBootInvalidCount));
+  ZeroMem (mBootVolumeCount, sizeof (mBootVolumeCount));
+  ZeroMem (mPlatformName, sizeof (mPlatformName));
+  ZeroMem (mBiosVendor, sizeof (mBiosVendor));
+  ZeroMem (mBiosVersion, sizeof (mBiosVersion));
+  ZeroMem (mGpuPciIdentity, sizeof (mGpuPciIdentity));
+  ZeroMem (mDashboardEvents, sizeof (mDashboardEvents));
+  mDashboardEventHead = 0;
+  mDashboardEventCount = 0;
+  mDashboardEventTotal = 0;
+  mDashboardPage = 0;
+  mDashboardSelectedRegion = 0;
+  mDashboardLogFilter = 0;
+  mDashboardResultKnown = FALSE;
+  mDashboardOverallResult = PostResultNotPerformed;
+  mDashboardStartUs = PostGetTimeUs ();
+  ZeroMem (mPciDeviceLines, sizeof (mPciDeviceLines));
+  mPciDeviceCount = 0;
+  mPciReadErrors = 0;
+  mSataControllerCount = 0;
+  mNvmeControllerCount = 0;
+  mUsbControllerCount = 0;
+  mPciScanActive = FALSE;
+  mPciScanComplete = FALSE;
+  mActivityFrame = 0;
+  mCurrentStage = -1;
+  PostDisplayDrawPostPage (FALSE, NULL);
 }
-
-/* ===========================================================================
- *  PUBLIC API - STAGE HEADER
- * =========================================================================== */
 
 VOID
 PostDisplayStageHeader (
@@ -1226,91 +2910,25 @@ PostDisplayStageHeader (
   IN UINT8        PostCode
   )
 {
-  INT32 Row;
-
-  mCurrentPostCode = PostCode;
-  mCurrentStageNum = StageNumber;
-
+  (VOID)Name;
+  (VOID)PostCode;
+  mCurrentStage = StageNumber;
   if (StageNumber < PostStageCount) {
-    mPostDisplayStageResults[StageNumber] = PostResultNotPerformed;
-    mPostDisplayStageKnown[StageNumber] = TRUE;
+    mStageResults[StageNumber] = PostResultNotPerformed;
+    mStageKnown[StageNumber]   = TRUE;
+    mStageCompleted[StageNumber] = FALSE;
   }
-
-  if (!mPostDisplayLive) {
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L"  POST %02X", PostCode);
-    UiRenderResetColor ();
-    Print (L"  %-14s", Name != NULL ? Name : L"Unknown");
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"  STAGE %02u  ", StageNumber);
-    UiRenderColor (WS_COLOR_CYAN);
-    Print (L"[>> RUNNING]");
-    UiRenderResetColor ();
-    Print (L"\n");
-    return;
-  }
-
-  if (mSeqTableRowCount <= 0) {
-    return;
-  }
-
-  if (StageNumber == 0) {
-    StageNumber = 1;
-  }
-
-  if (StageNumber > (UINT8)mSeqTableRowCount) {
-    //
-    // The sequence area is a rolling viewport. Overwrite only the current
-    // slot so the previous visible stages remain on screen.
-    //
-    Row = mSeqTableFirstRow + ((StageNumber - 1) % (UINT8)mSeqTableRowCount);
-  } else {
-    Row = mSeqTableFirstRow + ((StageNumber > 0) ? StageNumber - 1 : 0);
-  }
-
-  PostDisplayDrawSequenceRow (Row, StageNumber - 1, PostCode,
-    Name != NULL ? Name : L"Unknown", 0, PostResultPass, TRUE);
-
-  mPostDisplayCurrentStageRow = Row;
-
-  PostDisplayDrawCurrentOpContent (PostCode, Name, StageNumber);
-  PostDisplayDrawCurrentOpFrame ();
-
-  PostDisplayDrawHwStatusDots (NULL);
-
-  PostDisplayDrawHeader ();
-
-  PostDisplayDrawStatusBar (PostCode, StageNumber, PostResultPass, 0);
-
-  if (mPostDisplayMode != PostModeQuick) {
-    PostDisplayNoiseRender ();
-  }
-
-  //
-  // Drop the previous stage's detail lines (the badge and progress bar
-  // live outside this region) and refresh the live QUICK INFO values that
-  // change per stage: POST CODE, STAGES, ISSUES and UPTIME.
-  //
-  {
-    INT32 DetailRow;
-    INT32 BadgeCol;
-
-    BadgeCol = mLeftColEnd - 14;
-    DetailRow = mCurrentOpStartRow + 1;
-    while (DetailRow < mCurrentOpEndRow) {
-      UiRenderClearRowRegion (DetailRow, 1, BadgeCol - 1);
-      DetailRow++;
+  ZeroMem (mCurrentDetailLabel, sizeof (mCurrentDetailLabel));
+  ZeroMem (mCurrentDetailValue, sizeof (mCurrentDetailValue));
+  mActivityFrame++;
+  if (mPostLive) {
+    if (mDashboardMode) {
+      PostDisplayRefreshDashboard ();
+    } else {
+      PostDisplayDrawLiveStatus (mFrameTop + 12, FALSE);
     }
   }
-
-  mDetailWriteRow = mCurrentOpStartRow + 1;
-
-  PostDisplayDrawQuickInfoFrame ();
 }
-
-/* ===========================================================================
- *  PUBLIC API - DETAIL DISPLAY
- * =========================================================================== */
 
 VOID
 PostDisplayDetail (
@@ -1318,36 +2936,112 @@ PostDisplayDetail (
   IN CONST CHAR16 *Value
   )
 {
-  if (Label == NULL) {
-    return;
+  PostDisplayCopyText (
+    mCurrentDetailLabel,
+    sizeof (mCurrentDetailLabel),
+    Label
+    );
+  PostDisplayCopyText (
+    mCurrentDetailValue,
+    sizeof (mCurrentDetailValue),
+    Value
+    );
+  if (Label != NULL && Value != NULL) {
+    if (StrCmp (Label, L"Brand") == 0) {
+      PostDisplayCopyText (mCpuBrand, sizeof (mCpuBrand), Value);
+    } else if (StrCmp (Label, L"Logical CPUs") == 0) {
+      PostDisplayCopyText (mCpuLogicalCount, sizeof (mCpuLogicalCount), Value);
+    } else if (StrCmp (Label, L"Family") == 0) {
+      PostDisplayCopyText (mCpuFamily, sizeof (mCpuFamily), Value);
+    } else if (StrCmp (Label, L"Model") == 0) {
+      PostDisplayCopyText (mCpuModel, sizeof (mCpuModel), Value);
+    } else if (StrCmp (Label, L"Stepping") == 0) {
+      PostDisplayCopyText (mCpuStepping, sizeof (mCpuStepping), Value);
+    } else if (StrCmp (Label, L"AVX2") == 0) {
+      PostDisplayCopyText (mCpuAvx2, sizeof (mCpuAvx2), Value);
+    } else if (StrCmp (Label, L"CPU Speed (MHz)") == 0) {
+      UnicodeSPrint (
+        mCpuReportedMhz,
+        sizeof (mCpuReportedMhz),
+        L"SMBIOS speed: %s MHz",
+        Value
+        );
+    } else if (StrCmp (Label, L"CPU Cores") == 0) {
+      UnicodeSPrint (
+        mCpuCoreCount,
+        sizeof (mCpuCoreCount),
+        L"SMBIOS cores: %s",
+        Value
+        );
+    } else if (StrCmp (Label, L"Addressable RAM (MB)") == 0) {
+      PostDisplayCopyText (mMemoryAddressable, sizeof (mMemoryAddressable), Value);
+    } else if (StrCmp (Label, L"Conventional RAM (MB)") == 0) {
+      PostDisplayCopyText (mMemoryConventional, sizeof (mMemoryConventional), Value);
+    } else if (StrCmp (Label, L"SMBIOS Memory") == 0) {
+      PostDisplayCopyText (mMemorySmbios, sizeof (mMemorySmbios), Value);
+    } else if (StrCmp (Label, L"Platform") == 0) {
+      PostDisplayCopyText (mPlatformName, sizeof (mPlatformName), Value);
+    } else if (StrCmp (Label, L"BIOS Vendor") == 0) {
+      PostDisplayCopyText (mBiosVendor, sizeof (mBiosVendor), Value);
+    } else if (StrCmp (Label, L"BIOS Version") == 0) {
+      PostDisplayCopyText (mBiosVersion, sizeof (mBiosVersion), Value);
+    } else if (StrCmp (Label, L"Boot Order") == 0) {
+      PostDisplayCopyText (mBootOrderSummary, sizeof (mBootOrderSummary), Value);
+    } else if (StrCmp (Label, L"Boot Options") == 0) {
+      PostDisplayCopyText (mBootOptionCount, sizeof (mBootOptionCount), Value);
+    } else if (StrCmp (Label, L"Valid Entries") == 0) {
+      PostDisplayCopyText (mBootValidCount, sizeof (mBootValidCount), Value);
+    } else if (StrCmp (Label, L"Invalid Entries") == 0) {
+      PostDisplayCopyText (mBootInvalidCount, sizeof (mBootInvalidCount), Value);
+    } else if (StrCmp (Label, L"Bootable Volumes") == 0) {
+      PostDisplayCopyText (mBootVolumeCount, sizeof (mBootVolumeCount), Value);
+    }
   }
+  mActivityFrame++;
+  if (mPostLive) {
+    PostDisplayRefreshLive ();
+    if (mDashboardMode && Label != NULL) {
+      INT32 RightBound;
+      INT32 RightWidth;
+      INT32 LeftWidth;
 
-  if (mPostDisplayLive) {
-    PostDisplayDrawCurrentOpDetails (Label, Value);
-    return;
+      RightBound = mScreenCols - 2;
+      RightWidth = RightBound - 67 + 1;
+      LeftWidth = RightWidth / 2;
+      if (StrCmp (Label, L"Brand") == 0 ||
+          StrCmp (Label, L"Logical CPUs") == 0 ||
+          StrCmp (Label, L"Family") == 0 ||
+          StrCmp (Label, L"Model") == 0 ||
+          StrCmp (Label, L"Stepping") == 0 ||
+          StrCmp (Label, L"AVX2") == 0 ||
+          StrCmp (Label, L"CPU Cores") == 0 ||
+          StrCmp (Label, L"CPU Speed (MHz)") == 0) {
+        PostDisplayDrawDashboardDevices (67, 67 + LeftWidth - 1, FALSE);
+      }
+      if (StrCmp (Label, L"SMBIOS Memory") == 0) {
+        PostDisplayDrawDashboardMemory (&mDashboardMemorySnapshot);
+      }
+      if (StrCmp (Label, L"Platform") == 0 ||
+          StrCmp (Label, L"BIOS Vendor") == 0 ||
+          StrCmp (Label, L"BIOS Version") == 0) {
+        PostDisplayDrawDashboardHeader (FALSE, NULL);
+      }
+      PostDisplayDrawDashboardFooter ();
+    }
   }
-
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"    %-22s", Label);
-  UiRenderResetColor ();
-  Print (L" %s\n", Value != NULL ? Value : L"-");
 }
 
 VOID
 PostDisplayDetailInt (
   IN CONST CHAR16 *Label,
-  IN UINT64        Value
+  IN UINT64       Value
   )
 {
-  CHAR16 ValueStr[32];
+  CHAR16 Text[24];
 
-  UnicodeSPrint (ValueStr, sizeof (ValueStr), L"%lu", Value);
-  PostDisplayDetail (Label, ValueStr);
+  UnicodeSPrint (Text, sizeof (Text), L"%Lu", Value);
+  PostDisplayDetail (Label, Text);
 }
-
-/* ===========================================================================
- *  PUBLIC API - STAGE RESULT
- * =========================================================================== */
 
 VOID
 PostDisplayStageResult (
@@ -1358,48 +3052,28 @@ PostDisplayStageResult (
   IN UINT64         DurationUs
   )
 {
-  CHAR16 DurationStr[32];
+  (VOID)PostCode;
+  (VOID)Name;
+  (VOID)DurationUs;
 
-  PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
-
-  if (StageNumber < PostStageCount) {
-    mPostDisplayStageResults[StageNumber] = Result;
-    mPostDisplayStageKnown[StageNumber] = TRUE;
+  if (StageNumber < PostStageCount && Result < PostResultCount) {
+    mStageResults[StageNumber] = Result;
+    mStageKnown[StageNumber]   = TRUE;
+    mStageCompleted[StageNumber] = TRUE;
+    mStageDurations[StageNumber] = DurationUs;
   }
 
-  if (mPostDisplayLive) {
-    //
-    // Entry/Complete are bookend stages without a sequence row. Repaint the
-    // row and status bar only when this stage owns one; every completion
-    // still refreshes the hardware dots, the QUICK INFO counters and the
-    // trace view so nothing on the live frame goes stale.
-    //
-    if (mPostDisplayCurrentStageRow >= 0 && StageNumber == mCurrentStageNum) {
-      PostDisplayDrawSequenceRow (mPostDisplayCurrentStageRow, StageNumber - 1,
-        PostCode, Name != NULL ? Name : L"Unknown", DurationUs, Result, FALSE);
-      PostDisplayDrawStatusBar (PostCode, StageNumber, Result, DurationUs);
+  mActivityFrame++;
+  if (mPostLive) {
+    if (mDashboardMode) {
+      PostDisplayDrawDashboardStage (StageNumber, NULL);
+      PostDisplayDrawDashboardLogs ();
+      PostDisplayRefreshDashboard ();
+    } else {
+      PostDisplayRefreshLive ();
     }
-
-    PostDisplayDrawHwStatusDots (NULL);
-    PostDisplayDrawQuickInfoFrame ();
-    PostDisplayNoiseRender ();
-    return;
   }
-
-  Print (L"    RESULT       ");
-  UiRenderColor (PostDisplayResultColor (Result));
-  Print (L"[%s]", PostDisplayResultLabel (Result));
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  POST 0x%02X  %-14s  %10s", PostCode,
-    Name != NULL ? Name : L"Unknown", DurationStr);
-  UiRenderResetColor ();
-  Print (L"\n\n");
 }
-
-/* ===========================================================================
- *  PUBLIC API - LEGACY RESULT
- * =========================================================================== */
 
 VOID
 PostDisplayResult (
@@ -1407,66 +3081,8 @@ PostDisplayResult (
   IN UINT64         DurationUs
   )
 {
-  CHAR16 DurationStr[32];
-
-  PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
-
-  Print (L"    RESULT       ");
-  UiRenderColor (PostDisplayResultColor (Result));
-  Print (L"[%s]", PostDisplayResultLabel (Result));
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %10s", DurationStr);
-  UiRenderResetColor ();
-  Print (L"\n\n");
-}
-
-/* ===========================================================================
- *  PUBLIC API - SUMMARY
- * =========================================================================== */
-
-STATIC
-VOID
-PostDisplaySummaryStats (
-  IN WS_POST_MANAGER_CONTEXT *Context,
-  IN INT32 StartRow
-  )
-{
-  CHAR16 TotalStr[32];
-
-  PostDisplayFormatDuration (Context->TotalDurationUs, TotalStr, sizeof (TotalStr));
-
-  UiRenderDrawBoxTitle (StartRow, 1, mLeftColEnd - 1, L"RESULT");
-
-  UiRenderClearRowRegion (StartRow + 1, 2, mLeftColEnd - 2);
-  UiRenderSetCursor (2, StartRow + 1);
-  Print (L"  %-16s", L"OVERALL");
-  UiRenderColor (PostDisplayResultColor (Context->OverallResult));
-  Print (L"[%s]", PostDisplayResultLabel (Context->OverallResult));
-  UiRenderResetColor ();
-
-  UiRenderClearRowRegion (StartRow + 2, 2, mLeftColEnd - 2);
-  UiRenderSetCursor (2, StartRow + 2);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %-16s", L"Elapsed");
-  UiRenderResetColor ();
-  Print (L" %s", TotalStr);
-
-  UiRenderClearRowRegion (StartRow + 3, 2, mLeftColEnd - 2);
-  UiRenderSetCursor (2, StartRow + 3);
-  UiRenderColor (WS_COLOR_PASS);
-  Print (L"PASS %u", Context->Stats.PassCount);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  ");
-  UiRenderColor (WS_COLOR_WARN);
-  Print (L"WARN %u", Context->Stats.WarningCount);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  ");
-  UiRenderColor (WS_COLOR_ERROR);
-  Print (L"FAIL %u", Context->Stats.ErrorCount);
-  UiRenderResetColor ();
-
-  UiRenderDrawBoxEnd (StartRow + 4, 1, mLeftColEnd - 1);
+  (VOID)Result;
+  (VOID)DurationUs;
 }
 
 VOID
@@ -1474,262 +3090,586 @@ PostDisplaySummary (
   IN WS_POST_MANAGER_CONTEXT *Context
   )
 {
-  UINTN Index;
-  INT32 Row;
-  CHAR16 SlowestStr[32];
-  CHAR16 FastestStr[32];
-
   if (Context == NULL) {
     return;
   }
-
-  PostDisplayInitLayout ();
-
-  if (mPostDisplayLive) {
-    UiRenderClearScreen ();
-    mPostDisplayLive = FALSE;
-  }
-
-  UiRenderSetCursor (0, 0);
-  UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
-
-  UiRenderSetCursor (0, 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"| ");
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L"WS.FIRMWARE POST | POST SEQUENCE SUMMARY");
-  UiRenderResetColor ();
-  UiRenderPadTo (mScreenCols - 2);
-  UiRenderSetCursor (mScreenCols - 2, 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"|");
-
-  UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
-
-  UiRenderSetCursor (0, 3);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L" #  STAGE           POST    TIME       STATUS");
-  UiRenderResetColor ();
-
-  Row = 4;
-  for (Index = 0; Index < Context->StageCount; Index++) {
-    if (Context->Stages[Index].Stage == PostStageEntry ||
-        Context->Stages[Index].Stage == PostStageComplete) {
-      continue;
-    }
-
-    if (Row >= mStatusRow) {
-      break;
-    }
-
-    PostDisplayDrawSequenceRow (Row, (UINT8)Index,
-      Context->Stages[Index].PostCode,
-      PostGetStageName (Context->Stages[Index].Stage),
-      Context->Stages[Index].DurationUs,
-      Context->Stages[Index].Result,
-      FALSE);
-    Row++;
-  }
-
-  if (Row + 5 < mStatusRow) {
-    PostDisplaySummaryStats (Context, Row + 1);
-  }
-
-  if (Context->Stats.SlowestStageUs > 0 && Row + 7 < mStatusRow) {
-    PostDisplayFormatDuration (Context->Stats.SlowestStageUs, SlowestStr, sizeof (SlowestStr));
-    UiRenderSetCursor (2, Row + 7);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"Slowest: %s", SlowestStr);
-    UiRenderResetColor ();
-  }
-
-  if (Context->Stats.FastestStageUs > 0 && Row + 8 < mStatusRow) {
-    PostDisplayFormatDuration (Context->Stats.FastestStageUs, FastestStr, sizeof (FastestStr));
-    UiRenderSetCursor (2, Row + 8);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"Fastest: %s", FastestStr);
-    UiRenderResetColor ();
-  }
-
-  PostDisplayDrawStatusBar (
-    Context->Stages[Context->StageCount > 0 ? Context->StageCount - 1 : 0].PostCode,
-    (UINT8)Context->StageCount,
-    Context->OverallResult,
-    Context->TotalDurationUs);
+  mCurrentStage = -1;
+  PostDisplayDrawPostPage (TRUE, Context);
 }
-
-/* ===========================================================================
- *  PUBLIC API - COMPACT SUMMARY
- * =========================================================================== */
 
 VOID
 PostDisplayCompactSummary (
   IN WS_POST_MANAGER_CONTEXT *Context
   )
 {
-  UINTN Index;
-  CHAR16 DurationStr[32];
-
-  if (Context == NULL) {
-    return;
-  }
-
-  PostDisplayInitLayout ();
-  mPostDisplayLive = FALSE;
-  UiRenderClearScreen ();
-  UiRenderResetColor ();
-  UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
-
-  UiRenderSetCursor (0, 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"| ");
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L"WS.FIRMWARE POST | COMPACT DIAGNOSTICS");
-  UiRenderResetColor ();
-  UiRenderPadTo (mScreenCols - 2);
-  UiRenderSetCursor (mScreenCols - 2, 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"|");
-
-  UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
-
-  for (Index = 0; Index < Context->StageCount; Index++) {
-    if (Context->Stages[Index].Stage == PostStageEntry ||
-        Context->Stages[Index].Stage == PostStageComplete) {
-      continue;
-    }
-
-    PostDisplayFormatDuration (
-      Context->Stages[Index].DurationUs,
-      DurationStr,
-      sizeof (DurationStr)
-      );
-
-    if (mScreenCols >= 60) {
-      Print (L"  %02X  %-14s  ",
-        Context->Stages[Index].PostCode,
-        PostGetStageName (Context->Stages[Index].Stage));
-
-      UiRenderColor (PostDisplayResultColor (Context->Stages[Index].Result));
-      Print (L"[%s]", PostDisplayResultLabel (Context->Stages[Index].Result));
-      UiRenderResetColor ();
-      Print (L" %10s\n", DurationStr);
-    } else {
-      INT32 NameLimit;
-      INT32 NameLen;
-      INT32 NameIndex;
-
-      NameLimit = mScreenCols - 16;
-      if (NameLimit < 1) {
-        NameLimit = 1;
-      }
-      NameLen = UiRenderStrLen (PostGetStageName (Context->Stages[Index].Stage));
-
-      Print (L"  %02X ", Context->Stages[Index].PostCode);
-      for (NameIndex = 0; NameIndex < NameLen && NameIndex < NameLimit; NameIndex++) {
-        Print (L"%c", PostGetStageName (Context->Stages[Index].Stage)[NameIndex]);
-      }
-      Print (L" ");
-      UiRenderColor (PostDisplayResultColor (Context->Stages[Index].Result));
-      Print (L"%s", PostDisplayResultLabel (Context->Stages[Index].Result));
-      UiRenderResetColor ();
-      if (mScreenCols >= 40) {
-        Print (L" %s", DurationStr);
-      }
-      Print (L"\n");
-    }
-  }
-
-  Print (L"\n  RESULT  ");
-  UiRenderColor (PostDisplayResultColor (Context->OverallResult));
-  Print (L"[%s]", PostDisplayResultLabel (Context->OverallResult));
-  UiRenderResetColor ();
-  Print (L"\n\n");
+  PostDisplaySummary (Context);
 }
 
-/* ===========================================================================
- *  PUBLIC API - MODE SELECTION
- * =========================================================================== */
+VOID
+PostDisplaySetupPage (
+  IN CONST WS_POST_MANAGER_CONTEXT *Context,
+  IN UINTN                         SelectedPage,
+  IN CONST WS_UI_SETTINGS          *Settings,
+  IN BOOLEAN                       SettingsDirty,
+  IN EFI_STATUS                    SettingsStatus
+  )
+{
+  STATIC CONST CHAR16 *Pages[] = {
+    L"Main",
+    L"Advanced",
+    L"Security",
+    L"Boot",
+    L"Save & Exit"
+  };
+  CONST CHAR16 *CpuDetail;
+  CONST CHAR16 *MemoryDetail;
+  CONST CHAR16 *BootDetail;
+  CHAR16       BuildDate[16];
+  CHAR16       Version[16];
+  CHAR16       VersionLine[48];
+  CHAR16       Line[WS_UI_MAX_TEXT];
+  CHAR16       SecureBoot[32];
+  CHAR16       SetupMode[32];
+  CHAR16       Tpm2[32];
+  STATIC CONST CHAR16 *PostModes[] = {
+    L"QUICK", L"NORMAL", L"EXTENDED", L"DIAGNOSTIC"
+  };
+  CHAR16       DelayText[32];
+  CHAR16       SaveText[64];
+  UINTN        Index;
+  UINTN        Page;
+  UINTN        VisibleStages;
+  INT32        Row;
+  UINT8        DefaultMode;
+  UINT8        ContinueSeconds;
+
+  if (SelectedPage >= ARRAY_SIZE (Pages)) {
+    SelectedPage = 0;
+  }
+  Page = SelectedPage;
+  DefaultMode = (Settings != NULL && Settings->DefaultPostMode < ARRAY_SIZE (PostModes))
+                  ? Settings->DefaultPostMode
+                  : PostModeNormal;
+  ContinueSeconds = (Settings != NULL) ? Settings->ContinueSeconds : 10;
+
+  CpuDetail = L"Not reported";
+  MemoryDetail = L"Not reported";
+  BootDetail = L"Not reported";
+  if (Context != NULL) {
+    for (Index = 0; Index < Context->StageCount; Index++) {
+      switch (Context->Stages[Index].Stage) {
+        case PostStageCpu:
+          CpuDetail = Context->Stages[Index].Detail;
+          break;
+        case PostStageMemory:
+          MemoryDetail = Context->Stages[Index].Detail;
+          break;
+        case PostStageBoot:
+          BootDetail = Context->Stages[Index].Detail;
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  PostDisplayInitPage ();
+  PostDisplayGetVersion (Version, sizeof (Version));
+  UiRenderResetColor ();
+  (VOID)UiRenderClearScreen ();
+  PostDisplayWriteAt (1, 2, L"UEFI", WS_COLOR_BRIGHT);
+  PostDisplayDrawFrame (1, 4, mScreenCols - 2, mScreenRows - 2, WS_COLOR_DIM);
+
+  PostDisplayWriteAt (5, 3, L"|> North Assembly", WS_COLOR_BRIGHT);
+  UnicodeSPrint (VersionLine, sizeof (VersionLine), L"NA.FIRMWARE v%s", Version);
+  PostDisplayWriteRight (5, mScreenCols - 4, L"UEFI Setup Utility", WS_COLOR_NORMAL);
+  PostDisplayWriteRight (6, mScreenCols - 4, VersionLine, WS_COLOR_NORMAL);
+  UiRenderColor (WS_COLOR_DIM);
+  UiRenderDrawHLine (7, 2, mScreenCols - 2, L'|', L'-', L'|');
+  UiRenderResetColor ();
+
+  for (Index = 0; Index < ARRAY_SIZE (Pages); Index++) {
+    Row = 9 + (INT32)Index * 2;
+    if (UiRenderSetCursor (3, Row)) {
+      UiRenderColor ((Index == Page) ? WS_COLOR_HIGHLIGHT : WS_COLOR_NORMAL);
+      UiRenderPrintf (L" %-16s", Pages[Index]);
+      UiRenderResetColor ();
+    }
+  }
+
+  PostDisplayDrawFrame (24, 8, mScreenCols - 4, mScreenRows - 4, WS_COLOR_ACCENT);
+  switch (Page) {
+    case 0:
+      PostDisplayWriteAt (9, 26, L"System Information", WS_COLOR_ACCENT);
+      PostDisplayWriteAt (11, 27, L"CPU Type", WS_COLOR_NORMAL);
+      PostDisplayWriteAt (11, 43, CpuDetail, WS_COLOR_BRIGHT);
+      PostDisplayWriteAt (13, 27, L"Total Memory", WS_COLOR_NORMAL);
+      PostDisplayWriteAt (13, 43, MemoryDetail, WS_COLOR_BRIGHT);
+      PostDisplayWriteAt (15, 27, L"BIOS Version", WS_COLOR_NORMAL);
+      UnicodeSPrint (Line, sizeof (Line), L"NA-%s (UEFI)", Version);
+      PostDisplayWriteAt (15, 43, Line, WS_COLOR_BRIGHT);
+      PostDisplayGetBuildDate (BuildDate, sizeof (BuildDate));
+      PostDisplayWriteAt (17, 27, L"Build Date", WS_COLOR_NORMAL);
+      PostDisplayWriteAt (17, 43, BuildDate, WS_COLOR_BRIGHT);
+      break;
+
+    case 1:
+      PostDisplayWriteAt (9, 26, L"POST Diagnostics", WS_COLOR_ACCENT);
+      VisibleStages = (Context != NULL) ? Context->StageCount : 0;
+      if (VisibleStages > 9) {
+        VisibleStages = 9;
+      }
+      for (Index = 0; Index < VisibleStages; Index++) {
+        Row = 11 + (INT32)Index;
+        UnicodeSPrint (
+          Line,
+          sizeof (Line),
+          L"%-14s  %s",
+          PostGetStageName (Context->Stages[Index].Stage),
+          PostDisplayResultLabel (Context->Stages[Index].Result)
+          );
+        PostDisplayWriteAt (
+          Row,
+          27,
+          Line,
+          PostDisplayResultColor (Context->Stages[Index].Result)
+          );
+      }
+      break;
+
+    case 2:
+      PostDisplayWriteAt (9, 26, L"Security", WS_COLOR_ACCENT);
+      PostDisplayReadSecurityState (
+        SecureBoot,
+        sizeof (SecureBoot),
+        SetupMode,
+        sizeof (SetupMode),
+        Tpm2,
+        sizeof (Tpm2)
+        );
+      PostDisplayWriteAt (11, 27, L"Secure Boot", WS_COLOR_NORMAL);
+      PostDisplayWriteField (11, 48, 24, SecureBoot, WS_COLOR_BRIGHT);
+      PostDisplayWriteAt (13, 27, L"UEFI Setup Mode", WS_COLOR_NORMAL);
+      PostDisplayWriteField (13, 48, 24, SetupMode, WS_COLOR_BRIGHT);
+      PostDisplayWriteAt (15, 27, L"TPM 2.0 protocol", WS_COLOR_NORMAL);
+      PostDisplayWriteField (15, 48, 24, Tpm2, WS_COLOR_BRIGHT);
+      break;
+
+    case 3:
+      PostDisplayWriteAt (9, 26, L"Boot Configuration", WS_COLOR_ACCENT);
+      PostDisplayWriteAt (11, 27, L"Detected boot options", WS_COLOR_NORMAL);
+      PostDisplayWriteAt (12, 27, BootDetail, WS_COLOR_BRIGHT);
+      PostDisplayWriteAt (14, 27, L"Default POST mode", WS_COLOR_NORMAL);
+      PostDisplayWriteAt (
+        14,
+        48,
+        PostModes[DefaultMode],
+        WS_COLOR_BRIGHT
+        );
+      PostDisplayWriteAt (16, 27, L"POST handoff delay", WS_COLOR_NORMAL);
+      if (ContinueSeconds == 0) {
+        CopyMem (DelayText, L"Wait for key", sizeof (L"Wait for key"));
+      } else {
+        UnicodeSPrint (DelayText, sizeof (DelayText), L"%u seconds", ContinueSeconds);
+      }
+      PostDisplayWriteAt (16, 48, DelayText, WS_COLOR_BRIGHT);
+      if (SettingsDirty) {
+        CopyMem (SaveText, L"Unsaved changes - press S to save", sizeof (L"Unsaved changes - press S to save"));
+        PostDisplayWriteAt (18, 27, SaveText, WS_COLOR_WARN);
+      } else if (SettingsStatus == EFI_NOT_FOUND) {
+        PostDisplayWriteAt (18, 27, L"Defaults active - press S to save", WS_COLOR_WARN);
+      } else if (EFI_ERROR (SettingsStatus)) {
+        UnicodeSPrint (SaveText, sizeof (SaveText), L"Settings error: %r", SettingsStatus);
+        PostDisplayWriteAt (18, 27, SaveText, WS_COLOR_ERROR);
+      } else {
+        PostDisplayWriteAt (18, 27, L"Settings are stored in NVRAM", WS_COLOR_PASS);
+      }
+      break;
+
+    case 4:
+      PostDisplayWriteAt (9, 26, L"Save & Exit", WS_COLOR_ACCENT);
+      PostDisplayWriteAt (11, 27, L"No firmware settings were changed.", WS_COLOR_NORMAL);
+      PostDisplayWriteAt (13, 27, L"Press Enter or Esc to return to the POST summary.", WS_COLOR_NORMAL);
+      break;
+  }
+
+  PostDisplayWriteAt (
+    mScreenRows - 3,
+    3,
+    L"Arrows: Page M: Mode T: Delay S: Save D: Devices L: Logs H: History",
+    WS_COLOR_NORMAL
+    );
+}
+
+VOID
+PostDisplayBiosSetupPage (
+  IN CONST WS_POST_MANAGER_CONTEXT *Context,
+  IN UINTN                         SelectedPage,
+  IN CONST WS_UI_SETTINGS          *Settings,
+  IN BOOLEAN                       SettingsDirty,
+  IN EFI_STATUS                    SettingsStatus
+  )
+{
+  STATIC CONST CHAR16 *Pages[] = {
+    L"Main",
+    L"Advanced",
+    L"Boot",
+    L"Security",
+    L"Save & Exit"
+  };
+  STATIC CONST INT32 TabColumns[] = { 4, 14, 27, 37, 50 };
+  CONST CHAR16       *CpuDetail;
+  CONST CHAR16       *MemoryDetail;
+  CONST CHAR16       *BootDetail;
+  EFI_TIME            CurrentTime;
+  CHAR16              TimeText[16];
+  CHAR16              DateText[16];
+  CHAR16              BuildDate[16];
+  CHAR16              Version[16];
+  CHAR16              Line[WS_UI_MAX_TEXT];
+  CHAR16              SecureBoot[32];
+  CHAR16              SetupMode[32];
+  CHAR16              Tpm2[32];
+  STATIC CONST CHAR16 *PostModes[] = {
+    L"QUICK", L"NORMAL", L"EXTENDED", L"DIAGNOSTIC"
+  };
+  CHAR16              DelayText[32];
+  CHAR16              SaveText[64];
+  UINTN               Index;
+  UINTN               VisibleStages;
+  INT32               Row;
+  UINTN               BodyText;
+  UINTN               BodyValue;
+  UINTN               SelectedTab;
+  UINT8               DefaultMode;
+  UINT8               ContinueSeconds;
+
+  BodyText  = EFI_TEXT_ATTR (EFI_BLUE, EFI_LIGHTGRAY);
+  BodyValue = EFI_TEXT_ATTR (EFI_LIGHTBLUE, EFI_LIGHTGRAY);
+  if (SelectedPage >= ARRAY_SIZE (Pages)) {
+    SelectedPage = 0;
+  }
+  DefaultMode = (Settings != NULL && Settings->DefaultPostMode < ARRAY_SIZE (PostModes))
+                  ? Settings->DefaultPostMode
+                  : PostModeNormal;
+  ContinueSeconds = (Settings != NULL) ? Settings->ContinueSeconds : 10;
+
+  CpuDetail = L"Not reported";
+  MemoryDetail = L"Not reported";
+  BootDetail = L"Not reported";
+  if (Context != NULL) {
+    for (Index = 0; Index < Context->StageCount; Index++) {
+      switch (Context->Stages[Index].Stage) {
+        case PostStageCpu:
+          CpuDetail = Context->Stages[Index].Detail;
+          break;
+        case PostStageMemory:
+          MemoryDetail = Context->Stages[Index].Detail;
+          break;
+        case PostStageBoot:
+          BootDetail = Context->Stages[Index].Detail;
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  PostDisplayInitPage ();
+  UiRenderResetColor ();
+  (VOID)UiRenderClearScreen ();
+  PostDisplayDrawFrame (1, 4, mScreenCols - 2, mScreenRows - 2, WS_COLOR_DIM);
+  PostDisplayWriteAt (1, 2, L"BIOS", WS_COLOR_BRIGHT);
+
+  PostDisplayFillRow (
+    5,
+    3,
+    mScreenCols - 4,
+    EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
+    );
+  PostDisplayWriteAt (
+    5,
+    23,
+    L"North Assembly - BIOS Setup Utility",
+    EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
+    );
+
+  PostDisplayFillRow (
+    7,
+    3,
+    mScreenCols - 4,
+    EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
+    );
+  for (Index = 0; Index < ARRAY_SIZE (Pages); Index++) {
+    SelectedTab = (Index == SelectedPage)
+                    ? EFI_TEXT_ATTR (EFI_BLUE, EFI_LIGHTGRAY)
+                    : EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE);
+    if (Index == SelectedPage) {
+      PostDisplayFillRow (
+        7,
+        TabColumns[Index],
+        TabColumns[Index] + (INT32)UiRenderStrLen (Pages[Index]) + 1,
+        SelectedTab
+        );
+    }
+    PostDisplayWriteField (
+      7,
+      TabColumns[Index] + 1,
+      (INT32)UiRenderStrLen (Pages[Index]),
+      Pages[Index],
+      SelectedTab
+      );
+  }
+
+  for (Row = 8; Row < mScreenRows - 3; Row++) {
+    PostDisplayFillRow (Row, 3, mScreenCols - 4, BodyText);
+    PostDisplayWriteAt (Row, 53, L"|", BodyText);
+  }
+
+  switch (SelectedPage) {
+    case 0:
+      if (gRT != NULL && !EFI_ERROR (gRT->GetTime (&CurrentTime, NULL))) {
+        UnicodeSPrint (
+          TimeText,
+          sizeof (TimeText),
+          L"%02u:%02u:%02u",
+          CurrentTime.Hour,
+          CurrentTime.Minute,
+          CurrentTime.Second
+          );
+        UnicodeSPrint (
+          DateText,
+          sizeof (DateText),
+          L"%04u-%02u-%02u",
+          CurrentTime.Year,
+          CurrentTime.Month,
+          CurrentTime.Day
+          );
+      } else {
+        CopyMem (TimeText, L"Unavailable", sizeof (L"Unavailable"));
+        CopyMem (DateText, L"Unavailable", sizeof (L"Unavailable"));
+      }
+
+      PostDisplayWriteAt (9, 5, L"System Time", BodyText);
+      PostDisplayWriteField (9, 26, 26, TimeText, BodyValue);
+      PostDisplayWriteAt (10, 5, L"System Date", BodyText);
+      PostDisplayWriteField (10, 26, 26, DateText, BodyValue);
+      PostDisplayWriteAt (13, 5, L"CPU Type", BodyText);
+      PostDisplayWriteField (13, 26, 26, CpuDetail, BodyValue);
+      PostDisplayWriteAt (14, 5, L"Total Memory", BodyText);
+      PostDisplayWriteField (14, 26, 26, MemoryDetail, BodyValue);
+      PostDisplayWriteAt (15, 5, L"BIOS Version", BodyText);
+      PostDisplayGetVersion (Version, sizeof (Version));
+      UnicodeSPrint (Line, sizeof (Line), L"NA-%s", Version);
+      PostDisplayWriteField (15, 26, 26, Line, BodyValue);
+      PostDisplayWriteAt (16, 5, L"Build Date", BodyText);
+      PostDisplayGetBuildDate (BuildDate, sizeof (BuildDate));
+      PostDisplayWriteField (16, 26, 26, BuildDate, BodyValue);
+      break;
+
+    case 1:
+      PostDisplayWriteAt (9, 5, L"POST Stage Results", BodyValue);
+      VisibleStages = (Context != NULL) ? Context->StageCount : 0;
+      if (VisibleStages > 8) {
+        VisibleStages = 8;
+      }
+      for (Index = 0; Index < VisibleStages; Index++) {
+        Row = 10 + (INT32)Index;
+        UnicodeSPrint (
+          Line,
+          sizeof (Line),
+          L"%-14s %s",
+          PostGetStageName (Context->Stages[Index].Stage),
+          PostDisplayResultLabel (Context->Stages[Index].Result)
+          );
+        PostDisplayWriteField (Row, 5, 45, Line, BodyText);
+      }
+      break;
+
+    case 2:
+      PostDisplayWriteAt (9, 5, L"Boot Configuration", BodyValue);
+      PostDisplayWriteAt (11, 5, L"Detected boot options", BodyText);
+      PostDisplayWriteField (12, 5, 45, BootDetail, BodyValue);
+      PostDisplayWriteAt (14, 5, L"Default POST mode", BodyText);
+      PostDisplayWriteField (14, 26, 26, PostModes[DefaultMode], BodyValue);
+      PostDisplayWriteAt (15, 5, L"POST handoff delay", BodyText);
+      if (ContinueSeconds == 0) {
+        CopyMem (DelayText, L"Wait for key", sizeof (L"Wait for key"));
+      } else {
+        UnicodeSPrint (DelayText, sizeof (DelayText), L"%u seconds", ContinueSeconds);
+      }
+      PostDisplayWriteField (15, 26, 26, DelayText, BodyValue);
+      if (SettingsDirty) {
+        CopyMem (SaveText, L"Unsaved - press S to save", sizeof (L"Unsaved - press S to save"));
+        PostDisplayWriteField (17, 5, 45, SaveText, BodyValue);
+      } else if (SettingsStatus == EFI_NOT_FOUND) {
+        PostDisplayWriteField (17, 5, 45, L"Defaults active - press S to save", BodyValue);
+      } else if (EFI_ERROR (SettingsStatus)) {
+        UnicodeSPrint (SaveText, sizeof (SaveText), L"Settings error: %r", SettingsStatus);
+        PostDisplayWriteField (17, 5, 45, SaveText, WS_COLOR_ERROR);
+      } else {
+        PostDisplayWriteField (17, 5, 45, L"Settings stored in NVRAM", BodyValue);
+      }
+      break;
+
+    case 3:
+      PostDisplayWriteAt (9, 5, L"Security Validation", BodyValue);
+      PostDisplayReadSecurityState (
+        SecureBoot,
+        sizeof (SecureBoot),
+        SetupMode,
+        sizeof (SetupMode),
+        Tpm2,
+        sizeof (Tpm2)
+        );
+      PostDisplayWriteField (11, 5, 18, L"Secure Boot", BodyText);
+      PostDisplayWriteField (11, 26, 28, SecureBoot, BodyValue);
+      PostDisplayWriteField (13, 5, 18, L"UEFI Setup Mode", BodyText);
+      PostDisplayWriteField (13, 26, 28, SetupMode, BodyValue);
+      PostDisplayWriteField (15, 5, 18, L"TPM 2.0 protocol", BodyText);
+      PostDisplayWriteField (15, 26, 28, Tpm2, BodyValue);
+      PostDisplayWriteAt (17, 5, L"Read-only; no security state is changed.", BodyText);
+      break;
+
+    case 4:
+      PostDisplayWriteAt (9, 5, L"Save & Exit", BodyValue);
+      PostDisplayWriteAt (11, 5, L"Settings are read-only; no changes are pending.", BodyText);
+      PostDisplayWriteAt (13, 5, L"Press Enter or Esc to return to the POST summary.", BodyText);
+      break;
+  }
+
+  PostDisplayWriteAt (9, 57, L"Left/Right: Menu", BodyText);
+  PostDisplayWriteAt (10, 57, L"M: POST mode", BodyText);
+  PostDisplayWriteAt (11, 57, L"T: POST delay", BodyText);
+  PostDisplayWriteAt (12, 57, L"S: Save settings", BodyText);
+  PostDisplayWriteAt (13, 57, L"D: Devices", BodyText);
+  PostDisplayWriteAt (14, 57, L"L: Logs", BodyText);
+  PostDisplayWriteAt (15, 57, L"H: History", BodyText);
+  PostDisplayWriteAt (16, 57, L"B: Burn-in", BodyText);
+  PostDisplayWriteAt (17, 57, L"C: Clear history", BodyText);
+  PostDisplayWriteAt (18, 57, L"F3: UEFI layout", BodyText);
+
+  PostDisplayFillRow (
+    mScreenRows - 3,
+    3,
+    mScreenCols - 4,
+    EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
+    );
+  PostDisplayWriteAt (
+    mScreenRows - 3,
+    33,
+    L"North Assembly",
+    EFI_TEXT_ATTR (EFI_WHITE, EFI_BLUE)
+    );
+}
 
 VOID
 PostDisplayModeSelection (
   IN WS_POST_MODE CurrentMode
   )
 {
-  CONST CHAR16 *Names[] = {
-    L"Diagnostic",
-    L"Normal",
-    L"Extended",
-    L"Quick"
-  };
-  CONST CHAR16 *Keys[] = { L"D", L"N", L"E", L"Q" };
-  WS_POST_MODE Modes[] = {
-    PostModeDiagnostic,
-    PostModeNormal,
-    PostModeExtended,
-    PostModeQuick
-  };
-  UINTN Index;
+  CHAR16 BuildDate[16];
+  CHAR16 Version[16];
+  CHAR16 VersionLine[48];
+  INT32  Row;
+  INT32  LogoRow;
+  EFI_STATUS LogoStatus;
 
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"\n  POST mode: ");
+  (VOID)CurrentMode;
+  PostDisplayInitPage ();
+  UiRenderResetColor ();
+  (VOID)UiRenderClearScreen ();
+  PostDisplayDrawFrame (0, 0, mScreenCols - 1, mScreenRows - 2, WS_COLOR_ACCENT);
+
+  PostDisplayWriteAt (1, 2, L"> Initial Screen", WS_COLOR_BRIGHT);
+  UiRenderColor (WS_COLOR_ACCENT);
+  UiRenderDrawHLine (4, 2, mScreenCols - 2, L'|', L'-', L'|');
   UiRenderResetColor ();
 
-  for (Index = 0; Index < 4; Index++) {
-    if (Modes[Index] == CurrentMode) {
-      UiRenderColor (WS_COLOR_BADGE);
-    } else {
-      UiRenderColor (WS_COLOR_INFO);
-    }
+  Row = 7;
+  LogoRow = Row;
+  PostDisplayGetBuildDate (BuildDate, sizeof (BuildDate));
+  PostDisplayWriteAt (Row + 0, 55, L"PLATFORM : PC", WS_COLOR_NORMAL);
+  PostDisplayWriteAt (Row + 1, 55, L"FIRMWARE : NA.FIRMWARE", WS_COLOR_NORMAL);
+  PostDisplayGetVersion (Version, sizeof (Version));
+  UnicodeSPrint (VersionLine, sizeof (VersionLine), L"VERSION  : %s", Version);
+  PostDisplayWriteAt (Row + 2, 55, VersionLine, WS_COLOR_NORMAL);
+  PostDisplayWriteAt (Row + 3, 55, L"BUILD    : ", WS_COLOR_NORMAL);
+  PostDisplayWriteAt (Row + 3, 66, BuildDate, WS_COLOR_NORMAL);
 
-    Print (L"[%s]%s", Keys[Index], Names[Index]);
-    UiRenderResetColor ();
+  PostDisplayWriteAt (
+    mScreenRows - 6,
+    5,
+    L"POST will report each completed hardware check.",
+    WS_COLOR_NORMAL
+    );
+  PostDisplayWriteAt (
+    mScreenRows - 3,
+    mScreenCols - 17,
+    L"F2: Diagnostic",
+    WS_COLOR_DIM
+    );
 
-    if (Index < 3) {
-      UiRenderColor (WS_COLOR_DIM);
-      Print (L"  ");
-      UiRenderResetColor ();
-    }
+  LogoStatus = UiRendererDrawMonochromeBitmap (
+                 mWsUiBannerBits,
+                 WS_UI_BANNER_WIDTH,
+                 WS_UI_BANNER_HEIGHT,
+                 WS_UI_BANNER_STRIDE,
+                 5,
+                 (UINTN)LogoRow,
+                 0x00FFFFFF,
+                 0x00000000
+                 );
+  if (EFI_ERROR (LogoStatus)) {
+    PostDisplayWriteAt (LogoRow + 0, 5, L"  |\\", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 1, 5, L"  ||\\", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 2, 5, L"  || \\", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 3, 5, L"  ||  >", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 4, 5, L"  || /", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 5, 5, L"  ||/", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 6, 5, L"  |/", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 2, 19, L"North Assembly", WS_COLOR_BRIGHT);
   }
-
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  (default in 1.5s)");
-  UiRenderResetColor ();
+  PostDisplayWriteAt (LogoRow + 4, 19, L"NA.Firmware", WS_COLOR_NORMAL);
 }
-/* ===========================================================================
- *  PUBLIC API - DIAGNOSTIC CONSOLE HEADER
- * =========================================================================== */
 
 VOID
 PostDisplayDiagnosticHeader (
   IN CONST WS_POST_MANAGER_CONTEXT *Context
   )
 {
-  UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
-  UiRenderSetCursor (0, 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"| ");
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L"WS.FIRMWARE POST | DIAGNOSTIC CONSOLE");
+  CHAR16 Line[WS_UI_MAX_TEXT];
+
+  PostDisplayInitPage ();
   UiRenderResetColor ();
-  UiRenderPadTo (mScreenCols - 2);
-  UiRenderSetCursor (mScreenCols - 2, 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"|");
-  UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
-
-  if (Context != NULL) {
-    Print (L"\n  %-16s", L"Result");
-    UiRenderColor (PostDisplayResultColor (Context->OverallResult));
-    Print (L"[%s]", PostDisplayResultLabel (Context->OverallResult));
-    UiRenderResetColor ();
-    Print (L"\n  %-16s %lu us\n\n", L"Elapsed", Context->TotalDurationUs);
+  (VOID)UiRenderClearScreen ();
+  PostDisplayDrawFrame (1, 2, mScreenCols - 2, mScreenRows - 2, WS_COLOR_ACCENT);
+  PostDisplayWriteAt (3, 3, L"UEFI SETUP UTILITY", WS_COLOR_BRIGHT);
+  {
+    CHAR16 Version[16];
+    CHAR16 VersionLine[48];
+    PostDisplayGetVersion (Version, sizeof (Version));
+    UnicodeSPrint (VersionLine, sizeof (VersionLine), L"NA.FIRMWARE v%s", Version);
+    PostDisplayWriteRight (3, mScreenCols - 4, VersionLine, WS_COLOR_NORMAL);
   }
-}
+  PostDisplayDrawRule (4);
 
-/* ===========================================================================
- *  PUBLIC API - BURN-IN DISPLAY
- * =========================================================================== */
+  if (Context == NULL) {
+    return;
+  }
+
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"POST STATUS: %s",
+    PostGetResultName (Context->OverallResult)
+    );
+  PostDisplayWriteAt (6, 4, Line, PostDisplayResultColor (Context->OverallResult));
+  UnicodeSPrint (Line, sizeof (Line), L"CHECKS COMPLETED: %u", Context->Stats.StagesExecuted);
+  PostDisplayWriteAt (8, 4, Line, WS_COLOR_NORMAL);
+  PostDisplayWriteAt (10, 4, L"MAIN     ADVANCED     SECURITY     BOOT     SAVE & EXIT", WS_COLOR_ACCENT);
+  PostDisplayWriteAt (mScreenRows - 3, 4, L"Arrow keys: Select     Enter: Open     Esc: Exit", WS_COLOR_NORMAL);
+}
 
 VOID
 PostDisplayBurnInHeader (
@@ -1738,29 +3678,22 @@ PostDisplayBurnInHeader (
   IN CONST CHAR16 *StageName
   )
 {
-  UiRenderDrawHLine (0, 0, mScreenCols, L'+', L'=', L'+');
-  UiRenderSetCursor (0, 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"| ");
-  UiRenderColor (WS_COLOR_ERROR);
-  Print (L"WS.FIRMWARE POST | BURN-IN ENGINE");
-  UiRenderResetColor ();
-  UiRenderPadTo (mScreenCols - 2);
-  UiRenderSetCursor (mScreenCols - 2, 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"|");
-  UiRenderDrawHLine (2, 0, mScreenCols, L'+', L'=', L'+');
+  CHAR16 Line[WS_UI_MAX_TEXT];
 
-  UiRenderColor (WS_COLOR_BRIGHT);
-  Print (L"\n  RUN       %02u / %02u\n", CurrentRun, TotalRuns);
+  PostDisplayInitPage ();
   UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  STAGE     %s\n", StageName != NULL ? StageName : L"-");
-  Print (L"  STATE     ");
-  UiRenderColor (WS_COLOR_CYAN);
-  Print (L"RUNNING");
-  UiRenderResetColor ();
-  Print (L"\n");
+  (VOID)UiRenderClearScreen ();
+  PostDisplayDrawFrame (1, 2, mScreenCols - 2, mScreenRows - 2, WS_COLOR_ACCENT);
+  PostDisplayWriteAt (3, 3, L"NA.FIRMWARE / BURN-IN", WS_COLOR_BRIGHT);
+  UnicodeSPrint (Line, sizeof (Line), L"RUN %02u / %02u", CurrentRun, TotalRuns);
+  PostDisplayWriteAt (6, 4, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"STAGE: %s",
+    StageName != NULL ? StageName : L"INITIALIZING"
+    );
+  PostDisplayWriteAt (8, 4, Line, WS_COLOR_ACCENT);
 }
 
 VOID
@@ -1771,19 +3704,30 @@ PostDisplayBurnInRunResult (
   IN UINT64         DurationUs
   )
 {
-  CHAR16 DurationStr[32];
+  CHAR16 Duration[32];
+  CHAR16 Line[WS_UI_MAX_TEXT];
+  INT32  Row;
 
-  PostDisplayFormatDuration (DurationUs, DurationStr, sizeof (DurationStr));
+  if (Run == 0 || Total == 0) {
+    return;
+  }
 
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  RUN  %02u/%02u  ", Run, Total);
-  UiRenderResetColor ();
-  UiRenderColor (PostDisplayResultColor (Result));
-  Print (L"RESULT=%-4s", PostDisplayResultLabel (Result));
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  TIME=%s\n", DurationStr);
-  UiRenderResetColor ();
+  PostDisplayFormatDuration (DurationUs, Duration, sizeof (Duration));
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"RUN %02u/%02u  %s  %s",
+    Run,
+    Total,
+    PostDisplayResultLabel (Result),
+    Duration
+    );
+  if (mScreenRows <= 10) {
+    return;
+  }
+
+  Row = 10 + ((Run - 1) % (UINTN)((mScreenRows > 14) ? (mScreenRows - 14) : 1));
+  PostDisplayWriteAt (Row, 4, Line, PostDisplayResultColor (Result));
 }
 
 VOID
@@ -1791,100 +3735,23 @@ PostDisplayBurnInSummary (
   IN CONST WS_POST_BURNIN_RESULT *Result
   )
 {
-  CHAR16 MinStr[32];
-  CHAR16 MaxStr[32];
-  CHAR16 AvgStr[32];
-  INT32 BoxRow;
+  CHAR16 Line[WS_UI_MAX_TEXT];
 
-  if (Result == NULL) {
+  if (Result == NULL || mScreenRows < 5) {
     return;
   }
 
-  PostDisplayFormatDuration (Result->MinDurationUs, MinStr, sizeof (MinStr));
-  PostDisplayFormatDuration (Result->MaxDurationUs, MaxStr, sizeof (MaxStr));
-  PostDisplayFormatDuration (Result->AverageDurationUs, AvgStr, sizeof (AvgStr));
-
-  BoxRow = mScreenRows - 12;
-  if (BoxRow < 2) {
-    BoxRow = 2;
-  }
-
-  UiRenderDrawBoxTitle (BoxRow, 1, mScreenCols - 2, L"BURN-IN RESULT");
-
-  UiRenderClearRowRegion (BoxRow + 1, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, BoxRow + 1);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %-18s", L"Requested");
-  UiRenderResetColor ();
-  Print (L" %u", Result->RequestedRuns);
-
-  UiRenderClearRowRegion (BoxRow + 2, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, BoxRow + 2);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %-18s", L"Completed");
-  UiRenderResetColor ();
-  Print (L" %u", Result->CompletedRuns);
-
-  UiRenderClearRowRegion (BoxRow + 3, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, BoxRow + 3);
-  UiRenderColor (WS_COLOR_PASS);
-  Print (L"  %-18s", L"Passed");
-  UiRenderResetColor ();
-  Print (L" %u", Result->PassedRuns);
-
-  UiRenderClearRowRegion (BoxRow + 4, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, BoxRow + 4);
-  UiRenderColor (WS_COLOR_ERROR);
-  Print (L"  %-18s", L"Failed");
-  UiRenderResetColor ();
-  Print (L" %u", Result->FailedRuns);
-
-  UiRenderClearRowRegion (BoxRow + 5, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, BoxRow + 5);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %-18s", L"Aborted");
-  UiRenderResetColor ();
-  Print (L" %s", Result->Aborted ? L"YES" : L"NO");
-
-  UiRenderClearRowRegion (BoxRow + 6, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, BoxRow + 6);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %-18s", L"Min duration");
-  UiRenderResetColor ();
-  Print (L" %s", MinStr);
-
-  UiRenderClearRowRegion (BoxRow + 7, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, BoxRow + 7);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %-18s", L"Max duration");
-  UiRenderResetColor ();
-  Print (L" %s", MaxStr);
-
-  UiRenderClearRowRegion (BoxRow + 8, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, BoxRow + 8);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %-18s", L"Average duration");
-  UiRenderResetColor ();
-  Print (L" %s", AvgStr);
-
-  if (Result->FirstFailureRun != 0) {
-    UiRenderClearRowRegion (BoxRow + 9, 2, mScreenCols - 3);
-    UiRenderSetCursor (2, BoxRow + 9);
-    UiRenderColor (WS_COLOR_ERROR);
-    Print (L"  %-18s", L"First failure");
-    UiRenderResetColor ();
-    Print (L" pass %u, stage %02X, POST %02X",
-      Result->FirstFailureRun,
-      Result->FirstFailureStage,
-      Result->FirstFailurePostCode);
-  }
-
-  UiRenderDrawBoxEnd (BoxRow + 10, 1, mScreenCols - 2);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"COMPLETE %u/%u  PASS %u  FAIL %u",
+    Result->CompletedRuns,
+    Result->RequestedRuns,
+    Result->PassedRuns,
+    Result->FailedRuns
+    );
+  PostDisplayWriteAt (mScreenRows - 5, 4, Line, WS_COLOR_BRIGHT);
 }
-
-/* ===========================================================================
- *  PUBLIC API - ERROR SCREEN
- * =========================================================================== */
 
 VOID
 PostDisplayErrorScreen (
@@ -1894,177 +3761,34 @@ PostDisplayErrorScreen (
   IN CONST CHAR16   *Message
   )
 {
-  INT32 Row;
+  CHAR16 Line[WS_UI_MAX_TEXT];
 
-  UiRenderClearScreen ();
-
-  UiRenderSetCursor (0, 0);
-  UiRenderColor (WS_COLOR_ERROR);
-  UiRenderRepeatChar (L'!', mScreenCols);
+  PostDisplayInitPage ();
   UiRenderResetColor ();
-
-  UiRenderSetCursor (0, 1);
-  UiRenderColor (WS_COLOR_ERROR);
-  if (mScreenCols >= 30) {
-    Print (L"!!");
-    UiRenderResetColor ();
-    UiRenderColor (WS_COLOR_BRIGHT);
-    {
-      INT32 Pad;
-      Pad = (mScreenCols - 24) / 2;
-      while (Pad > 0) {
-        Print (L" ");
-        Pad--;
-      }
-    }
-    Print (L"POST FAILURE DETECTED");
-    UiRenderResetColor ();
-    UiRenderColor (WS_COLOR_ERROR);
-    UiRenderPadTo (mScreenCols - 2);
-    UiRenderSetCursor (mScreenCols - 2, 1);
-    Print (L"!!");
-  } else {
-    UiRenderColor (WS_COLOR_BRIGHT);
-    Print (L"POST ERROR");
-  }
-  UiRenderResetColor ();
-
-  UiRenderSetCursor (0, 2);
-  UiRenderColor (WS_COLOR_ERROR);
-  UiRenderRepeatChar (L'!', mScreenCols);
-  UiRenderResetColor ();
-
-  Row = 4;
-  UiRenderDrawBoxTitle (Row, 1, mScreenCols - 2, L"FAILURE DETAILS");
-  Row++;
-
-  UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %-16s", L"DEVICE");
-  UiRenderResetColor ();
-  Print (L" %s", DeviceName != NULL ? DeviceName : L"UNKNOWN");
-  Row++;
-
-  UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %-16s", L"POST CODE");
-  UiRenderResetColor ();
-  UiRenderColor (WS_COLOR_ERROR);
-  Print (L" 0x%02X", PostCode);
-  UiRenderResetColor ();
-  Row++;
-
-  UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  %-16s", L"RESULT");
-  UiRenderResetColor ();
-  UiRenderColor (PostDisplayResultColor (Result));
-  Print (L" [%s]", PostDisplayResultLabel (Result));
-  UiRenderResetColor ();
-  Row++;
-
-  if (Message != NULL) {
-    UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
-    UiRenderSetCursor (2, Row);
-    UiRenderColor (WS_COLOR_DIM);
-    Print (L"  %-16s", L"MESSAGE");
-    UiRenderResetColor ();
-    Print (L" %s", Message);
-    Row++;
-  }
-
-  UiRenderDrawBoxEnd (Row, 1, mScreenCols - 2);
-  Row += 2;
-
-  UiRenderDrawBoxTitle (Row, 1, mScreenCols - 2, L"SYSTEM STATUS");
-  Row++;
-
-  UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, Row);
-  UiRenderColor (PostDisplayResultColor (Result));
-  switch (Result) {
-    case PostResultError:
-      Print (L"  POST execution stopped due to a critical error.");
-      break;
-    case PostResultWarning:
-      Print (L"  POST completed with a warning.");
-      break;
-    default:
-      Print (L"  POST reported status: %s.", PostDisplayResultLabel (Result));
-      break;
-  }
-  UiRenderResetColor ();
-  Row++;
-
-  UiRenderClearRowRegion (Row, 2, mScreenCols - 3);
-  UiRenderSetCursor (2, Row);
-  UiRenderColor (WS_COLOR_DIM);
-  Print (L"  Check device connections and firmware configuration.");
-  UiRenderResetColor ();
-  Row++;
-
-  UiRenderDrawBoxEnd (Row, 1, mScreenCols - 2);
-
-  UiRenderSetCursor (0, mScreenRows - 1);
-  UiRenderColor (WS_COLOR_ERROR);
-  UiRenderRepeatChar (L'!', mScreenCols);
-  UiRenderResetColor ();
+  (VOID)UiRenderClearScreen ();
+  PostDisplayDrawFrame (1, 2, mScreenCols - 2, mScreenRows - 2, WS_COLOR_ERROR);
+  PostDisplayWriteAt (4, 4, L"POST FAILURE", WS_COLOR_ERROR);
+  UnicodeSPrint (Line, sizeof (Line), L"POST CODE: %02X", PostCode);
+  PostDisplayWriteAt (7, 4, Line, WS_COLOR_NORMAL);
+  PostDisplayWriteAt (
+    9,
+    4,
+    DeviceName != NULL ? DeviceName : L"Unknown device",
+    WS_COLOR_BRIGHT
+    );
+  PostDisplayWriteAt (
+    11,
+    4,
+    Message != NULL ? Message : PostDisplayResultLabel (Result),
+    WS_COLOR_NORMAL
+    );
 }
-
-/* ===========================================================================
- *  PUBLIC API - MODE SETTER
- * =========================================================================== */
 
 VOID
-PostDisplaySetMode (
-  IN WS_POST_MODE Mode
+PostDisplayNoiseUpdate (
+  IN CONST CHAR16 *Line
   )
 {
-  mPostDisplayMode = Mode;
-}
-
-/* ===========================================================================
- *  PUBLIC API - TIME
- * =========================================================================== */
-
-UINT64
-PostGetTimeUs (
-  VOID
-  )
-{
-  UINT64  Counter;
-  UINT64  Start;
-  UINT64  End;
-
-  //
-  // TimerLib contract: GetPerformanceCounter() counts between Start and End
-  // and may wrap. Extend a small free-running counter (the 24-bit ACPI PM
-  // timer) into a monotonic 64-bit tick count before converting to time.
-  // Code that never stops calling this for longer than one wrap period may
-  // under-count wraps, which is far less harmful than an underflowed elapsed
-  // time or a clock that runs backwards.
-  //
-  Counter = GetPerformanceCounter ();
-  GetPerformanceCounterProperties (&Start, &End);
-
-  if ((End > Start) && (End <= 0x00FFFFFF)) {
-    if (!mPerfExtended) {
-      mPerfExtended = TRUE;
-    } else if (Counter < mPerfLastTicks) {
-      mPerfExtension += (End - Start + 1);
-    }
-
-    mPerfLastTicks = Counter;
-    Counter        = mPerfExtension + Counter;
-  }
-
-  //
-  // TimerLib already provides a calibrated nanosecond conversion. Avoid
-  // multiplying the raw counter by 1,000,000 before division, which can
-  // overflow a UINT64 counter value.
-  //
-  return GetTimeInNanoSecond (Counter) / 1000;
+  // Raw register and bus traces are retained in the log, not on the main UI.
+  (VOID)Line;
 }

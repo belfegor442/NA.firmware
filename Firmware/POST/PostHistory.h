@@ -14,33 +14,36 @@
 #define WS_POST_HISTORY_H_
 
 #include <Uefi.h>
+
 #include "WsPostManager.h"
 
-#define WS_POST_HISTORY_MAGIC   0x504F5354  // "POST"
-#define WS_POST_HISTORY_VERSION 0x00000101  // 1.0
+#define WS_POST_HISTORY_MAGIC    0x504F5354  // "POST"
+#define WS_POST_HISTORY_VERSION  0x00000101  // 1.0
+
 ///
-/// 8 entries push the payload past the OVMF variable store limit
-/// (MaxVariableSize 0x8400); 4 entries keeps the NV write valid.
+/// Four entries keep the NV variable payload within the expected
+/// OVMF variable-store size limit.
 ///
-#define WS_POST_HISTORY_MAX     4
+#define WS_POST_HISTORY_MAX  4
 
 ///
 /// NV variable name and GUID for persistence.
 ///
 #define WS_POST_HISTORY_VAR_NAME  L"WS_POST_History"
-extern EFI_GUID  gWsPostHistoryVarGuid;
+
+extern EFI_GUID gWsPostHistoryVarGuid;
 
 ///
 /// Timestamp for a history entry.
 ///
 #pragma pack(1)
 typedef struct {
-  UINT16  Year;
-  UINT8   Month;
-  UINT8   Day;
-  UINT8   Hour;
-  UINT8   Minute;
-  UINT8   Second;
+  UINT16 Year;
+  UINT8  Month;
+  UINT8  Day;
+  UINT8  Hour;
+  UINT8  Minute;
+  UINT8  Second;
 } WS_POST_TIMESTAMP;
 #pragma pack()
 
@@ -49,24 +52,24 @@ typedef struct {
 ///
 #pragma pack(1)
 typedef struct {
-  WS_POST_TIMESTAMP      Timestamp;
-  WS_POST_RESULT         OverallResult;
-  UINT64                 TotalDurationUs;
-  UINT8                  StageCount;
-  WS_POST_STAGE_RECORD   Stages[WS_POST_MAX_STAGES];
+  WS_POST_TIMESTAMP     Timestamp;
+  WS_POST_RESULT        OverallResult;
+  UINT64                TotalDurationUs;
+  UINT8                 StageCount;
+  WS_POST_STAGE_RECORD  Stages[WS_POST_MAX_STAGES];
 } WS_POST_HISTORY_ENTRY;
 #pragma pack()
 
 ///
-/// Full history log stored in NV variable.
+/// Full history log stored in an NV variable.
 ///
 #pragma pack(1)
 typedef struct {
-  UINT32                  Magic;
-  UINT32                  Version;
-  UINT32                  Head;
-  UINT32                  Count;
-  WS_POST_HISTORY_ENTRY   Entries[WS_POST_HISTORY_MAX];
+  UINT32                 Magic;
+  UINT32                 Version;
+  UINT32                 Head;
+  UINT32                 Count;
+  WS_POST_HISTORY_ENTRY  Entries[WS_POST_HISTORY_MAX];
 } WS_POST_HISTORY_LOG;
 #pragma pack()
 
@@ -95,7 +98,7 @@ PostHistorySave (
   @retval EFI_INVALID_PARAMETER  Log is NULL.
   @retval EFI_NOT_FOUND          No history variable exists yet.
   @retval EFI_BAD_BUFFER_SIZE    Variable size is invalid.
-  @retval EFI_COMPROMISED_DATA  Variable contents failed validation.
+  @retval EFI_COMPROMISED_DATA   Variable contents failed validation.
   @retval EFI_NOT_READY          Runtime services are unavailable.
 **/
 EFI_STATUS
@@ -107,8 +110,8 @@ PostHistoryLoad (
 /**
   Get a specific history entry by index.
 
-  @param[in]  Index   Entry index (0 = most recent).
-  @param[out] Entry   Pointer to receive the entry.
+  @param[in]  Index  Entry index (0 = most recent).
+  @param[out] Entry  Pointer to receive the entry.
 
   @retval EFI_SUCCESS            Entry retrieved.
   @retval EFI_INVALID_PARAMETER  Entry is NULL or Index out of range.
@@ -117,8 +120,8 @@ PostHistoryLoad (
 EFI_STATUS
 EFIAPI
 PostHistoryGetEntry (
-  IN  UINTN                   Index,
-  OUT WS_POST_HISTORY_ENTRY   *Entry
+  IN  UINTN                 Index,
+  OUT WS_POST_HISTORY_ENTRY *Entry
   );
 
 /**

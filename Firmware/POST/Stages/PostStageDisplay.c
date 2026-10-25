@@ -39,8 +39,13 @@ PostExecDisplay (
 
   StartUs = PostGetTimeUs ();
 
+  if (Record == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
   PostDisplayDetail (L"Detecting display", L"...");
 
+  Gop = NULL;
   Status = gBS->LocateProtocol (
                   &gEfiGraphicsOutputProtocolGuid,
                   NULL,
@@ -48,9 +53,12 @@ PostExecDisplay (
                   );
 
   if (EFI_ERROR (Status) || Gop == NULL) {
+    if (!EFI_ERROR (Status)) {
+      Status = EFI_COMPROMISED_DATA;
+    }
     PostDisplayDetail (L"Graphics Output", L"NOT FOUND");
     Record->Stage      = PostStageDisplay;
-    Record->Result     = PostResultUnavailable;
+    Record->Result     = (Status == EFI_NOT_FOUND) ? PostResultUnavailable : PostResultWarning;
     Record->StatusCode = Status;
     Record->DurationUs = PostGetTimeUs () - StartUs;
     return EFI_SUCCESS;
@@ -58,7 +66,11 @@ PostExecDisplay (
 
   PostDisplayDetail (L"Graphics Output", L"FOUND");
 
-  if (Gop->Mode != NULL && Gop->Mode->Info != NULL) {
+  if (Gop->Mode != NULL && Gop->Mode->Info != NULL &&
+      Gop->Mode->SizeOfInfo >= sizeof (EFI_GRAPHICS_OUTPUT_MODE_INFORMATION) &&
+      Gop->Mode->Mode < Gop->Mode->MaxMode &&
+      Gop->Mode->Info->HorizontalResolution > 0 &&
+      Gop->Mode->Info->VerticalResolution > 0) {
     UnicodeSPrint (
       ResStr, sizeof (ResStr),
       L"%ux%u",
@@ -98,8 +110,7 @@ PostExecDisplay (
       Gop->Mode->Info->VerticalResolution,
       Gop->Mode->MaxMode
       );
-    CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
-    Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
+    UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"%s", Detail);
 
     //
     // Technical noise: GOP framebuffer
@@ -117,8 +128,12 @@ PostExecDisplay (
   }
 
   Record->Stage      = PostStageDisplay;
-  Record->Result     = (Gop->Mode != NULL && Gop->Mode->Info != NULL) ? PostResultPass : PostResultWarning;
-  Record->StatusCode = (Gop->Mode != NULL && Gop->Mode->Info != NULL) ? EFI_SUCCESS : EFI_NOT_READY;
+  Record->Result     = (Gop->Mode != NULL && Gop->Mode->Info != NULL &&
+                        Gop->Mode->SizeOfInfo >= sizeof (EFI_GRAPHICS_OUTPUT_MODE_INFORMATION) &&
+                        Gop->Mode->Mode < Gop->Mode->MaxMode &&
+                        Gop->Mode->Info->HorizontalResolution > 0 &&
+                        Gop->Mode->Info->VerticalResolution > 0) ? PostResultPass : PostResultWarning;
+  Record->StatusCode = (Record->Result == PostResultPass) ? EFI_SUCCESS : EFI_NOT_READY;
   Record->DurationUs = PostGetTimeUs () - StartUs;
   return EFI_SUCCESS;
 }

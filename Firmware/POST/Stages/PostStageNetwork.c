@@ -39,14 +39,19 @@ PostExecNetwork (
   UINTN   NicCount;
   EFI_SIMPLE_NETWORK_PROTOCOL *Snp;
   UINT8   *Mac;
-  STATIC CHAR16 Detail[80];
+  CHAR16 Detail[80];
 
   StartUs = PostGetTimeUs ();
 
-  PostDisplayDetail (L"Detecting network interfaces", L"...");
-
   NicCount     = 0;
   HandleBuffer = NULL;
+  HandleCount = 0;
+
+  if (Record == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  PostDisplayDetail (L"Detecting network interfaces", L"...");
 
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
@@ -55,11 +60,10 @@ PostExecNetwork (
                   &HandleCount,
                   &HandleBuffer
                   );
-  if (EFI_ERROR (Status) || HandleBuffer == NULL) {
+  if (Status == EFI_NOT_FOUND || (!EFI_ERROR (Status) && HandleCount == 0)) {
     PostDisplayDetail (L"Network", L"NOT FOUND");
     UnicodeSPrint (Detail, sizeof (Detail), L"0 NICs");
-    CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
-    Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
+    UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"%s", Detail);
     Record->Stage      = PostStageNetwork;
     Record->Result     = PostResultUnavailable;
     Record->StatusCode = EFI_NOT_FOUND;
@@ -67,52 +71,69 @@ PostExecNetwork (
     return EFI_SUCCESS;
   }
 
-  for (Index = 0; Index < HandleCount; Index++) {
-    Snp = NULL;
-    Status = gBS->HandleProtocol (
-                    HandleBuffer[Index],
-                    &gEfiSimpleNetworkProtocolGuid,
-                    (VOID **)&Snp
-                    );
-    if (!EFI_ERROR (Status) && Snp != NULL && Snp->Mode != NULL) {
-      Mac = NULL;
-      if (Snp->Mode->HwAddressSize == 6) {
-        Mac = Snp->Mode->CurrentAddress.Addr;
-      }
-
-      if (Mac != NULL) {
-        UnicodeSPrint (Detail, sizeof (Detail),
-          L"NIC %lu: %02X:%02X:%02X:%02X:%02X:%02X",
-          NicCount,
-          Mac[0], Mac[1], Mac[2], Mac[3], Mac[4], Mac[5]);
-      } else {
-        UnicodeSPrint (Detail, sizeof (Detail), L"NIC %lu detected", NicCount);
-      }
-      PostDisplayDetail (Detail, L"");
-      NicCount++;
+  if (EFI_ERROR (Status) || HandleBuffer == NULL) {
+    if (HandleBuffer != NULL) {
+      gBS->FreePool (HandleBuffer);
     }
+    Record->Stage = PostStageNetwork;
+    Record->Result = PostResultWarning;
+    Record->StatusCode = EFI_ERROR (Status) ? Status : EFI_COMPROMISED_DATA;
+    Record->DurationUs = PostGetTimeUs () - StartUs;
+    UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"Network enumeration failed: %r", Record->StatusCode);
+    return EFI_SUCCESS;
   }
 
-  FreePool (HandleBuffer);
-
-  UnicodeSPrint (Detail, sizeof (Detail), L"%lu NICs found", NicCount);
-  CopyMem (Record->Detail, Detail, sizeof (Record->Detail) - sizeof (CHAR16));
-  Record->Detail[(sizeof (Record->Detail) / sizeof (CHAR16)) - 1] = L'\0';
-
-  //
-  // Technical noise: network interface
-  //
   {
-    CHAR16 Noise[80];
-    UnicodeSPrint (Noise, sizeof (Noise),
-      L"NET NIC=%lu",
-      NicCount);
-    PostDisplayNoiseUpdate (Noise);
-  }
+    UINTN FailedHandles;
+    FailedHandles = 0;
 
-  Record->Stage      = PostStageNetwork;
-  Record->Result     = (NicCount > 0) ? PostResultPass : PostResultUnavailable;
-  Record->StatusCode = EFI_SUCCESS;
-  Record->DurationUs = PostGetTimeUs () - StartUs;
+    for (Index = 0; Index < HandleCount; Index++) {
+      Snp = NULL;
+      Status = gBS->HandleProtocol (
+                      HandleBuffer[Index],
+                      &gEfiSimpleNetworkProtocolGuid,
+                      (VOID **)&Snp
+                      );
+      if (!EFI_ERROR (Status) && Snp != NULL && Snp->Mode != NULL) {
+        Mac = NULL;
+        if (Snp->Mode->HwAddressSize == 6) {
+          Mac = Snp->Mode->CurrentAddress.Addr;
+        }
+
+        if (Mac != NULL) {
+          UnicodeSPrint (Detail, sizeof (Detail),
+            L"NIC %lu: %02X:%02X:%02X:%02X:%02X:%02X",
+            NicCount,
+            Mac[0], Mac[1], Mac[2], Mac[3], Mac[4], Mac[5]);
+        } else {
+          UnicodeSPrint (Detail, sizeof (Detail), L"NIC %lu detected", NicCount);
+        }
+        PostDisplayDetail (Detail, L"");
+        NicCount++;
+      } else {
+        FailedHandles++;
+      }
+    }
+
+    gBS->FreePool (HandleBuffer);
+
+    UnicodeSPrint (Detail, sizeof (Detail), L"%lu NICs found, %lu invalid handle(s)", NicCount, FailedHandles);
+    UnicodeSPrint (Record->Detail, sizeof (Record->Detail), L"%s", Detail);
+    PostDisplayDetail (L"Network result", Detail);
+
+    // Technical noise: network interface.
+    {
+      CHAR16 Noise[80];
+      UnicodeSPrint (Noise, sizeof (Noise), L"NET NIC=%lu", NicCount);
+      PostDisplayNoiseUpdate (Noise);
+    }
+
+    Record->Stage      = PostStageNetwork;
+    Record->Result     = (FailedHandles > 0) ? PostResultWarning :
+                         (NicCount > 0) ? PostResultPass : PostResultUnavailable;
+    Record->StatusCode = (FailedHandles > 0) ? EFI_DEVICE_ERROR :
+                         (NicCount > 0) ? EFI_SUCCESS : EFI_NOT_FOUND;
+    Record->DurationUs = PostGetTimeUs () - StartUs;
+  }
   return EFI_SUCCESS;
 }

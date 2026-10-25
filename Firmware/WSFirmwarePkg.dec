@@ -12,3 +12,6 @@
   PACKAGE_NAME                  = WSFirmwarePkg
   PACKAGE_GUID                  = 5A6C7D8E-9F0A-1B2C-3D4E-5F6A7B8C9D0E
   PACKAGE_VERSION               = 0.1
+
+[Guids]
+  gNaFirmwareVendorGuid = { 0xA7E2A6F4, 0x351A, 0x4B67, { 0xA4, 0x1D, 0xA1, 0x5C, 0xF5, 0xA0, 0x7E, 0x3C } }

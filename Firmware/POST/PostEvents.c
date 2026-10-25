@@ -14,8 +14,8 @@
 
 #include "PostEvents.h"
 
-STATIC WS_POST_EVENT_HANDLER  mHandlers[WS_POST_EVENT_MAX_HANDLERS];
-STATIC UINTN                  mHandlerCount;
+STATIC WS_POST_EVENT_HANDLER mHandlers[WS_POST_EVENT_MAX_HANDLERS];
+STATIC UINTN mHandlerCount = 0;
 
 CONST CHAR16 *
 PostEventTypeName (
@@ -23,17 +23,38 @@ PostEventTypeName (
   )
 {
   switch (Type) {
-    case PostEventStarted:         return L"POST_STARTED";
-    case PostEventStageStarted:    return L"STAGE_STARTED";
-    case PostEventStageDetail:     return L"STAGE_DETAIL";
-    case PostEventStageCompleted:  return L"STAGE_COMPLETED";
-    case PostEventWarning:         return L"WARNING";
-    case PostEventError:           return L"ERROR";
-    case PostEventCompleted:       return L"POST_COMPLETED";
-    case PostEventPolicyEvaluated: return L"POLICY_EVALUATED";
-    case PostEventHistorySaved:    return L"HISTORY_SAVED";
-    case PostEventModeChanged:     return L"MODE_CHANGED";
-    default:                       return L"UNKNOWN";
+    case PostEventStarted:
+      return L"POST_STARTED";
+
+    case PostEventStageStarted:
+      return L"STAGE_STARTED";
+
+    case PostEventStageDetail:
+      return L"STAGE_DETAIL";
+
+    case PostEventStageCompleted:
+      return L"STAGE_COMPLETED";
+
+    case PostEventWarning:
+      return L"WARNING";
+
+    case PostEventError:
+      return L"ERROR";
+
+    case PostEventCompleted:
+      return L"POST_COMPLETED";
+
+    case PostEventPolicyEvaluated:
+      return L"POLICY_EVALUATED";
+
+    case PostEventHistorySaved:
+      return L"HISTORY_SAVED";
+
+    case PostEventModeChanged:
+      return L"MODE_CHANGED";
+
+    default:
+      return L"UNKNOWN";
   }
 }
 
@@ -49,6 +70,10 @@ PostEventRegisterHandler (
     return EFI_INVALID_PARAMETER;
   }
 
+  if (WS_POST_EVENT_MAX_HANDLERS == 0) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
   for (Index = 0; Index < mHandlerCount; Index++) {
     if (mHandlers[Index] == Handler) {
       return EFI_ALREADY_STARTED;
@@ -59,7 +84,9 @@ PostEventRegisterHandler (
     return EFI_OUT_OF_RESOURCES;
   }
 
-  mHandlers[mHandlerCount++] = Handler;
+  mHandlers[mHandlerCount] = Handler;
+  mHandlerCount++;
+
   return EFI_SUCCESS;
 }
 
@@ -84,8 +111,10 @@ PostEventUnregisterHandler (
           (mHandlerCount - Index - 1) * sizeof (mHandlers[0])
           );
       }
+
       mHandlerCount--;
       mHandlers[mHandlerCount] = NULL;
+
       return EFI_SUCCESS;
     }
   }
@@ -103,16 +132,29 @@ PostEventEmit (
   UINTN Index;
   UINTN Count;
 
-  if (Event == NULL || Event->Type >= PostEventCount) {
+  if ((Event == NULL) ||
+      ((INT32)Event->Type < 0) ||
+      (Event->Type >= PostEventCount))
+  {
     return EFI_INVALID_PARAMETER;
   }
 
-  /* Snapshot handlers so callbacks may register or unregister safely. */
+  /*
+   * Snapshot the handler list so callbacks can register or unregister
+   * handlers without changing the current dispatch iteration.
+   */
   Count = mHandlerCount;
   if (Count > WS_POST_EVENT_MAX_HANDLERS) {
     Count = WS_POST_EVENT_MAX_HANDLERS;
   }
-  CopyMem (Snapshot, mHandlers, Count * sizeof (Snapshot[0]));
+
+  if (Count > 0) {
+    CopyMem (
+      Snapshot,
+      mHandlers,
+      Count * sizeof (Snapshot[0])
+      );
+  }
 
   for (Index = 0; Index < Count; Index++) {
     if (Snapshot[Index] != NULL) {

@@ -39,7 +39,7 @@ PrintBounded (
   }
 
   for (Index = 0; Index < Length; Index++) {
-    Print (L"%c", Text[Index]);
+    UiRenderPrintf (L"%c", Text[Index]);
   }
 }
 
@@ -60,7 +60,7 @@ PrintStageResult (
   )
 {
   UiRenderColor (PostDisplayResultColor (Result));
-  Print (L"[%s]", PostDisplayResultLabel (Result));
+  UiRenderPrintf (L"[%s]", PostDisplayResultLabel (Result));
   UiRenderResetColor ();
 }
 
@@ -90,17 +90,17 @@ PrintEntryDetails (
     }
 
     if (Width < 24) {
-      Print (L"  ");
+      UiRenderPrintf (L"  ");
       PrintStageNameBounded (Entry->Stages[Index].Stage, Width - 2);
-      Print (L"\n  ");
+      UiRenderPrintf (L"\n  ");
       PrintStageResult (Entry->Stages[Index].Result);
-      Print (L"\n");
+      UiRenderPrintf (L"\n");
     } else {
-      Print (L"  ");
+      UiRenderPrintf (L"  ");
       PrintStageNameBounded (Entry->Stages[Index].Stage, NameWidth);
-      Print (L" ");
+      UiRenderPrintf (L" ");
       PrintStageResult (Entry->Stages[Index].Result);
-      Print (L"\n");
+      UiRenderPrintf (L"\n");
     }
   }
 }
@@ -122,28 +122,28 @@ PrintHistory (
   Status = PostHistoryLoad (&Log);
   if (EFI_ERROR (Status)) {
     UiRenderColor (WS_COLOR_WARN);
-    Print (L"\nNo POST history available.\n");
+    UiRenderPrintf (L"\nNo POST history available.\n");
     UiRenderResetColor ();
-    Print (L"Run WSFirmwareCore first to generate persistent history.\n");
+    UiRenderPrintf (L"Run WSFirmwareCore first to generate persistent history.\n");
     return;
   }
 
   Status = PostHistoryGetCount (&Count);
   if (EFI_ERROR (Status) || Count == 0) {
-    Print (L"\nNo POST history entries recorded.\n");
+    UiRenderPrintf (L"\nNo POST history entries recorded.\n");
     return;
   }
 
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
   UiRenderColor (WS_COLOR_CYAN);
-  Print (L"POST HISTORY LOG");
+  UiRenderPrintf (L"POST HISTORY LOG");
   UiRenderResetColor ();
-  Print (L"  (%u entries)\n", Count);
+  UiRenderPrintf (L"  (%u entries)\n", Count);
 
   UiRenderColor (WS_COLOR_DIM);
   UiRenderRepeatChar (L'=', Width);
   UiRenderResetColor ();
-  Print (L"\n");
+  UiRenderPrintf (L"\n");
 
   for (Index = 0; Index < Count; Index++) {
     Status = PostHistoryGetEntry (Index, &Entry);
@@ -170,32 +170,32 @@ PrintHistory (
 
     UiRenderColor (WS_COLOR_BRIGHT);
     if (Width >= 80) {
-      Print (L"[%u] %s  Overall: ", (UINT32)Index, TimeBuf);
+      UiRenderPrintf (L"[%u] %s  Overall: ", (UINT32)Index, TimeBuf);
       PrintStageResult (Entry.OverallResult);
       UiRenderColor (WS_COLOR_DIM);
-      Print (L"  %s", DurationBuf);
+      UiRenderPrintf (L"  %s", DurationBuf);
       UiRenderResetColor ();
-      Print (L"\n");
+      UiRenderPrintf (L"\n");
     } else if (Width >= 40) {
-      Print (L"[%u] %s  ", (UINT32)Index, TimeBuf);
+      UiRenderPrintf (L"[%u] %s  ", (UINT32)Index, TimeBuf);
       PrintStageResult (Entry.OverallResult);
       UiRenderColor (WS_COLOR_DIM);
-      Print (L"  %s", DurationBuf);
+      UiRenderPrintf (L"  %s", DurationBuf);
       UiRenderResetColor ();
-      Print (L"\n");
+      UiRenderPrintf (L"\n");
     } else if (Width >= 24) {
-      Print (L"[%u] ", (UINT32)Index);
+      UiRenderPrintf (L"[%u] ", (UINT32)Index);
       PrintStageResult (Entry.OverallResult);
-      Print (L"\n");
+      UiRenderPrintf (L"\n");
       UiRenderColor (WS_COLOR_DIM);
-      Print (L"  %s  %s\n", TimeBuf, DurationBuf);
+      UiRenderPrintf (L"  %s  %s\n", TimeBuf, DurationBuf);
       UiRenderResetColor ();
     } else {
-      Print (L"[%u] ", (UINT32)Index);
+      UiRenderPrintf (L"[%u] ", (UINT32)Index);
       PrintStageResult (Entry.OverallResult);
-      Print (L"\n");
+      UiRenderPrintf (L"\n");
       UiRenderColor (WS_COLOR_DIM);
-      Print (L"  %02u-%02u  %s\n",
+      UiRenderPrintf (L"  %02u-%02u  %s\n",
         (UINT32)Entry.Timestamp.Month,
         (UINT32)Entry.Timestamp.Day,
         DurationBuf);
@@ -208,7 +208,7 @@ PrintHistory (
       UiRenderColor (WS_COLOR_DIM);
       UiRenderRepeatChar (L'-', Width >= 40 ? Width - 1 : Width);
       UiRenderResetColor ();
-      Print (L"\n");
+      UiRenderPrintf (L"\n");
     }
   }
 }
@@ -243,6 +243,7 @@ WsPostLogViewerEntry (
 
   UiRenderClearScreen ();
 
+  UiRenderColor (WS_COLOR_DIM);
   UiRenderDrawHLine (
     0,
     0,
@@ -251,10 +252,12 @@ WsPostLogViewerEntry (
     L'=',
     L'+'
     );
+  UiRenderResetColor ();
   UiRenderSetCursor (2, 1);
   UiRenderColor (WS_COLOR_CYAN);
   PrintBounded (WS_LOG_VIEWER_TITLE, ConsoleWidth - 4);
   UiRenderResetColor ();
+  UiRenderColor (WS_COLOR_DIM);
   UiRenderDrawHLine (
     2,
     0,
@@ -263,13 +266,14 @@ WsPostLogViewerEntry (
     L'=',
     L'+'
     );
+  UiRenderResetColor ();
 
   PrintHistory (ConsoleWidth);
 
   if (!EFI_ERROR (PostHistoryGetCount (&Count))) {
-    Print (L"\n");
+    UiRenderPrintf (L"\n");
     UiRenderColor (WS_COLOR_DIM);
-    Print (L"Stages defined: %u  |  History slots: %u/%u\n",
+    UiRenderPrintf (L"Stages defined: %u  |  History slots: %u/%u\n",
       (UINT32)PostStageCount,
       Count,
       WS_POST_HISTORY_MAX);

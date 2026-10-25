@@ -1,479 +1,520 @@
 /** @file
- *  WS.firmware Core DXE Driver
+ *  DXE bootstrap for the North Assembly POST application.
  *
- *  Main entry point for the WS.firmware DXE phase. POST runs once the DXE
- *  dispatch phase has finished (EndOfDxe) so every hardware driver has had a
- *  chance to publish its protocols, then hands control back to BDS.
- *
- *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
+ *  The DXE driver only registers the POST application and requests it through
+ *  BootNext. The interactive checks themselves run later as a UEFI
+ *  application, after BDS has connected the system consoles.
  *
  *  SPDX-License-Identifier: BSD-2-Clause-Patent
  */
 
 #include <Uefi.h>
+#include <Guid/GlobalVariable.h>
+#include <Library/BaseMemoryLib.h>
+#include <Library/DebugLib.h>
+#include <Library/DevicePathLib.h>
+#include <Library/MemoryAllocationLib.h>
+#include <Library/PrintLib.h>
+#include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/UefiLib.h>
-#include <Library/PrintLib.h>
-#include <Library/BaseMemoryLib.h>
-#include <Library/IoLib.h>
-#include <Library/DebugLib.h>
-#include <Library/UefiBootManagerLib.h>
-#include <Protocol/SimpleTextIn.h>
-#include <Protocol/SimpleTextOut.h>
 #include <Protocol/DevicePath.h>
-#include <Protocol/PciIo.h>
-#include <Protocol/SerialIo.h>
-#include <Library/DevicePathLib.h>
+#include <Protocol/FirmwareVolume2.h>
 
 #include "WSFirmwareCore.h"
-#include "../POST/WsPostManager.h"
-#include "../POST/PostDiagnostic.h"
-#include "../POST/PostDisplay.h"
-#include "../UI/UiInput.h"
-#include "../UI/UiRenderer.h"
 
-///
-/// Seconds to hold the POST summary before continuing to the boot manager.
-/// Set to 0 to wait for a key press indefinitely.
-///
-#ifndef WS_POST_CONTINUE_SECONDS
-#define WS_POST_CONTINUE_SECONDS  10
-#endif
+#define NA_POST_OPTION_VARIABLE  L"PostAppBootOption"
+#define NA_POST_BOOT_OPTION_MIN  0xF000
+#define NA_POST_BOOT_OPTION_MAX  0xFFFE
 
-///
-/// Debug output port used by OVMF.
-///
-#define WS_DEBUGCON_PORT  0x402
+STATIC EFI_GUID mNaPostApplicationFileGuid = {
+  0xD0E6C499, 0xAE09, 0x4B9E,
+  { 0xBB, 0x55, 0x46, 0xC1, 0x5E, 0x3F, 0xBA, 0x31 }
+};
 
-STATIC WS_POST_MANAGER_CONTEXT  mFinalContext;
-STATIC WS_POST_BOOT_POLICY      mFinalPolicy;
-STATIC BOOLEAN                  mPostComplete  = FALSE;
-STATIC BOOLEAN                  mPostRunning   = FALSE;
-STATIC BOOLEAN                  mHandedOff     = FALSE;
-STATIC EFI_EVENT                mEndOfDxeEvent = NULL;
-STATIC EFI_EVENT                mReadyToBoot   = NULL;
-
-/**
-  Emit a marker on the OVMF debug port so host-side tests can observe the
-  firmware lifecycle without scraping the text console.
-**/
 STATIC
-VOID
-CoreEmitDebug (
-  IN CONST CHAR8  *Message
+EFI_STATUS
+CoreReadPostOptionNumber (
+  OUT UINT16  *OptionNumber,
+  OUT BOOLEAN *Present
   )
 {
-  if (Message == NULL) {
-    return;
+  EFI_STATUS Status;
+  UINTN      DataSize;
+
+  if (OptionNumber == NULL || Present == NULL) {
+    return EFI_INVALID_PARAMETER;
   }
-  while (*Message != '\0') {
-    IoWrite8 (WS_DEBUGCON_PORT, (UINT8)*Message++);
+
+  *OptionNumber = 0;
+  *Present = FALSE;
+  DataSize = 0;
+  Status = gRT->GetVariable (
+                  NA_POST_OPTION_VARIABLE,
+                  &gNaFirmwareVendorGuid,
+                  NULL,
+                  &DataSize,
+                  NULL
+                  );
+  if (Status == EFI_NOT_FOUND) {
+    return EFI_SUCCESS;
   }
+  if (Status != EFI_BUFFER_TOO_SMALL && EFI_ERROR (Status)) {
+    return Status;
+  }
+  if (DataSize != sizeof (*OptionNumber)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  DataSize = sizeof (*OptionNumber);
+  Status = gRT->GetVariable (
+                  NA_POST_OPTION_VARIABLE,
+                  &gNaFirmwareVendorGuid,
+                  NULL,
+                  &DataSize,
+                  OptionNumber
+                  );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  if (DataSize != sizeof (*OptionNumber)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  *Present = TRUE;
+  return EFI_SUCCESS;
 }
 
-///
-/// Console device path fragments for the platform serial terminal and the
-/// PS/2 keyboard. These mirror OVMF's PlatformBootManagerBeforeConsole so POST
-/// can attach the consoles before BDS gets a chance to do it.
-///
-STATIC ACPI_HID_DEVICE_PATH  mSerialAcpiNode = {
-  { ACPI_DEVICE_PATH, ACPI_DP, { sizeof (ACPI_HID_DEVICE_PATH), 0 } },
-  EISA_PNP_ID (0x0501),
-  0
-};
-
-STATIC UART_DEVICE_PATH  mSerialUartNode = {
-  { MESSAGING_DEVICE_PATH, MSG_UART_DP, { sizeof (UART_DEVICE_PATH), 0 } },
-  0,        // Reserved
-  115200,   // BaudRate
-  8,        // DataBits
-  1,        // Parity: none
-  1         // StopBits: one
-};
-
-STATIC VENDOR_DEVICE_PATH  mSerialTerminalNode = {
-  { MESSAGING_DEVICE_PATH, MSG_VENDOR_DP, { sizeof (VENDOR_DEVICE_PATH), 0 } },
-  EFI_VT_UTF8_GUID
-};
-
-STATIC ACPI_HID_DEVICE_PATH  mKeyboardAcpiNode = {
-  { ACPI_DEVICE_PATH, ACPI_DP, { sizeof (ACPI_HID_DEVICE_PATH), 0 } },
-  EISA_PNP_ID (0x0303),
-  0
-};
-
-/**
-  Locate the ISA/LPC bridge and add the serial terminal and PS/2 keyboard to
-  the console variables. SioBus only produces those devices when their ACPI
-  device path is connected, so connecting every controller is not enough.
-**/
 STATIC
-VOID
-CorePublishPlatformConsoles (
-  VOID
+EFI_STATUS
+CoreFindFreePostOptionNumber (
+  OUT UINT16 *OptionNumber
   )
 {
-  EFI_STATUS              Status;
-  UINTN                   HandleCount;
-  UINTN                   Index;
-  EFI_HANDLE              *HandleBuffer;
-  EFI_PCI_IO_PROTOCOL     *PciIo;
-  EFI_DEVICE_PATH_PROTOCOL *LpcPath;
-  EFI_DEVICE_PATH_PROTOCOL *Node1;
-  EFI_DEVICE_PATH_PROTOCOL *Node2;
-  EFI_DEVICE_PATH_PROTOCOL *SerialPath;
-  EFI_DEVICE_PATH_PROTOCOL *KeyboardPath;
-  UINT8                   ClassCode[3];
-  BOOLEAN                 Found;
+  EFI_STATUS Status;
+  UINTN      DataSize;
+  UINT32     Number;
+  CHAR16     VariableName[16];
 
-  HandleBuffer = NULL;
-  HandleCount  = 0;
-  Found        = FALSE;
+  if (OptionNumber == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
 
+  for (Number = NA_POST_BOOT_OPTION_MAX; Number >= NA_POST_BOOT_OPTION_MIN; Number--) {
+    UnicodeSPrint (
+      VariableName,
+      sizeof (VariableName),
+      L"Boot%04X",
+      Number
+      );
+    DataSize = 0;
+    Status = gRT->GetVariable (
+                    VariableName,
+                    &gEfiGlobalVariableGuid,
+                    NULL,
+                    &DataSize,
+                    NULL
+                    );
+    if (Status == EFI_NOT_FOUND) {
+      *OptionNumber = (UINT16)Number;
+      return EFI_SUCCESS;
+    }
+    if (Status != EFI_BUFFER_TOO_SMALL && EFI_ERROR (Status)) {
+      return Status;
+    }
+  }
+
+  return EFI_OUT_OF_RESOURCES;
+}
+
+/**
+  Check whether a Boot#### variable is an active load option for our POST app.
+
+  The private option-number variable is only a hint. Never trust it without
+  checking that the corresponding load option actually points at the POST FV
+  file; otherwise a stale/corrupt variable could redirect BootNext to a disk
+  or another vendor's boot entry.
+**/
+STATIC
+EFI_STATUS
+CoreIsPostBootOption (
+  IN  UINT16   OptionNumber,
+  OUT BOOLEAN  *Matches
+  )
+{
+  EFI_STATUS                 Status;
+  UINTN                      DataSize;
+  UINT8                      *LoadOption;
+  UINT32                     Attributes;
+  UINT16                     FilePathListLength;
+  UINTN                      DescriptionOffset;
+  UINTN                      FilePathOffset;
+  UINTN                      FilePathEnd;
+  UINTN                      Offset;
+  UINT16                     NodeLength;
+  BOOLEAN                    FoundFile;
+  BOOLEAN                    FoundEnd;
+  EFI_GUID                   FileGuid;
+  MEDIA_FW_VOL_FILEPATH_DEVICE_PATH  *FileNode;
+  CHAR16                     VariableName[16];
+
+  if (Matches == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  *Matches = FALSE;
+  FoundFile = FALSE;
+  FoundEnd = FALSE;
+  UnicodeSPrint (
+    VariableName,
+    sizeof (VariableName),
+    L"Boot%04X",
+    OptionNumber
+    );
+
+  DataSize = 0;
+  Status = gRT->GetVariable (
+                  VariableName,
+                  &gEfiGlobalVariableGuid,
+                  NULL,
+                  &DataSize,
+                  NULL
+                  );
+  if (Status == EFI_NOT_FOUND) {
+    return EFI_SUCCESS;
+  }
+  if (Status != EFI_BUFFER_TOO_SMALL || DataSize < 8) {
+    return EFI_ERROR (Status) ? Status : EFI_SUCCESS;
+  }
+
+  LoadOption = NULL;
+  Status = gBS->AllocatePool (EfiBootServicesData, DataSize, (VOID **)&LoadOption);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = gRT->GetVariable (
+                  VariableName,
+                  &gEfiGlobalVariableGuid,
+                  NULL,
+                  &DataSize,
+                  LoadOption
+                  );
+  if (EFI_ERROR (Status)) {
+    gBS->FreePool (LoadOption);
+    return Status;
+  }
+
+  *Matches = FALSE;
+  if (DataSize < 8) {
+    gBS->FreePool (LoadOption);
+    return EFI_SUCCESS;
+  }
+
+  CopyMem (&Attributes, LoadOption, sizeof (Attributes));
+  CopyMem (&FilePathListLength, LoadOption + sizeof (Attributes), sizeof (FilePathListLength));
+  if ((Attributes & LOAD_OPTION_ACTIVE) == 0 || FilePathListLength < sizeof (EFI_DEVICE_PATH_PROTOCOL)) {
+    gBS->FreePool (LoadOption);
+    return EFI_SUCCESS;
+  }
+
+  // EFI_LOAD_OPTION is Attributes + FilePathListLength + a NUL-terminated
+  // UTF-16 description, followed by the device path and optional data.
+  DescriptionOffset = sizeof (Attributes) + sizeof (FilePathListLength);
+  FilePathOffset = DescriptionOffset;
+  while (FilePathOffset + sizeof (CHAR16) <= DataSize) {
+    CHAR16 Character;
+    CopyMem (&Character, LoadOption + FilePathOffset, sizeof (Character));
+    FilePathOffset += sizeof (Character);
+    if (Character == L'\0') {
+      break;
+    }
+  }
+
+  if (FilePathOffset > DataSize || FilePathOffset - DescriptionOffset < sizeof (CHAR16) ||
+      FilePathListLength > DataSize - FilePathOffset) {
+    gBS->FreePool (LoadOption);
+    return EFI_SUCCESS;
+  }
+
+  FilePathEnd = FilePathOffset + FilePathListLength;
+  Offset = FilePathOffset;
+  while (Offset < FilePathEnd) {
+    EFI_DEVICE_PATH_PROTOCOL *Node;
+
+    if (FilePathEnd - Offset < sizeof (EFI_DEVICE_PATH_PROTOCOL)) {
+      break;
+    }
+
+    Node = (EFI_DEVICE_PATH_PROTOCOL *)(LoadOption + Offset);
+    CopyMem (&NodeLength, Node->Length, sizeof (NodeLength));
+    if (NodeLength < sizeof (EFI_DEVICE_PATH_PROTOCOL) || NodeLength > FilePathEnd - Offset) {
+      break;
+    }
+
+    if (Node->Type == MEDIA_DEVICE_PATH && Node->SubType == MEDIA_PIWG_FW_FILE_DP &&
+        NodeLength == sizeof (MEDIA_FW_VOL_FILEPATH_DEVICE_PATH)) {
+      FileNode = (MEDIA_FW_VOL_FILEPATH_DEVICE_PATH *)Node;
+      CopyMem (&FileGuid, &FileNode->FvFileName, sizeof (FileGuid));
+      if (CompareGuid (&FileGuid, &mNaPostApplicationFileGuid)) {
+        FoundFile = TRUE;
+      }
+    }
+
+    Offset += NodeLength;
+    if (Node->Type == END_DEVICE_PATH_TYPE && Node->SubType == END_ENTIRE_DEVICE_PATH_SUBTYPE) {
+      FoundEnd = (Offset == FilePathEnd);
+      break;
+    }
+  }
+
+  *Matches = FoundFile && FoundEnd;
+  gBS->FreePool (LoadOption);
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+CoreLocatePostApplicationPath (
+  OUT EFI_DEVICE_PATH_PROTOCOL **FilePath
+  )
+{
+  EFI_STATUS                       Status;
+  EFI_HANDLE                      *FvHandles;
+  UINTN                            FvHandleCount;
+  UINTN                            Index;
+  EFI_FIRMWARE_VOLUME2_PROTOCOL   *FirmwareVolume;
+  VOID                            *FileBuffer;
+  UINTN                            BufferSize;
+  EFI_FV_FILETYPE                  FileType;
+  EFI_FV_FILE_ATTRIBUTES           FileAttributes;
+  UINT32                           AuthenticationStatus;
+  MEDIA_FW_VOL_FILEPATH_DEVICE_PATH FileNode;
+  EFI_DEVICE_PATH_PROTOCOL        *FvDevicePath;
+
+  if (FilePath == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  *FilePath = NULL;
+  FvHandles = NULL;
+  FvHandleCount = 0;
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
-                  &gEfiPciIoProtocolGuid,
+                  &gEfiFirmwareVolume2ProtocolGuid,
                   NULL,
-                  &HandleCount,
-                  &HandleBuffer
+                  &FvHandleCount,
+                  &FvHandles
                   );
-  if (EFI_ERROR (Status) || HandleBuffer == NULL) {
-    DEBUG ((DEBUG_ERROR, "[WS] No PCI devices while publishing consoles\n"));
-    return;
+  if (EFI_ERROR (Status) || FvHandles == NULL) {
+    return EFI_ERROR (Status) ? Status : EFI_NOT_FOUND;
   }
 
-  for (Index = 0; (Index < HandleCount) && !Found; Index++) {
-    PciIo = NULL;
-    if (EFI_ERROR (gBS->HandleProtocol (HandleBuffer[Index], &gEfiPciIoProtocolGuid, (VOID **)&PciIo)) ||
-        (PciIo == NULL))
-    {
+  EfiInitializeFwVolDevicepathNode (&FileNode, &mNaPostApplicationFileGuid);
+  for (Index = 0; Index < FvHandleCount; Index++) {
+    FirmwareVolume = NULL;
+    Status = gBS->HandleProtocol (
+                    FvHandles[Index],
+                    &gEfiFirmwareVolume2ProtocolGuid,
+                    (VOID **)&FirmwareVolume
+                    );
+    if (EFI_ERROR (Status) || FirmwareVolume == NULL) {
       continue;
     }
 
-    //
-    // Class code lives at 0x09 (progIF), 0x0A (subclass), 0x0B (class).
-    // A class 0x06 / subclass 0x01 device is the ISA or LPC bridge that owns
-    // the 16550 UART and the PS/2 controller.
-    //
-    ZeroMem (ClassCode, sizeof (ClassCode));
-    if (EFI_ERROR (PciIo->Pci.Read (PciIo, EfiPciIoWidthUint8, 0x09, 3, ClassCode))) {
-      continue;
+    FileBuffer = NULL;
+    BufferSize = 0;
+    Status = FirmwareVolume->ReadFile (
+                              FirmwareVolume,
+                              &mNaPostApplicationFileGuid,
+                              &FileBuffer,
+                              &BufferSize,
+                              &FileType,
+                              &FileAttributes,
+                              &AuthenticationStatus
+                              );
+    if (FileBuffer != NULL) {
+      FreePool (FileBuffer);
     }
-
-    if ((ClassCode[2] != 0x06) || (ClassCode[1] != 0x01)) {
-      continue;
-    }
-
-    LpcPath = NULL;
-    if (EFI_ERROR (gBS->HandleProtocol (
-                        HandleBuffer[Index],
-                        &gEfiDevicePathProtocolGuid,
-                        (VOID **)&LpcPath
-                        )) || (LpcPath == NULL))
-    {
-      continue;
-    }
-
-    Found = TRUE;
-
-    //
-    // SioBus only binds when IO and memory decoding are already enabled. That
-    // is done by PlatformBootManagerBeforeConsole for BDS, so do it here too.
-    //
-    Status = PciIo->Attributes (
-                      PciIo,
-                      EfiPciIoAttributeOperationEnable,
-                      EFI_PCI_DEVICE_ENABLE,
-                      NULL
-                      );
     if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "[WS] Enable ISA bridge: %r\n", Status));
+      continue;
     }
 
-    //
-    // Serial: <LPC>/Acpi(PNP0501)/UART/Vendor(VT-UTF8)
-    //
-    SerialPath = AppendDevicePathNode (LpcPath, (EFI_DEVICE_PATH_PROTOCOL *)&mSerialAcpiNode);
-    if (SerialPath != NULL) {
-      Node1 = AppendDevicePathNode (SerialPath, (EFI_DEVICE_PATH_PROTOCOL *)&mSerialUartNode);
-      gBS->FreePool (SerialPath);
-
-      if (Node1 != NULL) {
-        Node2 = AppendDevicePathNode (Node1, (EFI_DEVICE_PATH_PROTOCOL *)&mSerialTerminalNode);
-        gBS->FreePool (Node1);
-
-        if (Node2 != NULL) {
-          Status = EfiBootManagerUpdateConsoleVariable (ConOut, Node2, NULL);
-          if (EFI_ERROR (Status)) {
-            DEBUG ((DEBUG_ERROR, "[WS] ConOut update: %r\n", Status));
-          }
-          EfiBootManagerUpdateConsoleVariable (ConIn, Node2, NULL);
-          EfiBootManagerUpdateConsoleVariable (ErrOut, Node2, NULL);
-
-          Status = EfiBootManagerConnectDevicePath (Node2, NULL);
-          if (EFI_ERROR (Status)) {
-            DEBUG ((DEBUG_ERROR, "[WS] Serial path connect: %r\n", Status));
-          }
-
-          gBS->FreePool (Node2);
-        }
-      }
+    FvDevicePath = DevicePathFromHandle (FvHandles[Index]);
+    if (FvDevicePath == NULL) {
+      continue;
     }
 
-    //
-    // Keyboard: <LPC>/Acpi(PNP0503)
-    //
-    KeyboardPath = AppendDevicePathNode (LpcPath, (EFI_DEVICE_PATH_PROTOCOL *)&mKeyboardAcpiNode);
-    if (KeyboardPath != NULL) {
-      EfiBootManagerUpdateConsoleVariable (ConIn, KeyboardPath, NULL);
-      gBS->FreePool (KeyboardPath);
+    *FilePath = AppendDevicePathNode (
+                  FvDevicePath,
+                  (EFI_DEVICE_PATH_PROTOCOL *)&FileNode
+                  );
+    if (*FilePath != NULL) {
+      FreePool (FvHandles);
+      return EFI_SUCCESS;
     }
   }
 
-  gBS->FreePool (HandleBuffer);
-  if (!Found) {
-    DEBUG ((DEBUG_ERROR, "[WS] No ISA/LPC bridge; platform consoles not published\n"));
-  }
-}
-
-/**
-  Bring the platform consoles up before POST draws anything.
-
-  POST runs at EndOfDxe, before PlatformBootManagerBeforeConsole has added the
-  serial terminal and the PS/2 keyboard to the console variables, so the POST
-  screen would otherwise only be visible on the GOP console and no input
-  device would be attached.
-**/
-STATIC
-VOID
-CoreConnectConsoles (
-  VOID
-  )
-{
-  EFI_STATUS  Status;
-  UINTN       HandleCount;
-  UINTN       Index;
-  UINTN       Child;
-  EFI_HANDLE  *HandleBuffer;
-  EFI_GUID    *ProtocolGuid[2];
-  UINTN       Pass;
-
-  ProtocolGuid[0] = &gEfiSimpleTextOutProtocolGuid;
-  ProtocolGuid[1] = &gEfiSimpleTextInProtocolGuid;
-
-  //
-  // First pass: start every driver binding so the PCI/LPC/SIO hierarchy
-  // exists before its device paths are published.
-  //
-  EfiBootManagerConnectAll ();
-
-  CorePublishPlatformConsoles ();
-
-  //
-  // Connect whatever the console variables now describe. This is what makes
-  // SioBus produce the UART and PS/2 devices, TerminalDxe publish the text
-  // protocols and ConPlatform/ConSplitter attach them.
-  //
-  EfiBootManagerConnectAllDefaultConsoles ();
-
-  //
-  // Second pass: re-drive the bindings on the text devices. ConPlatform and
-  // ConSplitter only match once SimpleTextOut and SimpleTextIn are already
-  // installed, so a single pass is not always enough.
-  //
-  for (Pass = 0; Pass < 2; Pass++) {
-    for (Index = 0; Index < 2; Index++) {
-      HandleCount  = 0;
-      HandleBuffer = NULL;
-      Status = gBS->LocateHandleBuffer (
-                      ByProtocol,
-                      ProtocolGuid[Index],
-                      NULL,
-                      &HandleCount,
-                      &HandleBuffer
-                      );
-      if (EFI_ERROR (Status) || HandleBuffer == NULL) {
-        continue;
-      }
-
-      for (Child = 0; Child < HandleCount; Child++) {
-        gBS->ConnectController (HandleBuffer[Child], NULL, NULL, FALSE);
-      }
-
-      gBS->FreePool (HandleBuffer);
-    }
-  }
+  FreePool (FvHandles);
+  return EFI_NOT_FOUND;
 }
 
 STATIC
-VOID
-CoreDrawSummary (
-  VOID
+EFI_STATUS
+CoreCreatePostBootOption (
+  IN UINT16 OptionNumber
   )
 {
-  if (gST->ConOut == NULL) {
-    return;
+  EFI_STATUS                         Status;
+  EFI_BOOT_MANAGER_LOAD_OPTION       Option;
+  EFI_DEVICE_PATH_PROTOCOL          *DevicePath;
+  CHAR16                             VariableName[16];
+
+  ZeroMem (&Option, sizeof (Option));
+  DevicePath = NULL;
+  Status = CoreLocatePostApplicationPath (&DevicePath);
+  if (EFI_ERROR (Status)) {
+    return Status;
   }
 
-  gST->ConOut->ClearScreen (gST->ConOut);
-  PostDisplayBanner ();
-  PostDisplaySummary (&mFinalContext);
-  Print (L"\n");
-  Print (L"  Boot Policy : %s\n", mFinalPolicy.Action);
-  Print (L"  Required    : %d/%d passed\n", mFinalPolicy.RequiredPassed, mFinalPolicy.RequiredTotal);
-
-  if (mFinalPolicy.ShouldHalt) {
-    Print (L"\n  A required stage failed. Press any key to continue anyway...\n");
-  } else if (WS_POST_CONTINUE_SECONDS > 0) {
-    Print (L"\n  Press any key to continue now (auto-continue in %d s)...\n", WS_POST_CONTINUE_SECONDS);
-  } else {
-    Print (L"\n  Press any key to continue...\n");
+  Status = EfiBootManagerInitializeLoadOption (
+             &Option,
+             OptionNumber,
+             LoadOptionTypeBoot,
+             LOAD_OPTION_ACTIVE,
+             L"North Assembly POST",
+             DevicePath,
+             NULL,
+             0
+             );
+  FreePool (DevicePath);
+  if (EFI_ERROR (Status)) {
+    return Status;
   }
+
+  Status = EfiBootManagerLoadOptionToVariable (&Option);
+  EfiBootManagerFreeLoadOption (&Option);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  UnicodeSPrint (
+    VariableName,
+    sizeof (VariableName),
+    L"Boot%04X",
+    OptionNumber
+    );
+  DEBUG ((DEBUG_INFO, "[NA] Registered POST application as %s\n", VariableName));
+  return EFI_SUCCESS;
 }
 
-/**
-  Execute POST and hand control back to the boot manager.
-**/
 STATIC
-VOID
-CoreRunPost (
-  VOID
+EFI_STATUS
+CoreEnsurePostBootOption (
+  OUT UINT16 *OptionNumber
   )
 {
-  EFI_STATUS               Status;
-  WS_POST_MANAGER_CONTEXT  PostContext;
-  WS_POST_BOOT_POLICY      Policy;
-  WS_POST_MODE             PostMode;
-  EFI_INPUT_KEY            Key;
-  BOOLEAN                  KeyPressed;
+  EFI_STATUS Status;
+  BOOLEAN    Present;
+  BOOLEAN    Matches;
+  UINT16     Number;
+  UINT32     Attributes;
 
-  if (mPostComplete || mPostRunning) {
-    return;
+  if (OptionNumber == NULL) {
+    return EFI_INVALID_PARAMETER;
   }
 
-  mPostRunning = TRUE;
-  CoreEmitDebug ("WS_POST_START\n");
-
-  if (gST->ConOut == NULL) {
-    DEBUG ((DEBUG_ERROR, "[WS] POST skipped: console not installed\n"));
-    CoreEmitDebug ("WS_POST_FAILED\n");
-    mPostRunning = FALSE;
-    return;
+  Status = CoreReadPostOptionNumber (&Number, &Present);
+  if (Status == EFI_COMPROMISED_DATA) {
+    // The private cache is recoverable. Rebuild it instead of silently
+    // skipping POST because an old NVRAM value has the wrong size.
+    Present = FALSE;
+    Status = EFI_SUCCESS;
   }
-
-  //
-  // POST runs at EndOfDxe, before BdsEntry has connected the platform
-  // consoles. Bring every device up first so TerminalDxe can publish the
-  // serial text console and ConSplitter picks it up; otherwise the POST
-  // screen would only be visible on the GOP console.
-  //
-  CoreConnectConsoles ();
-
-  //
-  // The console splitter may settle on a serial mode (240x56) that exceeds
-  // the GOP framebuffer (160x42). Re-select the mode that matches the GOP
-  // so early prints and the POST grid both use the real display size.
-  //
-  UiRendererSyncGraphicsMode ();
-
-  PostMode = PostModeNormal;
-  Status   = PostDiagnosticSelectMode (PostModeNormal, &PostMode);
   if (EFI_ERROR (Status)) {
-    PostMode = PostModeNormal;
+    return Status;
   }
 
-  Status = WsPostManagerInitializeMode (PostMode);
-  if (EFI_ERROR (Status)) {
-    Print (L"\n  POST initialization failed: %r\n", Status);
-    DEBUG ((DEBUG_ERROR, "[WS] POST initialization failed: %r\n", Status));
-    CoreEmitDebug ("WS_POST_FAILED\n");
-    mPostRunning = FALSE;
-    return;
-  }
-
-  Status = WsPostManagerGetContext (&PostContext);
-  if (EFI_ERROR (Status)) {
-    Print (L"\n  POST context unavailable: %r\n", Status);
-    mPostRunning = FALSE;
-    return;
-  }
-
-  if (PostMode == PostModeDiagnostic) {
-    PostDiagnosticConsole (&PostContext);
-    Status = WsPostManagerGetContext (&PostContext);
+  if (Present) {
+    Status = CoreIsPostBootOption (Number, &Matches);
     if (EFI_ERROR (Status)) {
-      mPostRunning = FALSE;
-      return;
+      return Status;
+    }
+    if (Matches) {
+      *OptionNumber = Number;
+      return EFI_SUCCESS;
     }
   }
 
-  PostBootPolicyEvaluate (&PostContext, &Policy);
-
-  CopyMem (&mFinalContext, &PostContext, sizeof (mFinalContext));
-  CopyMem (&mFinalPolicy, &Policy, sizeof (mFinalPolicy));
-  mPostComplete = TRUE;
-
-  CoreDrawSummary ();
-
-  //
-  // Hold the boot manager until the operator acknowledges the result, or the
-  // timeout elapses. A failed required stage waits indefinitely.
-  //
-  if (Policy.ShouldHalt) {
-    KeyPressed = !EFI_ERROR (UiInputWaitKeyTimeout (&Key, 0));
-  } else {
-    KeyPressed = (UiInputWaitKeyTimeout (&Key, (UINT64)WS_POST_CONTINUE_SECONDS * 10000000ULL) == EFI_SUCCESS);
+  if (!Present || !Matches) {
+    Status = CoreFindFreePostOptionNumber (&Number);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
   }
 
-  mHandedOff = TRUE;
-
-  if (KeyPressed && Policy.ShouldHalt) {
-    Print (L"\n  Continuing despite failed required stages (operator override).\n");
+  Status = CoreCreatePostBootOption (Number);
+  if (EFI_ERROR (Status)) {
+    return Status;
   }
 
-  if (gST->ConOut != NULL) {
-    gST->ConOut->EnableCursor (gST->ConOut, TRUE);
+  Attributes = EFI_VARIABLE_NON_VOLATILE |
+               EFI_VARIABLE_BOOTSERVICE_ACCESS |
+               EFI_VARIABLE_RUNTIME_ACCESS;
+  Status = gRT->SetVariable (
+                  NA_POST_OPTION_VARIABLE,
+                  &gNaFirmwareVendorGuid,
+                  Attributes,
+                  sizeof (Number),
+                  &Number
+                  );
+  if (!EFI_ERROR (Status)) {
+    *OptionNumber = Number;
   }
-
-  CoreEmitDebug ("WS_BOOT_HANDOFF\n");
-  Print (L"\n[WS] WS_BOOT_HANDOFF\n");
-  mPostRunning = FALSE;
+  return Status;
 }
 
-/**
-  EndOfDxe notification: every DXE driver has been dispatched, so SMBIOS,
-  ACPI, GOP, BlockIo and SNP are all available for POST to inspect.
-**/
 STATIC
-VOID
-EFIAPI
-CoreOnEndOfDxe (
-  IN EFI_EVENT  Event,
-  IN VOID       *Context
+EFI_STATUS
+CoreRequestPostOnNextBoot (
+  IN UINT16 OptionNumber
   )
 {
-  CoreRunPost ();
-}
+  EFI_STATUS Status;
+  UINTN      DataSize;
+  UINT16     BootNext;
+  UINT32     Attributes;
 
-/**
-  ReadyToBoot notification: belt-and-braces path in case boot proceeds without
-  the EndOfDxe notification having completed POST.
-**/
-STATIC
-VOID
-EFIAPI
-CoreOnReadyToBoot (
-  IN EFI_EVENT  Event,
-  IN VOID       *Context
-  )
-{
-  if (!mPostComplete) {
-    DEBUG ((DEBUG_WARN, "[WS] ReadyToBoot fallback, POST has not run\n"));
-    CoreRunPost ();
+  DataSize = sizeof (BootNext);
+  Status = gRT->GetVariable (
+                  EFI_BOOT_NEXT_VARIABLE_NAME,
+                  &gEfiGlobalVariableGuid,
+                  &Attributes,
+                  &DataSize,
+                  &BootNext
+                  );
+  if (!EFI_ERROR (Status)) {
+    // Preserve a one-shot boot request explicitly made by the operator.
+    return (DataSize == sizeof (BootNext)) ? EFI_SUCCESS : EFI_COMPROMISED_DATA;
+  }
+  if (Status == EFI_BUFFER_TOO_SMALL) {
+    return EFI_COMPROMISED_DATA;
+  }
+  if (Status != EFI_NOT_FOUND) {
+    return Status;
   }
 
-  mHandedOff = TRUE;
+  Attributes = EFI_VARIABLE_NON_VOLATILE |
+               EFI_VARIABLE_BOOTSERVICE_ACCESS |
+               EFI_VARIABLE_RUNTIME_ACCESS;
+  return gRT->SetVariable (
+                EFI_BOOT_NEXT_VARIABLE_NAME,
+                &gEfiGlobalVariableGuid,
+                Attributes,
+                sizeof (OptionNumber),
+                &OptionNumber
+                );
 }
 
 EFI_STATUS
@@ -483,48 +524,26 @@ WSFirmwareCoreEntryPoint (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  EFI_STATUS  Status;
+  EFI_STATUS Status;
+  UINT16     OptionNumber;
 
-  //
-  // With a constant TRUE depex this driver is dispatched before ConSplitter has
-  // installed SimpleTextOut, so gST->ConOut is still NULL here. The events are
-  // registered unconditionally; POST only runs once EndOfDxe has fired, by
-  // which time the console, GOP, SMBIOS and BlockIo drivers have all produced
-  // their protocols.
-  //
-  if (SystemTable == NULL || SystemTable->BootServices == NULL) {
-    DEBUG ((DEBUG_ERROR, "[WS] Core entry rejected: no system table services\n"));
+  (VOID)ImageHandle;
+  if (SystemTable == NULL ||
+      SystemTable->BootServices == NULL ||
+      SystemTable->RuntimeServices == NULL) {
     return EFI_NOT_READY;
   }
 
-  Status = gBS->CreateEventEx (
-                  EVT_NOTIFY_SIGNAL,
-                  TPL_CALLBACK,
-                  CoreOnEndOfDxe,
-                  NULL,
-                  &gEfiEndOfDxeEventGroupGuid,
-                  &mEndOfDxeEvent
-                  );
+  Status = CoreEnsurePostBootOption (&OptionNumber);
+  if (!EFI_ERROR (Status)) {
+    Status = CoreRequestPostOnNextBoot (OptionNumber);
+  }
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "[WS] EndOfDxe event creation failed: %r\n", Status));
+    DEBUG ((DEBUG_ERROR, "[NA] Could not schedule POST application: %r\n", Status));
+    // A driver-entry failure is reported to DXE, but does not stop the
+    // platform's normal boot path. Do not disguise a missing POST as success.
     return Status;
   }
 
-  Status = gBS->CreateEventEx (
-                  EVT_NOTIFY_SIGNAL,
-                  TPL_CALLBACK,
-                  CoreOnReadyToBoot,
-                  NULL,
-                  &gEfiEventReadyToBootGuid,
-                  &mReadyToBoot
-                  );
-  if (EFI_ERROR (Status)) {
-    gBS->CloseEvent (mEndOfDxeEvent);
-    mEndOfDxeEvent = NULL;
-    DEBUG ((DEBUG_ERROR, "[WS] ReadyToBoot event creation failed: %r\n", Status));
-    return Status;
-  }
-
-  CoreEmitDebug ("WS_CORE_LOADED\n");
   return EFI_SUCCESS;
 }
