@@ -14,9 +14,13 @@
 
 #include "WSFirmwarePostApp.h"
 #include "../UI/UiInput.h"
+#include "../UI/UiRenderer.h"
+#include "../UI/UiTheme.h"
 
 #define NA_MENU_ITEM_COUNT  4
 #define NA_MENU_AUTO_BOOT_TIMEOUT_100NS  (10ULL * 10000000ULL)
+
+STATIC BOOLEAN mBootMenuGraphicsAvailable;
 
 typedef enum {
   NaMenuDiagnostics = 0,
@@ -223,13 +227,55 @@ BootMenuRender (
   IN UINTN  Selected
   )
 {
-  UINTN  Index;
+  EFI_STATUS  Status;
+  UINTN       Index;
+  UINTN       Row;
   CONST CHAR16 *Items[NA_MENU_ITEM_COUNT] = {
     L"NA.firmware Diagnostics",
     L"Continue to Windows",
     L"Restart",
     L"Firmware Setup"
   };
+
+  if (mBootMenuGraphicsAvailable) {
+    Status = UiRenderClearScreen ();
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "[NA] Boot menu GOP clear failed: %r; falling back to UEFI text output\n", Status));
+      mBootMenuGraphicsAvailable = FALSE;
+    }
+  }
+
+  if (mBootMenuGraphicsAvailable) {
+    UiRendererSetSize (UiRendererColumns (), UiRendererRows ());
+    UiRenderSetCursor (2, 1);
+    UiRenderColor (WS_COLOR_HEADER);
+    UiRenderWriteString (L"NORTH ASSEMBLY | UEFI BOOT MENU");
+    UiRenderSetCursor (2, 3);
+    UiRenderColor (WS_COLOR_MUTED);
+    UiRenderWriteString (L"Platform firmware has already initialized the hardware.");
+
+    for (Index = 0; Index < NA_MENU_ITEM_COUNT; Index++) {
+      Row = 6 + (Index * 2);
+      if (Row >= UiRendererRows () - 2) {
+        Row = 4 + Index;
+      }
+
+      UiRenderSetCursor (4, (INT32)Row);
+      UiRenderColor ((Index == Selected) ? WS_COLOR_HIGHLIGHT : WS_COLOR_NORMAL);
+      UiRenderWriteString ((Index == Selected) ? L"> " : L"  ");
+      UiRenderWriteString (Items[Index]);
+    }
+
+    Row = (UiRendererRows () > 2) ? UiRendererRows () - 2 : 0;
+    UiRenderSetCursor (2, (INT32)Row);
+    UiRenderColor (WS_COLOR_MUTED);
+    UiRenderWriteString (L"UP/DOWN select  ENTER run  ESC return to firmware");
+    UiRenderSetCursor (2, (INT32)(UiRendererRows () - 1));
+    UiRenderWriteString (L"Windows Boot Manager starts automatically after 10 seconds.");
+    UiRenderResetColor ();
+    DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu rendered through current GOP mode\n"));
+    return;
+  }
 
   if (gST->ConOut->ClearScreen != NULL) {
     gST->ConOut->ClearScreen (gST->ConOut);
@@ -242,6 +288,7 @@ BootMenuRender (
   }
   Print (L"\nUp/Down: select   Enter: run   Esc: return to firmware boot manager\n");
   Print (L"If idle, Windows Boot Manager starts automatically in 10 seconds.\n");
+  DEBUG ((DEBUG_WARN, "[NA] UEFI boot menu rendered through firmware text output fallback\n"));
 }
 
 STATIC
@@ -290,9 +337,12 @@ WSFirmwareBootMenuEntryPoint (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
+  EFI_STATUS     RenderStatus;
   EFI_STATUS     Status;
   EFI_INPUT_KEY  Key;
   UINTN          Selected;
+  UINTN          Columns;
+  UINTN          Rows;
   BOOLEAN        InitialWait;
 
   if ((SystemTable == NULL) || (SystemTable->BootServices == NULL) ||
@@ -302,6 +352,24 @@ WSFirmwareBootMenuEntryPoint (
   }
 
   DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu started\n"));
+  mBootMenuGraphicsAvailable = FALSE;
+  RenderStatus = UiRendererGetSize (&Columns, &Rows);
+  if (!EFI_ERROR (RenderStatus) && (Columns > 0) && (Rows > 0)) {
+    UiRendererSetSize ((INT32)Columns, (INT32)Rows);
+    RenderStatus = UiRenderClearScreen ();
+    if (!EFI_ERROR (RenderStatus)) {
+      mBootMenuGraphicsAvailable = TRUE;
+      DEBUG ((DEBUG_INFO, "[NA] Boot menu GOP output active (%ux%u cells); current firmware mode retained\n", Columns, Rows));
+    }
+  }
+  if (!mBootMenuGraphicsAvailable) {
+    DEBUG ((DEBUG_WARN, "[NA] Boot menu GOP output unavailable: %r; trying firmware text output\n", RenderStatus));
+    if ((SystemTable->ConOut == NULL) ||
+        (SystemTable->ConOut->OutputString == NULL)) {
+      return EFI_UNSUPPORTED;
+    }
+  }
+
   Selected = NaMenuContinueWindows;
   InitialWait = TRUE;
   for (;;) {

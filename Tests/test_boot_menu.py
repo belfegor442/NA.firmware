@@ -164,6 +164,21 @@ def run_test(args):
 
             if not wait_for_text(debug_log, "[NA] UEFI boot menu started", 10):
                 raise RuntimeError("UEFI boot menu did not start from virtual FAT media")
+            if not wait_for_any_text(
+                debug_log,
+                (
+                    "[NA] Boot menu GOP output active",
+                    "[NA] Boot menu GOP output unavailable",
+                ),
+                5,
+            ):
+                raise RuntimeError("Boot menu did not report its graphics/text output path")
+            if not wait_for_text(
+                debug_log,
+                "[NA] UEFI boot menu rendered through current GOP mode",
+                5,
+            ):
+                raise RuntimeError("Boot menu did not render directly through the active GOP mode")
             if not wait_for_text(
                 debug_log,
                 "[NA] Boot menu inactivity timeout; attempting Windows handoff",
