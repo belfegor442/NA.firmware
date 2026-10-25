@@ -273,7 +273,7 @@ BootMenuRender (
 
   Header = L"North Assembly | UEFI Boot Menu\r\n";
   Footer = L"\r\nUp/Down: select   Enter: run   Esc: return to firmware boot manager\r\n"
-           L"If idle, Windows Boot Manager starts automatically in 10 seconds.\r\n";
+           L"If idle, control returns to the firmware boot manager in 10 seconds.\r\n";
   Status = BootMenuWriteText (Header);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "[NA] Boot menu console header output failed: %r\n", Status));
@@ -381,10 +381,8 @@ WSFirmwareBootMenuEntryPoint (
       Status = UiInputWaitKeyTimeout (&Key, NA_MENU_AUTO_BOOT_TIMEOUT_100NS);
       InitialWait = FALSE;
       if (Status == EFI_TIMEOUT) {
-        DEBUG ((DEBUG_WARN, "[NA] Boot menu inactivity timeout; attempting Windows handoff\n"));
-        Status = BootMenuContinueToWindows ();
-        DEBUG ((DEBUG_WARN, "[NA] Automatic Windows handoff returned; yielding to firmware boot manager: %r\n", Status));
-        return Status;
+        DEBUG ((DEBUG_WARN, "[NA] Boot menu inactivity timeout; returning to firmware boot manager\n"));
+        return EFI_ABORTED;
       }
     } else {
       Status = BootMenuWaitForKey (&Key);

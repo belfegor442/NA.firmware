@@ -246,12 +246,11 @@ behavior on MSI hardware, prove MSI splash replacement, test Secure Boot with
 the board's keys, demonstrate a successful Windows handoff, or runtime-test
 the firmware-setup request. The menu QEMU test verifies boot-menu startup,
 diagnostics, recovery when the Windows entry is absent, and return to BDS; it
-does not emulate a real Windows Boot Manager. The menu also attempts the
-Windows handoff after 10 seconds without input; this bounded fallback is tested
-in OVMF, but does not establish that Windows chainloading succeeds on MSI. It
-can recover from an unattended menu or invisible text only if the UEFI app is
-running and the platform can execute the Windows handoff; it does not prove
-the cause of a black display on the target board. The menu uses UEFI Simple
+does not emulate a real Windows Boot Manager. The menu returns to BDS after 10
+seconds without input rather than automatically chainloading Windows; the
+explicit Windows action remains available. The QEMU test verifies timeout
+return to the virtual boot picker but does not establish display behavior on
+MSI or diagnose the physical black screen. The menu uses UEFI Simple
 Text Output and returns to the firmware boot manager if a console operation
 fails; the QEMU test validates the text-console call path, but MSI console
 output still requires physical verification. The diagnostic application keeps
@@ -259,12 +258,10 @@ its separate GOP dashboard renderer. The boot menu does not clear the
 framebuffer before writing text, so a text-console rendering failure does not
 deliberately turn the display black.
 
-If the automatic Windows handoff returns an error, the menu now returns that
-error to BDS immediately instead of waiting forever for another key. OVMF's
-boot-picker resumption after this path is covered in QEMU. On MSI this should
-allow the firmware's own boot flow to continue, but the exact behavior after a
-manually selected entry remains platform-dependent and must be confirmed on
-the board.
+The timeout behavior is intentionally separated from Windows chainloading so a
+black screen is not followed by an invisible automatic Windows attempt. The
+exact behavior after returning from a manually selected entry remains
+platform-dependent and must be confirmed on the board.
 
 Internal ESP installation still requires a tested Windows handoff and an EFI
 image accepted by the target Secure Boot policy. To meet the original MSI

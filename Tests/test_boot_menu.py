@@ -301,27 +301,12 @@ def run_idle_fallback_test(args):
                 raise RuntimeError("Timeout-test UEFI menu did not start")
             if not wait_for_text(
                 debug_log,
-                "[NA] Boot menu inactivity timeout; attempting Windows handoff",
+                "[NA] Boot menu inactivity timeout; returning to firmware boot manager",
                 15,
             ):
-                raise RuntimeError("Idle menu did not attempt Windows fallback")
-            if not wait_for_any_text(
-                debug_log,
-                (
-                    "[NA] Windows boot option not found: BootOrder is empty",
-                    "[NA] Windows boot option not found in BootOrder",
-                ),
-                10,
-            ):
-                raise RuntimeError("Idle fallback did not report missing Windows entry")
-            if not wait_for_text(
-                debug_log,
-                "[NA] Automatic Windows handoff returned; yielding to firmware boot manager",
-                5,
-            ):
-                raise RuntimeError("Failed idle fallback did not yield to firmware")
+                raise RuntimeError("Idle menu did not return to the firmware boot manager")
             if not wait_for_text(serial_log, "Please select boot device", 10, 2):
-                raise RuntimeError("Firmware boot picker did not resume after NA returned")
+                raise RuntimeError("Firmware boot picker did not resume after menu timeout")
         except Exception:
             print("Timeout-test debug output tail:\n{}".format(read_text(debug_log)[-3000:]), file=sys.stderr)
             print("Timeout-test serial output tail:\n{}".format(read_text(serial_log)[-2000:]), file=sys.stderr)
