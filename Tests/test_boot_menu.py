@@ -170,27 +170,6 @@ def run_test(args):
                 5,
             ):
                 raise RuntimeError("Boot menu did not render through the UEFI text console")
-            if not wait_for_text(
-                debug_log,
-                "[NA] Boot menu inactivity timeout; attempting Windows handoff",
-                15,
-            ):
-                raise RuntimeError("Inactive boot menu did not attempt the Windows fallback")
-            if not wait_for_any_text(
-                debug_log,
-                (
-                    "[NA] Windows boot option not found: BootOrder is empty",
-                    "[NA] Windows boot option not found in BootOrder",
-                ),
-                10,
-            ):
-                raise RuntimeError("Automatic Windows fallback did not report the missing entry")
-            client.key("x")
-            if not wait_for_text(
-                debug_log, "[NA] UEFI boot menu action returned", 5
-            ):
-                raise RuntimeError("Menu did not recover after the automatic Windows attempt")
-
             client.key("w")
             if not wait_for_any_text(
                 debug_log,
@@ -199,7 +178,6 @@ def run_test(args):
                     "[NA] Windows boot option not found in BootOrder",
                 ),
                 10,
-                minimum_count=2,
             ):
                 raise RuntimeError("Missing Windows option was not reported")
 
@@ -238,6 +216,126 @@ def run_test(args):
                     print(stderr[-2000:], file=sys.stderr)
 
 
+def run_idle_fallback_test(args):
+    code = pathlib.Path(args.code).resolve()
+    vars_source = pathlib.Path(args.vars).resolve()
+    app = pathlib.Path(args.app).resolve()
+    qemu = pathlib.Path(args.qemu).resolve()
+    for required in (code, vars_source, app, qemu):
+        if not required.is_file():
+            raise RuntimeError("Required input does not exist: {}".format(required))
+
+    with tempfile.TemporaryDirectory(prefix="na-boot-timeout-qemu-") as temporary:
+        work = pathlib.Path(temporary)
+        media = work / "media"
+        app_path = media / "EFI" / "BOOT" / "BOOTX64.EFI"
+        app_path.parent.mkdir(parents=True)
+        shutil.copy2(str(app), str(app_path))
+        vars_copy = work / "vars.fd"
+        shutil.copy2(str(vars_source), str(vars_copy))
+        serial_log = work / "serial.log"
+        debug_log = work / "debug.log"
+
+        with socket.socket() as port_socket:
+            port_socket.bind(("127.0.0.1", 0))
+            port = port_socket.getsockname()[1]
+
+        command = [
+            str(qemu),
+            "-drive",
+            "if=pflash,format=raw,readonly=on,file={}".format(code),
+            "-drive",
+            "if=pflash,format=raw,file={}".format(vars_copy),
+            "-drive",
+            "format=raw,file=fat:rw:{},if=virtio".format(media),
+            "-machine",
+            "q35",
+            "-m",
+            "512",
+            "-cpu",
+            "qemu64",
+            "-vga",
+            "std",
+            "-display",
+            "none",
+            "-serial",
+            "file:{}".format(serial_log),
+            "-debugcon",
+            "file:{}".format(debug_log),
+            "-global",
+            "isa-debugcon.iobase=0x402",
+            "-qmp",
+            "tcp:127.0.0.1:{},server=on,wait=off".format(port),
+            "-monitor",
+            "none",
+            "-no-reboot",
+        ]
+        process = subprocess.Popen(
+            command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+        )
+        client = None
+        try:
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline and process.poll() is None:
+                try:
+                    connection = socket.create_connection(
+                        ("127.0.0.1", port), timeout=1
+                    )
+                    client = QmpClient(connection)
+                    break
+                except OSError:
+                    time.sleep(0.2)
+            if client is None:
+                raise RuntimeError("QEMU QMP did not become available for timeout test")
+
+            if not wait_for_text(debug_log, "[NA] POST complete:", 30):
+                raise RuntimeError("Timeout-test OVMF POST did not complete")
+            client.key("esc")
+            if not wait_for_text(serial_log, "Please select boot device", 10):
+                raise RuntimeError("Timeout-test boot picker did not appear")
+            client.key("down")
+            client.key("ret")
+            if not wait_for_text(debug_log, "[NA] UEFI boot menu started", 10):
+                raise RuntimeError("Timeout-test UEFI menu did not start")
+            if not wait_for_text(
+                debug_log,
+                "[NA] Boot menu inactivity timeout; attempting Windows handoff",
+                15,
+            ):
+                raise RuntimeError("Idle menu did not attempt Windows fallback")
+            if not wait_for_any_text(
+                debug_log,
+                (
+                    "[NA] Windows boot option not found: BootOrder is empty",
+                    "[NA] Windows boot option not found in BootOrder",
+                ),
+                10,
+            ):
+                raise RuntimeError("Idle fallback did not report missing Windows entry")
+            if not wait_for_text(
+                debug_log,
+                "[NA] Automatic Windows handoff returned; yielding to firmware boot manager",
+                5,
+            ):
+                raise RuntimeError("Failed idle fallback did not yield to firmware")
+            if not wait_for_text(serial_log, "Please select boot device", 10, 2):
+                raise RuntimeError("Firmware boot picker did not resume after NA returned")
+        except Exception:
+            print("Timeout-test debug output tail:\n{}".format(read_text(debug_log)[-3000:]), file=sys.stderr)
+            print("Timeout-test serial output tail:\n{}".format(read_text(serial_log)[-2000:]), file=sys.stderr)
+            raise
+        finally:
+            if client is not None:
+                client.close()
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", required=True)
@@ -248,6 +346,7 @@ def main():
 
     try:
         run_test(args)
+        run_idle_fallback_test(args)
     except Exception as error:
         print("UEFI boot menu QEMU test failed: {}".format(error), file=sys.stderr)
         return 1

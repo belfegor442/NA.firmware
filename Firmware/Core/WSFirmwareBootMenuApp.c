@@ -383,8 +383,8 @@ WSFirmwareBootMenuEntryPoint (
       if (Status == EFI_TIMEOUT) {
         DEBUG ((DEBUG_WARN, "[NA] Boot menu inactivity timeout; attempting Windows handoff\n"));
         Status = BootMenuContinueToWindows ();
-        BootMenuWaitAfterError (Status);
-        continue;
+        DEBUG ((DEBUG_WARN, "[NA] Automatic Windows handoff returned; yielding to firmware boot manager: %r\n", Status));
+        return Status;
       }
     } else {
       Status = BootMenuWaitForKey (&Key);

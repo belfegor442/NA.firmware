@@ -257,6 +257,13 @@ fails; the QEMU test validates the text-console call path, but MSI console
 output still requires physical verification. The diagnostic application keeps
 its separate GOP dashboard renderer.
 
+If the automatic Windows handoff returns an error, the menu now returns that
+error to BDS immediately instead of waiting forever for another key. OVMF's
+boot-picker resumption after this path is covered in QEMU. On MSI this should
+allow the firmware's own boot flow to continue, but the exact behavior after a
+manually selected entry remains platform-dependent and must be confirmed on
+the board.
+
 Internal ESP installation still requires a tested Windows handoff and an EFI
 image accepted by the target Secure Boot policy. To meet the original MSI
 POST-replacement criterion, an MSI-supported firmware integration or
