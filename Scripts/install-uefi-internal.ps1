@@ -554,7 +554,7 @@ function Invoke-Update {
 
         $manifest.Sha256 = $sourceHash
         $updateUtc = [DateTime]::UtcNow.ToString("o")
-        $manifest.UpdatedUtc = $updateUtc
+        $manifest | Add-Member -NotePropertyName UpdatedUtc -NotePropertyValue $updateUtc
         try {
             Copy-Item -LiteralPath $application -Destination $stagedImage
             if ((Get-FileSha256 -Path $stagedImage) -ne $sourceHash) {
@@ -959,6 +959,18 @@ function Invoke-SelfTest {
         ([BitConverter]::ToUInt32($option, 0) -eq 1) -and
         ([BitConverter]::ToUInt16($option, 4) -gt 0) -and
         ((6 + [BitConverter]::ToUInt16($option, 4)) -lt $option.Length))
+    $manifestFixture = [pscustomobject]@{
+        Schema = 1
+        Sha256 = "OLDHASH"
+        State = "Installed"
+    }
+    $updatedUtcFixture = [DateTime]::UtcNow.ToString("o")
+    $manifestFixture.Sha256 = "NEWHASH"
+    $manifestFixture | Add-Member -NotePropertyName UpdatedUtc -NotePropertyValue $updatedUtcFixture
+    $manifestRoundTrip = $manifestFixture | ConvertTo-Json | ConvertFrom-Json
+    Assert-Test "Update metadata can be added to existing manifests without losing strict-mode safety" (
+        ($manifestRoundTrip.Sha256 -eq "NEWHASH") -and
+        ($manifestRoundTrip.UpdatedUtc -eq $updatedUtcFixture))
     if ($script:SelfTestFailed -gt 0) {
         throw "Installer self-tests: $($script:SelfTestPassed) passed, $($script:SelfTestFailed) failed."
     }
