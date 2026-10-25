@@ -187,19 +187,43 @@ is still **blocked for physical use** until the acceptance gates below are met:
    implementation, but compilation alone does not validate Windows' behavior
    when started this way.
 2. A `Boot####` variable not referenced by `BootOrder` is not guaranteed to be
-   offered for selection. The installer asks for confirmation before appending
-   its entry after existing `BootOrder` entries; it does not make NA the
-   default. Uninstall filters only the recorded NA option and preserves other
-   entries, rather than restoring an old order over later user changes.
+   offered for selection. By default, the installer asks for confirmation
+   before appending its entry after existing `BootOrder` entries, leaving
+   Windows first. Passing `-MakeDefault` explicitly requests that NA be placed
+   first; the installer asks for confirmation before the NVRAM write and
+   preserves every existing entry's relative order. Uninstall filters only the
+   recorded NA option and preserves other entries, rather than restoring an
+   old order over later user changes.
 3. The current EFI image is unsigned and is not shown to be trusted by the
-   target firmware. Secure Boot and its keys must not be weakened or changed as
-   a workaround.
+   target firmware. The current installer blocks internal installation unless
+   the firmware's `SecureBoot` variable reports `Disabled`; it does not
+   support or certify signed EFI images. Do not disable Secure Boot or change
+   its keys as a workaround.
 4. The internal installer has only offline serialization and read-only
    simulation coverage here. A real ESP install/uninstall and the firmware's
    response to the new entry have not been tested on the MSI board.
 
 The USB installer remains a separate removable-media test path and does not
 change the Windows system ESP or NVRAM.
+
+For a controlled internal test, first build and inspect the image, ensure the
+BitLocker recovery key is available, and run PowerShell as Administrator:
+
+```powershell
+.\Scripts\build.ps1 DEBUG
+Get-AuthenticodeSignature .\Build\WSFirmwareQemu\DEBUG_VS2022\X64\Firmware\Core\WSFirmwareBootMenuApp\OUTPUT\WSFirmwareBootMenuApp.efi
+.\Scripts\install-uefi-internal.ps1 -Action Plan -MakeDefault
+.\Scripts\install-uefi-internal.ps1 -Action Install -MakeDefault
+```
+
+The plan/install commands must report Secure Boot as `Disabled`; otherwise the
+installer refuses. `Install -MakeDefault` requests NA first in `BootOrder` and
+requires interactive confirmation. This changes the selected boot path and
+may trigger BitLocker recovery. To back out, enter firmware setup or the
+one-time boot menu and select Windows Boot Manager, then run
+`.\Scripts\install-uefi-internal.ps1 -Action Uninstall` from elevated
+PowerShell. The uninstaller removes only the manifest-owned NA files and boot
+option. Do not proceed without a known-good Windows Boot Manager recovery path.
 
 ## Validation and remaining work
 

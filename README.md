@@ -50,12 +50,14 @@ limitations, USB test procedure, and recovery guidance.
 An internal ESP installer/uninstaller is implemented in
 `Scripts/install-uefi-internal.ps1`, including verification, rollback, and
 `-WhatIf` preview. It is **not currently ready for physical installation**:
-the EFI image is unsigned, Secure Boot must remain enabled unless the target
-firmware already trusts the image, and Windows handoff has not been runtime
-tested. The installer requires elevated PowerShell and changes `BootOrder` only
-after its explicit confirmation; the NA option is appended after existing
-entries, not made the default. See [Docs/MSIIntegration.md](Docs/MSIIntegration.md)
-for exact blockers and recovery limits.
+the EFI image is unsigned and this installer currently refuses to write the
+internal ESP unless Secure Boot reports disabled. Windows handoff has not been
+runtime tested on MSI hardware. The installer requires elevated PowerShell.
+By default it appends the NA option after existing entries; `-MakeDefault`
+requests placing NA first, and PowerShell's explicit confirmation is required
+before either installation changes NVRAM. See
+[Docs/MSIIntegration.md](Docs/MSIIntegration.md) for the physical-test
+procedure and recovery limits.
 
 ## Project Structure
 

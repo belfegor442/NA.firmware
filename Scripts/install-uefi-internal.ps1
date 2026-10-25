@@ -15,6 +15,9 @@
     Optional x64 EFI application to install. Defaults to the DEBUG build output.
 .PARAMETER Target
     Build target used to locate the default application.
+.PARAMETER MakeDefault
+    Explicitly place North Assembly before existing entries in BootOrder.
+    Without this switch, the entry is appended and Windows remains first.
 #>
 
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = "High")]
@@ -25,7 +28,9 @@ param(
     [string]$ApplicationPath,
 
     [ValidateSet("DEBUG", "RELEASE", "NOOPT")]
-    [string]$Target = "DEBUG"
+    [string]$Target = "DEBUG",
+
+    [switch]$MakeDefault
 )
 
 Set-StrictMode -Version Latest
@@ -239,6 +244,18 @@ function ConvertTo-BootOrderBytes {
         [Array]::Copy([BitConverter]::GetBytes($Numbers[$index]), 0, $bytes, $index * 2, 2)
     }
     return ,$bytes
+}
+
+function Get-InstalledBootOrder {
+    param(
+        [Parameter(Mandatory = $true)][uint16[]]$OriginalNumbers,
+        [Parameter(Mandatory = $true)][uint16]$BootOptionNumber,
+        [switch]$MakeDefault
+    )
+    if ($MakeDefault) {
+        return ,([uint16[]](@($BootOptionNumber) + @($OriginalNumbers)))
+    }
+    return ,([uint16[]](@($OriginalNumbers) + @($BootOptionNumber)))
 }
 
 function ConvertTo-EfiLoadOption {
@@ -485,16 +502,26 @@ function Invoke-Install {
 
     if ($Action -eq "Plan" -or $WhatIfPreference) {
         if ($secureBoot -ne "Disabled") {
-            Write-Warning "INSTALL BLOCKED: Secure Boot is '$secureBoot'; this build is not certified as signed by a key trusted by the target firmware."
+            Write-Warning "INSTALL BLOCKED: Secure Boot is '$secureBoot'; this EFI image is unsigned and is not certified as trusted by the target firmware."
         }
-        Write-Host "PLAN ONLY: would create $script:RelativeImage, verify its hash, create a unique Boot#### entry, and append it after the existing BootOrder entries."
-        Write-Host "The existing Windows-first order is preserved; BootOrder is backed up in the NA install manifest for recovery."
+        if ($MakeDefault) {
+            Write-Host "PLAN ONLY: would create $script:RelativeImage, verify its hash, create a unique Boot#### entry, and place NA first in BootOrder."
+            Write-Host "This changes the default boot option only after ShouldProcess confirmation. Windows Boot Manager remains in its original relative position."
+        } else {
+            Write-Host "PLAN ONLY: would create $script:RelativeImage, verify its hash, create a unique Boot#### entry, and append it after the existing BootOrder entries."
+            Write-Host "The existing Windows-first order is preserved; BootOrder is backed up in the NA install manifest for recovery."
+        }
         return
     }
     if ($secureBoot -ne "Disabled") {
-        throw "Installation blocked: Secure Boot state is '$secureBoot'. This build is not certified as signed by a key trusted by the target firmware. Secure Boot and its keys will not be changed."
+        throw "Installation blocked: Secure Boot state is '$secureBoot'. This EFI image is unsigned and is not certified as trusted by the target firmware. Secure Boot and its keys will not be changed."
     }
-    $processDescription = "Install NA files, create Boot#### and append it to BootOrder without changing existing entry order. BitLocker may request a recovery key."
+    $orderDescription = if ($MakeDefault) {
+        "place North Assembly first in BootOrder while preserving every existing entry's relative order"
+    } else {
+        "append North Assembly after existing BootOrder entries"
+    }
+    $processDescription = "Install NA files, create Boot#### and $orderDescription. BitLocker may request a recovery key."
     if (-not $PSCmdlet.ShouldProcess($directory, $processDescription)) { return }
 
     Enable-FirmwareWritePrivilege
@@ -548,6 +575,7 @@ function Invoke-Install {
             BootOptionNumber = [int]$bootNumber
             OriginalBootOrder = @($originalOrder.Numbers | ForEach-Object { [int]$_ })
             OriginalBootOrderAttributes = [uint32]$originalOrder.Attributes
+            RequestedAsDefault = [bool]$MakeDefault
             InstalledUtc = [DateTime]::UtcNow.ToString("o")
             State = "Prepared"
         }
@@ -566,7 +594,8 @@ function Invoke-Install {
             throw "UEFI entry read-back did not match the installed image and ESP."
         }
 
-        $newOrder = @($originalOrder.Numbers) + @([uint16]$bootNumber)
+        $newOrder = Get-InstalledBootOrder -OriginalNumbers $originalOrder.Numbers `
+            -BootOptionNumber ([uint16]$bootNumber) -MakeDefault:$MakeDefault
         Set-FirmwareVariable -Name "BootOrder" -Data (ConvertTo-BootOrderBytes -Numbers $newOrder) -Attributes $originalOrder.Attributes
         $bootOrderWritten = $true
         $verifiedOrder = Get-BootOrder
@@ -589,17 +618,22 @@ function Invoke-Install {
             (New-Object Text.UTF8Encoding($false)))
 
         Write-Host "Installed and verified $script:RelativeImage (SHA-256 $sourceHash)."
-        Write-Host "Created $bootVariableName and appended it after existing BootOrder entries; Windows remains first."
+        if ($MakeDefault) {
+            Write-Host "Created $bootVariableName and placed North Assembly first in BootOrder. Windows and all other entries retain their relative order."
+        } else {
+            Write-Host "Created $bootVariableName after existing BootOrder entries; the prior default remains first."
+        }
         Write-Host "BitLocker recovery may be requested on next boot. Keep the recovery key available."
         Write-Host "Windows Boot Manager hash unchanged: $windowsLoaderHashAfter"
     } catch {
         $failure = $_
         if ($bootOrderWritten) {
             $currentOrder = Get-BootOrder
-            $orderUnchangedExceptNa = ($currentOrder.Numbers.Count -eq $originalOrder.Numbers.Count + 1) -and
-                ($currentOrder.Numbers[-1] -eq $bootNumber)
-            for ($index = 0; $orderUnchangedExceptNa -and $index -lt $originalOrder.Numbers.Count; $index++) {
-                $orderUnchangedExceptNa = $currentOrder.Numbers[$index] -eq $originalOrder.Numbers[$index]
+            $expectedOrder = Get-InstalledBootOrder -OriginalNumbers $originalOrder.Numbers `
+                -BootOptionNumber ([uint16]$bootNumber) -MakeDefault:$MakeDefault
+            $orderUnchangedExceptNa = $currentOrder.Numbers.Count -eq $expectedOrder.Count
+            for ($index = 0; $orderUnchangedExceptNa -and $index -lt $expectedOrder.Count; $index++) {
+                $orderUnchangedExceptNa = $currentOrder.Numbers[$index] -eq $expectedOrder[$index]
             }
             if ($orderUnchangedExceptNa) {
                 Set-FirmwareVariable -Name "BootOrder" -Data (ConvertTo-BootOrderBytes -Numbers $originalOrder.Numbers) -Attributes $originalOrder.Attributes
@@ -753,6 +787,16 @@ function Invoke-SelfTest {
     Assert-Test "BootOrder serialization preserves little-endian option numbers" (
         ($orderBytes.Length -eq 4) -and ($orderBytes[0] -eq 1) -and ($orderBytes[1] -eq 0) -and
         ($orderBytes[2] -eq 0xCD) -and ($orderBytes[3] -eq 0xAB))
+    $originalOrder = [uint16[]]@(1, 7, 0xABCD)
+    $defaultOrder = Get-InstalledBootOrder -OriginalNumbers $originalOrder -BootOptionNumber 3 -MakeDefault
+    $appendedOrder = Get-InstalledBootOrder -OriginalNumbers $originalOrder -BootOptionNumber 3
+    Assert-Test "MakeDefault places NA first without reordering existing entries" (
+        ($defaultOrder.Count -eq 4) -and ($defaultOrder[0] -eq 3) -and
+        ($defaultOrder[1] -eq 1) -and ($defaultOrder[2] -eq 7) -and ($defaultOrder[3] -eq 0xABCD))
+    Assert-Test "Default install mode appends NA without changing the existing default" (
+        ($appendedOrder.Count -eq 4) -and ($appendedOrder[0] -eq 1) -and
+        ($appendedOrder[1] -eq 7) -and ($appendedOrder[2] -eq 0xABCD) -and
+        ($appendedOrder[3] -eq 3))
     Assert-Test "EFI load option flags are active and path length is bounded" (
         ([BitConverter]::ToUInt32($option, 0) -eq 1) -and
         ([BitConverter]::ToUInt16($option, 4) -gt 0) -and
