@@ -1,0 +1,97 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Copies the standalone NA POST application to a UEFI x64 USB fallback path.
+.DESCRIPTION
+    This script only copies the built EFI application. It does not format the
+    USB drive or alter firmware boot variables. Existing fallback applications
+    are never overwritten.
+.PARAMETER UsbRoot
+    Root of a FAT/FAT32 USB volume, for example E:\.
+.PARAMETER Target
+    EDK II build target to install: DEBUG (default), RELEASE or NOOPT.
+#>
+
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$UsbRoot,
+
+    [ValidateSet("DEBUG", "RELEASE", "NOOPT")]
+    [string]$Target = "DEBUG"
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+. (Join-Path $PSScriptRoot "ws-env.ps1")
+
+$WsRoot = Get-WsRoot
+$Edk2Root = Find-WsEdk2Root -WsRoot $WsRoot
+if (-not $Edk2Root) {
+    throw "EDK II not found. Run Scripts\setup.ps1 first or set EDK2_ROOT."
+}
+
+$ToolChain = Find-WsToolchain -Edk2Root $Edk2Root
+$BuildDir = Get-WsBuildDir -WsRoot $WsRoot -BuildTarget $Target -ToolChain $ToolChain
+$Application = Join-Path $BuildDir "X64\Firmware\Core\WSFirmwarePostApp\OUTPUT\WSFirmwarePostApp.efi"
+if (-not (Test-Path -LiteralPath $Application -PathType Leaf)) {
+    throw "Standalone POST application not found at '$Application'. Build it first with .\Scripts\build.ps1 $Target."
+}
+
+try {
+    $ResolvedRoot = (Resolve-Path -LiteralPath $UsbRoot -ErrorAction Stop).Path
+} catch {
+    throw "USB root '$UsbRoot' does not exist."
+}
+
+$DriveRoot = [System.IO.Path]::GetPathRoot($ResolvedRoot)
+if (-not [string]::Equals(
+        $ResolvedRoot.TrimEnd('\') + '\',
+        $DriveRoot,
+        [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "UsbRoot must be a drive root such as E:\; no partitioning or formatting is performed."
+}
+
+$Drive = [System.IO.DriveInfo]::new($DriveRoot)
+if (-not $Drive.IsReady) {
+    throw "USB volume '$DriveRoot' is not ready."
+}
+if ($DriveRoot -notmatch '^[A-Za-z]:\\$') {
+    throw "UsbRoot must be a local drive-letter root such as E:\."
+}
+$DriveLetter = $DriveRoot.Substring(0, 1)
+$Partition = Get-Partition -DriveLetter $DriveLetter -ErrorAction Stop
+$Disk = Get-Disk -Number $Partition.DiskNumber -ErrorAction Stop
+if ($Disk.BusType -ne "USB" -or $Partition.IsBoot -or $Partition.IsSystem) {
+    throw "The selected volume is not a non-system USB partition. No files were written."
+}
+if ($Drive.DriveFormat -notin @("FAT", "FAT32")) {
+    throw "UEFI USB installation requires a FAT/FAT32 volume; '$DriveRoot' is $($Drive.DriveFormat). No formatting was performed."
+}
+
+$BootDirectory = Join-Path $DriveRoot "EFI\BOOT"
+$Destination = Join-Path $BootDirectory "BOOTX64.EFI"
+$TemporaryDestination = Join-Path $BootDirectory "BOOTX64.EFI.na-tmp"
+if (Test-Path -LiteralPath $Destination) {
+    throw "Refusing to overwrite existing '$Destination'. Use a separate USB or preserve and move that file yourself."
+}
+if (Test-Path -LiteralPath $TemporaryDestination) {
+    throw "Refusing to overwrite prior temporary file '$TemporaryDestination'. Inspect it and remove it manually before retrying."
+}
+
+New-Item -ItemType Directory -Path $BootDirectory -Force | Out-Null
+Copy-Item -LiteralPath $Application -Destination $TemporaryDestination
+
+$SourceHash = (Get-FileHash -LiteralPath $Application -Algorithm SHA256).Hash
+$TemporaryHash = (Get-FileHash -LiteralPath $TemporaryDestination -Algorithm SHA256).Hash
+if ($SourceHash -ne $TemporaryHash) {
+    Remove-Item -LiteralPath $TemporaryDestination
+    throw "Copied file hash does not match; temporary copy removed and the existing boot path was left unchanged."
+}
+
+Move-Item -LiteralPath $TemporaryDestination -Destination $Destination -NoClobber
+
+Write-Host "Installed standalone NA POST application: $Destination"
+Write-Host "SHA-256: $SourceHash"
+Write-Host "No firmware boot variables were changed."
+Write-Host "Use the motherboard's one-time boot menu to select this USB; do not change BootOrder for this test."

@@ -90,8 +90,17 @@ find_test_app() {
     ls "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/WsPostTestApp.efi >/dev/null 2>&1
 }
 
+find_post_app() {
+    local app
+    for app in "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/Firmware/Core/WSFirmwarePostApp/OUTPUT/WSFirmwarePostApp.efi; do
+        [ -f "$app" ] && return 0
+    done
+    return 1
+}
+
 check "Firmware image (.fd) is generated" find_image
 check "Unit test application is generated" find_test_app
+check "Standalone POST UEFI application is generated" find_post_app
 
 echo ""
 echo "========================================"

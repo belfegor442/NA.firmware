@@ -1,9 +1,9 @@
 /** @file
  *  POST History Log Header
  *
- *  Provides a circular buffer of POST run records with UEFI NV variable
- *  persistence. Enables diagnostics and boot policy to inspect previous
- *  POST runs across reboots.
+ *  Provides a circular buffer of POST run records with optional UEFI NV
+ *  variable persistence. Enables diagnostics and boot policy to inspect
+ *  previous POST runs across reboots when persistence is explicitly enabled.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *

@@ -1,6 +1,9 @@
 /** @file
  *  DXE bootstrap for the North Assembly POST application.
  *
+ *  This scheduler is for the QEMU/OVMF image only. It is not an installable
+ *  MSI firmware module and must not be used to modify OEM firmware.
+ *
  *  The DXE driver only registers the POST application and requests it through
  *  BootNext. The interactive checks themselves run later as a UEFI
  *  application, after BDS has connected the system consoles.

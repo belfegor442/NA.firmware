@@ -55,6 +55,7 @@
   ../POST/PostDiagnosticEngine.c
   ../POST/PostBootPolicy.c
   ../POST/PostHistory.c
+  ../POST/PostPersistence.c
   ../POST/PostEvents.c
   ../POST/PostLogger.c
   ../UI/UiRenderer.c
@@ -77,6 +78,8 @@
   gEfiSimpleTextInProtocolGuid
   gEfiMpServiceProtocolGuid
   gEfiTcg2ProtocolGuid
+  gEfiFirmwareVolume2ProtocolGuid
+  gEfiLoadedImageProtocolGuid
 
 [Guids]
   gEfiSmbiosTableGuid

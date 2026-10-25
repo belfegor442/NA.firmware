@@ -80,7 +80,7 @@ check "POST summary reported on console" summary_ok
 
 stages_ok() {
     local stage
-    for stage in FIRMWARE CPU MEMORY PLATFORM PCI STORAGE DISPLAY INPUT USB NETWORK BOOT; do
+    for stage in "POST ENTRY" FIRMWARE CPU MEMORY PLATFORM PCI STORAGE DISPLAY INPUT USB NETWORK BOOT "POST COMPLETE"; do
         if ! grep -q "$stage" "$SERIAL_LOG" 2>/dev/null; then
             echo "      Missing stage: $stage" >&2
             return 1
@@ -88,7 +88,7 @@ stages_ok() {
     done
     return 0
 }
-check "POST ran the full stage sequence" stages_ok
+check "POST ran all 13 stages" stages_ok
 
 no_fail() {
     ! grep -qE "OVERALL[[:space:]]+\[FAIL\]" "$SERIAL_LOG" 2>/dev/null

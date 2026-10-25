@@ -98,6 +98,16 @@ Test-Check "Unit test application is generated" {
     Test-Path (Join-Path $buildDir "X64\WsPostTestApp.efi")
 }
 
+Test-Check "Standalone POST UEFI application is generated" {
+    if (-not $ToolChain) { return $false }
+    $buildDir = Get-WsBuildDir -WsRoot $WsRoot -BuildTarget DEBUG -ToolChain $ToolChain
+    Test-Path (Join-Path $buildDir "X64\Firmware\Core\WSFirmwarePostApp\OUTPUT\WSFirmwarePostApp.efi")
+}
+
+Test-Check "UEFI USB installer is available" {
+    Test-Path (Join-Path $WsRoot "Scripts\install-uefi-usb.ps1")
+}
+
 Write-Host ""
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host "  Results: $Passed PASSED, $Failed FAILED, $Blocked BLOCKED" -ForegroundColor Cyan

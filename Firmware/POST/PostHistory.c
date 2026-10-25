@@ -17,6 +17,7 @@
 #include <Guid/GlobalVariable.h>
 
 #include "PostHistory.h"
+#include "PostPersistence.h"
 #include "WsPostManager.h"
 
 EFI_GUID gWsPostHistoryVarGuid = {
@@ -190,6 +191,10 @@ PostHistorySave (
     return EFI_INVALID_PARAMETER;
   }
 
+  if (!PostPersistenceIsEnabled ()) {
+    return EFI_WRITE_PROTECTED;
+  }
+
   for (StageIndex = 0; StageIndex < Context->StageCount; StageIndex++) {
     if (!PostHistoryIsValidStageRecord (&Context->Stages[StageIndex])) {
       return EFI_INVALID_PARAMETER;
@@ -355,6 +360,10 @@ PostHistoryClear (
   )
 {
   EFI_STATUS Status;
+
+  if (!PostPersistenceIsEnabled ()) {
+    return EFI_WRITE_PROTECTED;
+  }
 
   PostHistoryInitializeLog ();
 

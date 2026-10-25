@@ -38,6 +38,7 @@
   ../POST/PostDisplayFormat.c
   ../POST/PostDisplayEvents.c
   ../POST/PostHistory.c
+  ../POST/PostPersistence.c
   ../POST/PostBootPolicy.c
   ../POST/PostEvents.c
   ../POST/PostLogger.c

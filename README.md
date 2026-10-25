@@ -27,9 +27,17 @@ The firmware builds as an EDK II DXE driver targeting QEMU x86_64. It executes a
 - 13-stage POST tracking (ENTRY → FIRMWARE → CPU → MEMORY → PLATFORM → PCI → STORAGE → DISPLAY → INPUT → USB → NETWORK → BOOT → COMPLETE)
 - GOP-adaptive POST dashboard with a live POST checklist, UEFI memory-map descriptors, and protocol inventory
 - Read-only CPU/GPU telemetry; sensors not exposed by standard UEFI are explicitly shown as unavailable
-- Persisted setup controls for the default POST mode and POST handoff delay
+- Persisted setup controls for the default POST mode and POST handoff delay in
+  firmware-volume/QEMU mode; filesystem-launched POST runs do not persist them
 - Build/run/clean scripts for Windows and Linux
 - Build and boot validation tests
+- Standalone x64 UEFI POST application build for removable-media testing
+
+The standalone application runs only after the platform firmware has initialized
+hardware and entered its boot manager. It does not replace the MSI POST splash,
+memory training, or early hardware initialization. See
+[Docs/MSIIntegration.md](Docs/MSIIntegration.md) for the verified scope,
+limitations, USB test procedure, and recovery guidance.
 
 ## Project Structure
 
@@ -162,6 +170,7 @@ manager (`Build/QemuState/*.log`).
 ## Documentation
 
 - [Sprint 01 — EDK II + QEMU Bootstrap](Docs/Sprint01.md)
+- [MSI PRO B650-S WIFI integration limits and USB test](Docs/MSIIntegration.md)
 
 ## Safety
 

@@ -12,14 +12,92 @@
 #include <Library/DebugLib.h>
 #include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/UefiLib.h>
+#include <Guid/GlobalVariable.h>
+#include <Pi/PiFirmwareFile.h>
+#include <Pi/PiFirmwareVolume.h>
+#include <Protocol/FirmwareVolume2.h>
+#include <Protocol/LoadedImage.h>
+#include <Protocol/SimpleFileSystem.h>
 
 #include "../POST/PostDiagnostic.h"
 #include "../POST/PostDisplay.h"
+#include "../POST/PostPersistence.h"
 #include "../POST/WsPostManager.h"
 #include "../UI/UiInput.h"
 #include "../UI/UiRenderer.h"
 #include "../UI/UiSettings.h"
+
+STATIC
+BOOLEAN
+PostAppIsFirmwareVolumeImage (
+  IN EFI_HANDLE ImageHandle
+  )
+{
+  EFI_STATUS                     Status;
+  EFI_LOADED_IMAGE_PROTOCOL    *LoadedImage;
+  EFI_FIRMWARE_VOLUME2_PROTOCOL *FirmwareVolume;
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *FileSystem;
+
+  LoadedImage = NULL;
+  Status = gBS->HandleProtocol (
+                  ImageHandle,
+                  &gEfiLoadedImageProtocolGuid,
+                  (VOID **)&LoadedImage
+                  );
+  if (EFI_ERROR (Status) || LoadedImage == NULL ||
+      LoadedImage->DeviceHandle == NULL) {
+    return FALSE;
+  }
+
+  FileSystem = NULL;
+  Status = gBS->HandleProtocol (
+                  LoadedImage->DeviceHandle,
+                  &gEfiSimpleFileSystemProtocolGuid,
+                  (VOID **)&FileSystem
+                  );
+  if (!EFI_ERROR (Status) && FileSystem != NULL) {
+    return FALSE;
+  }
+
+  FirmwareVolume = NULL;
+  Status = gBS->HandleProtocol (
+                  LoadedImage->DeviceHandle,
+                  &gEfiFirmwareVolume2ProtocolGuid,
+                  (VOID **)&FirmwareVolume
+                  );
+  return (BOOLEAN)(!EFI_ERROR (Status) && FirmwareVolume != NULL);
+}
+
+STATIC
+VOID
+PostAppReportBootNext (
+  VOID
+  )
+{
+  EFI_STATUS Status;
+  UINTN      DataSize;
+  UINT16     BootNext;
+
+  DataSize = sizeof (BootNext);
+  Status = gRT->GetVariable (
+                  EFI_BOOT_NEXT_VARIABLE_NAME,
+                  &gEfiGlobalVariableGuid,
+                  NULL,
+                  &DataSize,
+                  &BootNext
+                  );
+  if (Status == EFI_NOT_FOUND) {
+    DEBUG ((DEBUG_INFO, "[NA] BootNext absent at POST application entry\n"));
+  } else if (!EFI_ERROR (Status) && DataSize == sizeof (BootNext)) {
+    DEBUG ((DEBUG_WARN, "[NA] BootNext remains set at POST application entry: %04x\n", BootNext));
+  } else if (!EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_WARN, "[NA] BootNext has an invalid size at POST application entry: %lu\n", DataSize));
+  } else {
+    DEBUG ((DEBUG_WARN, "[NA] Could not inspect BootNext at POST application entry: %r\n", Status));
+  }
+}
 
 EFI_STATUS
 EFIAPI
@@ -44,10 +122,21 @@ WSFirmwarePostAppEntryPoint (
   (VOID)ImageHandle;
   if (SystemTable == NULL ||
       SystemTable->BootServices == NULL ||
-      SystemTable->ConIn == NULL) {
+      SystemTable->RuntimeServices == NULL) {
+    return EFI_NOT_READY;
+  }
+  if (SystemTable->ConIn == NULL) {
     DEBUG ((DEBUG_ERROR, "[NA] POST application has no active keyboard input\n"));
     return EFI_ABORTED;
   }
+
+  PostPersistenceSetEnabled (PostAppIsFirmwareVolumeImage (ImageHandle));
+  if (PostPersistenceIsEnabled ()) {
+    DEBUG ((DEBUG_INFO, "[NA] POST settings and history persistence enabled for firmware-volume image\n"));
+  } else {
+    DEBUG ((DEBUG_INFO, "[NA] POST settings and history persistence disabled for non-firmware-volume or unknown image source\n"));
+  }
+  PostAppReportBootNext ();
 
   Status = UiRendererInitialize ();
   if (EFI_ERROR (Status)) {

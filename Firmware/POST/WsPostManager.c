@@ -974,7 +974,10 @@ WsPostManagerInitializeMode (
   //
   // Persist the result history on a best-effort basis.
   //
-  PostHistorySave (&mPostContext);
+  Status = PostHistorySave (&mPostContext);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_WARN, "[NA] POST history was not persisted: %r\n", Status));
+  }
 
   return EFI_SUCCESS;
 }

@@ -18,9 +18,11 @@
 #include "../POST/WsPostManager.h"
 #include "../POST/PostStage.h"
 #include "../POST/PostHistory.h"
+#include "../POST/PostPersistence.h"
 #include "../POST/PostEvents.h"
 #include "../POST/PostLogger.h"
 #include "../UI/UiRenderer.h"
+#include "../UI/UiSettings.h"
 
 ///
 /// Test counters.
@@ -403,6 +405,38 @@ TestHistory (
 }
 
 /**
+  Test that standalone-app persistence can be disabled without deleting data.
+**/
+STATIC
+VOID
+TestPersistenceGuards (
+  VOID
+  )
+{
+  EFI_STATUS              Status;
+  WS_POST_MANAGER_CONTEXT Context;
+  WS_UI_SETTINGS          Settings;
+
+  ZeroMem (&Context, sizeof (Context));
+  Context.OverallResult = PostResultPass;
+  ZeroMem (&Settings, sizeof (Settings));
+  Settings.Revision = WS_UI_SETTINGS_REVISION;
+  Settings.DefaultPostMode = 1;
+  Settings.ContinueSeconds = 10;
+
+  PostPersistenceSetEnabled (FALSE);
+  Status = PostHistorySave (&Context);
+  TestResult (Status == EFI_WRITE_PROTECTED, L"Persistence disabled: history save blocked");
+
+  Status = PostHistoryClear ();
+  TestResult (Status == EFI_WRITE_PROTECTED, L"Persistence disabled: history clear blocked");
+
+  Status = UiSettingsSave (&Settings);
+  TestResult (Status == EFI_WRITE_PROTECTED, L"Persistence disabled: settings save blocked");
+  PostPersistenceSetEnabled (TRUE);
+}
+
+/**
   Test: POST Mode initialization and mode names.
 **/
 STATIC
@@ -612,6 +646,7 @@ PostTestAppEntry (
 {
   EFI_STATUS Status;
 
+  PostPersistenceSetEnabled (TRUE);
   Status = UiRendererInitialize ();
   if (EFI_ERROR (Status)) {
     return Status;
@@ -686,6 +721,10 @@ PostTestAppEntry (
 
   UiRenderPrintf (L"[SUITE] History\n");
   TestHistory ();
+  UiRenderPrintf (L"\n");
+
+  UiRenderPrintf (L"[SUITE] Persistence Guards\n");
+  TestPersistenceGuards ();
   UiRenderPrintf (L"\n");
 
   UiRenderPrintf (L"  ========================================\n");

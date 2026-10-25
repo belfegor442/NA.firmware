@@ -163,10 +163,16 @@ Test-Check "POST sequence completed before BDS handoff" {
             $content -match "\[NA\] POST handoff to BDS")
 }
 
-Test-Check "POST ran the full stage sequence" {
+Test-Check "OVMF boot manager resumed after POST returned" {
+    if (-not $script:SerialLog -or -not (Test-Path $script:SerialLog)) { return $false }
+    $content = Get-Content $script:SerialLog -Raw
+    return ($content -match 'starting Boot[0-9A-Fa-f]{4} "BootManagerMenuApp"')
+}
+
+Test-Check "POST ran all 13 stages" {
     if (-not $script:DebugLog -or -not (Test-Path $script:DebugLog)) { return $false }
     $content = Get-Content $script:DebugLog -Raw
-    foreach ($stage in @("FIRMWARE", "CPU", "MEMORY", "PLATFORM", "PCI", "STORAGE", "DISPLAY", "INPUT", "USB", "NETWORK", "BOOT")) {
+    foreach ($stage in @("POST ENTRY", "FIRMWARE", "CPU", "MEMORY", "PLATFORM", "PCI", "STORAGE", "DISPLAY", "INPUT", "USB", "NETWORK", "BOOT", "POST COMPLETE")) {
         if ($content -notmatch "\[NA\] POST stage done: $([regex]::Escape($stage))\b") {
             Write-Host ""
             Write-Host "      Missing stage: $stage" -ForegroundColor DarkGray
@@ -174,6 +180,19 @@ Test-Check "POST ran the full stage sequence" {
         }
     }
     return $true
+}
+
+Test-Check "BootNext was consumed before the POST application ran" {
+    if (-not $script:DebugLog -or -not (Test-Path $script:DebugLog)) { return $false }
+    $content = Get-Content $script:DebugLog -Raw
+    return ($content -match "\[NA\] BootNext absent at POST application entry" -and
+            ([regex]::Matches($content, "\[NA\] POST complete:")).Count -eq 1)
+}
+
+Test-Check "POST history persistence is enabled only in the OVMF firmware volume" {
+    if (-not $script:DebugLog -or -not (Test-Path $script:DebugLog)) { return $false }
+    $content = Get-Content $script:DebugLog -Raw
+    return $content -match "\[NA\] POST settings and history persistence enabled for firmware-volume image"
 }
 
 Test-Check "QEMU rendered the live UEFI dashboard" {

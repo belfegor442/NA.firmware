@@ -3,6 +3,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 
+#include "../POST/PostPersistence.h"
 #include "UiSettings.h"
 
 EFI_GUID gWsUiSettingsGuid = {
@@ -96,6 +97,10 @@ UiSettingsSave (
   IN CONST WS_UI_SETTINGS *Settings
   )
 {
+  if (!PostPersistenceIsEnabled ()) {
+    return EFI_WRITE_PROTECTED;
+  }
+
   if (!UiSettingsIsValid (Settings)) {
     return EFI_INVALID_PARAMETER;
   }

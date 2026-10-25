@@ -60,6 +60,7 @@
   ../POST/PostDiagnosticEngine.c
   ../POST/PostBootPolicy.c
   ../POST/PostHistory.c
+  ../POST/PostPersistence.c
   ../POST/PostEvents.c
   ../POST/PostLogger.c
   ../POST/StackCheckStub.nasm
