@@ -96,6 +96,7 @@ def run_test(args):
         app_path = media / "EFI" / "BOOT" / "BOOTX64.EFI"
         app_path.parent.mkdir(parents=True)
         shutil.copy2(str(app), str(app_path))
+        diagnostic_log = app_path.parent / "boot-diagnostic.log"
         vars_copy = work / "vars.fd"
         shutil.copy2(str(vars_source), str(vars_copy))
         serial_log = work / "serial.log"
@@ -172,7 +173,15 @@ def run_test(args):
                 5,
             ):
                 raise RuntimeError("Boot menu did not render through the non-clearing UEFI text path")
+            if not wait_for_text(diagnostic_log, "NA_DIAG: APP_ENTRY", 5):
+                raise RuntimeError("Boot menu did not write its start marker beside the EFI image")
+            if not wait_for_text(diagnostic_log, "NA_DIAG: MENU_RENDER", 5):
+                raise RuntimeError("Boot menu did not log its render result")
             client.key("w")
+            if not wait_for_text(diagnostic_log, "NA_DIAG: KEY", 5):
+                raise RuntimeError("Boot menu did not log keyboard input")
+            if diagnostic_log.stat().st_size > 4096:
+                raise RuntimeError("Boot diagnostic log exceeded its 4 KiB limit")
             if not wait_for_any_text(
                 debug_log,
                 (
@@ -233,6 +242,7 @@ def run_idle_fallback_test(args):
         app_path = media / "EFI" / "BOOT" / "BOOTX64.EFI"
         app_path.parent.mkdir(parents=True)
         shutil.copy2(str(app), str(app_path))
+        diagnostic_log = app_path.parent / "boot-diagnostic.log"
         vars_copy = work / "vars.fd"
         shutil.copy2(str(vars_source), str(vars_copy))
         serial_log = work / "serial.log"
@@ -305,6 +315,14 @@ def run_idle_fallback_test(args):
                 15,
             ):
                 raise RuntimeError("Idle menu did not return to the firmware boot manager")
+            if not wait_for_text(
+                diagnostic_log,
+                "NA_DIAG: INPUT_TIMEOUT_RETURN_BDS",
+                5,
+            ):
+                raise RuntimeError("Timeout-return marker was not persisted to the diagnostic log")
+            if diagnostic_log.stat().st_size > 4096:
+                raise RuntimeError("Timeout boot diagnostic log exceeded its 4 KiB limit")
             if not wait_for_text(serial_log, "Please select boot device", 10, 2):
                 raise RuntimeError("Firmware boot picker did not resume after menu timeout")
         except Exception:

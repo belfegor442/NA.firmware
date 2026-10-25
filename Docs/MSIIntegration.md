@@ -257,6 +257,12 @@ output still requires physical verification. The diagnostic application keeps
 its separate GOP dashboard renderer. The boot menu does not clear the
 framebuffer before writing text, so a text-console rendering failure does not
 deliberately turn the display black.
+With the operator's authorization, the standalone app also overwrites a
+diagnostic log beside its own EFI image, capped at 4 KiB. For the internal
+installation, read it from elevated PowerShell after one boot attempt with
+`.\Scripts\install-uefi-internal.ps1 -Action ReadLog`. The action temporarily
+mounts the system ESP, reads only `EFI\NorthAssembly\boot-diagnostic.log`, and
+removes its temporary mount point; it does not write firmware variables.
 
 The timeout behavior is intentionally separated from Windows chainloading so a
 black screen is not followed by an invisible automatic Windows attempt. The

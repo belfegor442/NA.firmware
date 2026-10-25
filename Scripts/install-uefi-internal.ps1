@@ -9,9 +9,11 @@
     Secure Boot enabled or unreadable, untrusted signing, invalid ESP layout,
     or an unverified installed image blocks installation.
 .PARAMETER Action
-    Install, Update, Verify, Uninstall, Plan, or SelfTest. Update replaces
-    only the manifest-owned NA EFI image and does not modify firmware variables.
-    Plan is read-only; -WhatIf also provides a read-only install preview.
+    Install, Update, Verify, ReadLog, Uninstall, Plan, or SelfTest. Update
+    replaces only the manifest-owned NA EFI image and does not modify firmware
+    variables. ReadLog temporarily mounts the ESP read-only in purpose and
+    displays NA's boot-diagnostic.log. Plan is read-only; -WhatIf also provides
+    a read-only install preview.
 .PARAMETER ApplicationPath
     Optional x64 EFI application to install. Defaults to the DEBUG build output.
 .PARAMETER Target
@@ -23,7 +25,7 @@
 
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = "High")]
 param(
-    [ValidateSet("Install", "Update", "Verify", "Uninstall", "Plan", "SelfTest")]
+    [ValidateSet("Install", "Update", "Verify", "ReadLog", "Uninstall", "Plan", "SelfTest")]
     [string]$Action = "Install",
 
     [string]$ApplicationPath,
@@ -484,6 +486,26 @@ function Invoke-Verify {
     Write-Host "Verified x64 EFI image SHA-256: $actualHash"
     Write-Host "Verified UEFI entry $bootVariableName targets $script:RelativeImage on ESP $($script:SystemEsp.Partition.Guid)."
     Write-Host "Existing Windows Boot Manager files were not accessed or modified."
+}
+
+function Invoke-ReadDiagnosticLog {
+    if (-not (Test-Administrator)) {
+        throw "ReadLog requires an elevated Administrator PowerShell session to mount the ESP. No firmware changes are made."
+    }
+
+    $script:SystemEsp = Get-SystemEsp
+    $mount = Get-EspMount -SystemEsp $script:SystemEsp
+    try {
+        $logPath = Join-Path $mount.Root "EFI\NorthAssembly\boot-diagnostic.log"
+        if (-not (Test-Path -LiteralPath $logPath -PathType Leaf)) {
+            throw "NA boot diagnostic log not found at '$logPath'. Select North Assembly once and wait at least 10 seconds before reading it."
+        }
+        $log = Get-Content -LiteralPath $logPath -Raw -ErrorAction Stop
+        Write-Host "NA UEFI boot diagnostic log ($($script:SystemEsp.Partition.Guid)):"
+        Write-Output $log
+    } finally {
+        Remove-EspMount -Mount $mount
+    }
 }
 
 function Invoke-Update {
@@ -993,6 +1015,7 @@ $script:SystemEsp = $null
 switch ($Action) {
     "Install" { Invoke-Install }
     "Update" { Invoke-Update }
+    "ReadLog" { Invoke-ReadDiagnosticLog }
     "Plan" { Invoke-Install }
     "Verify" {
         if (-not (Test-Administrator)) { throw "Verify requires an elevated Administrator PowerShell session to mount the ESP temporarily." }
