@@ -4,10 +4,12 @@
 
 The original success criterion is **not met**: this project does not replace
 the MSI POST screen or run during the board's early hardware initialization.
-The technically supported approximation is a standalone UEFI application that
-can be started from a FAT/FAT32 USB device after the MSI firmware has reached
-its boot-manager stage. It runs real checks against interfaces exposed by that
-firmware and then returns success to the firmware boot manager.
+The technically supported approximation is a standalone UEFI boot-menu
+application that can be started from a FAT/FAT32 USB device after the MSI
+firmware has reached its boot-manager stage. It can run the existing real
+checks against interfaces exposed by that firmware. QEMU tests cover the menu,
+diagnostics, missing-Windows-entry recovery, and return to BDS. Successful
+Windows handoff and firmware-setup entry remain untested.
 
 No MSI firmware image is built, patched, flashed, or changed by this work. The
 QEMU DXE scheduler is not included in an MSI image or used by the USB install
@@ -54,6 +56,22 @@ with the normal boot-option handling if control returns. MSI uses its own
 firmware implementation; equivalent return/fallback behavior on this board
 remains to be verified.
 
+`WSFirmwareBootMenuApp` is a separate UEFI application. Its Windows action
+searches active entries exposed by EDK II's `EfiBootManagerGetLoadOptions` for
+the device-path suffix `\EFI\Microsoft\Boot\bootmgfw.efi`, then calls
+`EfiBootManagerBoot` on that existing entry. Firmware performs the normal EFI
+image loading and Secure Boot verification; NA does not replace or copy
+`bootmgfw.efi`. If no matching entry exists, or the load option returns, the
+app reports the failure and remains in its menu. A successful build does not
+prove Windows Boot Manager accepts this nested launch on a given firmware.
+Successful transfer is not currently validated in QEMU or on MSI hardware; the
+QEMU test only confirms that a missing Windows option is reported safely.
+
+The firmware-setup item checks `OsIndicationsSupported` for
+`EFI_OS_INDICATIONS_BOOT_TO_FW_UI`, preserves the other `OsIndications` bits,
+sets the request bit, and resets the platform. Unsupported requests are
+reported. This behavior has not been runtime-tested against MSI Click BIOS 5.
+
 `WSFirmwareCore` is a separate DXE driver and is present only in the QEMU/OVMF
 DSC/FDF configuration. It:
 
@@ -73,7 +91,7 @@ that same request from looping within the current boot. The QEMU test uses a
 copy of the variable store so these changes do not affect the source OVMF
 image.
 
-The external USB application does not use this DXE driver and does not create
+The external USB boot-menu application does not use this DXE driver and does not create
 `Boot####`, `BootNext`, or edit `BootOrder`. When the application is loaded
 from a filesystem rather than a firmware volume, or its source cannot be
 confirmed as a firmware volume, it disables NA POST history and settings
@@ -103,7 +121,7 @@ proof that the corresponding device has been fully diagnosed.
 
 ## Windows USB test (no boot-variable changes)
 
-The USB install script only copies a built `.efi` application. It does not
+The USB install script only copies the boot-menu `.efi` application. It does not
 partition or format media, install a persistent boot entry, change
 `BootOrder`/`BootNext`, disable Secure Boot, or touch Windows files. Use a
 separate FAT/FAT32 USB device. The script refuses to overwrite an existing
@@ -129,12 +147,13 @@ Then:
 3. If Secure Boot rejects the application, stop. This build is not shown here
    to be signed by a key trusted by the board. Do **not** disable Secure Boot
    as an automatic workaround.
-4. On exit, the application returns to the firmware boot manager. Whether the
-   MSI implementation then proceeds to Windows exactly as EDK II does is an
-   unverified hardware test. If it does not, power-cycle and choose Windows
-   Boot Manager from the original firmware boot menu/setup. NA has not
-   installed a persistent boot option; do not assume MSI's transient
-   one-time-override bookkeeping without testing the board.
+4. Select diagnostics to run POST and return to the NA menu. Select
+   **Continue to Windows** to attempt a handoff through the existing Windows
+   Boot Manager load option. This path is not runtime-tested; if it fails,
+   return to the original firmware boot menu and choose Windows Boot Manager.
+   Escape returns to firmware BDS, whose fallback behavior on MSI is also
+   unverified. NA has not installed a persistent boot option; do not assume
+   MSI's transient one-time-override bookkeeping without testing the board.
 5. To undo the USB change, remove only the `BOOTX64.EFI` file created on that
    dedicated USB. If the script reports that it already existed, it did not
    overwrite it. The script verifies a temporary copy's SHA-256 before moving it
@@ -154,6 +173,29 @@ not performed here. It can change the Windows boot path and trigger BitLocker
 recovery. Do not do that without explicit authorization, a recorded original
 order, and a tested recovery route.
 
+## Internal ESP installation status
+
+There is no Windows installer or uninstaller for the internal system ESP in
+this revision. Installation remains blocked until the requested acceptance
+gates are met:
+
+1. The Windows handoff must be tested with a real Windows Boot Manager. The
+   app's use of `EfiBootManagerBoot` is grounded in the included EDK II
+   implementation, but compilation alone does not validate Windows' behavior
+   when started this way.
+2. A `Boot####` variable not referenced by `BootOrder` is not guaranteed to be
+   offered for selection. Making a standard entry selectable normally
+   requires adding it to `BootOrder`; the initial installation must not do so.
+   A separate, confirmed, reversible activation/deactivation operation has
+   not been implemented.
+3. The app is not shown to be signed by a key trusted by the target firmware.
+   Secure Boot must not be disabled and its keys must not be changed to work
+   around this.
+
+The Windows system ESP and its BCD/NVRAM state are untouched by the USB
+installer. The current USB installer is only a removable-media test path and
+does not satisfy internal-disk installation requirements.
+
 ## Validation and remaining work
 
 The build and QEMU boot tests validate the OVMF image, its embedded DXE
@@ -161,13 +203,18 @@ scheduler, all 13 stage records, dashboard/input handling, one-shot `BootNext`
 consumption, and resumption of the EDK II boot manager after the application
 returns. They do **not** prove
 behavior on MSI hardware, prove MSI splash replacement, test Secure Boot with
-the board's keys, or certify Windows continuation on this particular BIOS.
+the board's keys, demonstrate a successful Windows handoff, or runtime-test
+the firmware-setup request. The menu QEMU test verifies boot-menu startup,
+diagnostics, recovery when the Windows entry is absent, and return to BDS; it
+does not emulate a real Windows Boot Manager.
 
-To meet the original criterion, the remaining prerequisite is an MSI-supported
-firmware integration or documented OEM hook that can replace the vendor POST
-presentation while preserving the platform's initialization and Click BIOS 5.
-Without that, the achievable safe scope is a manually selected pre-Windows
-diagnostic EFI application, not a replacement POST.
+Internal ESP installation also requires tested Windows handoff, trusted
+signing, and a separately confirmed reversible boot-order activation tool. To
+meet the original MSI POST-replacement criterion, an MSI-supported firmware
+integration or documented OEM hook is still required to replace the vendor
+POST presentation while preserving platform initialization and Click BIOS 5.
+Without that, NA is a manually selected pre-Windows EFI app, not a replacement
+POST.
 
 ## Technical references
 

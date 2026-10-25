@@ -98,9 +98,18 @@ find_post_app() {
     return 1
 }
 
+find_boot_menu_app() {
+    local app
+    for app in "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi; do
+        [ -f "$app" ] && return 0
+    done
+    return 1
+}
+
 check "Firmware image (.fd) is generated" find_image
 check "Unit test application is generated" find_test_app
 check "Standalone POST UEFI application is generated" find_post_app
+check "Standalone UEFI boot menu application is generated" find_boot_menu_app
 
 echo ""
 echo "========================================"

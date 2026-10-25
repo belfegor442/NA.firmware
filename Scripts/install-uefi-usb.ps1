@@ -1,11 +1,12 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Copies the standalone NA POST application to a UEFI x64 USB fallback path.
+    Copies the standalone NA boot menu application to a UEFI x64 USB fallback path.
 .DESCRIPTION
-    This script only copies the built EFI application. It does not format the
+    This script copies the built EFI application only. It does not format the
     USB drive or alter firmware boot variables. Existing fallback applications
-    are never overwritten.
+    are never overwritten. Windows Boot Manager handoff and Secure Boot
+    acceptance remain platform-dependent and are not certified by this script.
 .PARAMETER UsbRoot
     Root of a FAT/FAT32 USB volume, for example E:\.
 .PARAMETER Target
@@ -33,9 +34,9 @@ if (-not $Edk2Root) {
 
 $ToolChain = Find-WsToolchain -Edk2Root $Edk2Root
 $BuildDir = Get-WsBuildDir -WsRoot $WsRoot -BuildTarget $Target -ToolChain $ToolChain
-$Application = Join-Path $BuildDir "X64\Firmware\Core\WSFirmwarePostApp\OUTPUT\WSFirmwarePostApp.efi"
+$Application = Join-Path $BuildDir "X64\Firmware\Core\WSFirmwareBootMenuApp\OUTPUT\WSFirmwareBootMenuApp.efi"
 if (-not (Test-Path -LiteralPath $Application -PathType Leaf)) {
-    throw "Standalone POST application not found at '$Application'. Build it first with .\Scripts\build.ps1 $Target."
+    throw "Standalone boot menu application not found at '$Application'. Build it first with .\Scripts\build.ps1 $Target."
 }
 
 try {
@@ -91,7 +92,8 @@ if ($SourceHash -ne $TemporaryHash) {
 
 Move-Item -LiteralPath $TemporaryDestination -Destination $Destination -NoClobber
 
-Write-Host "Installed standalone NA POST application: $Destination"
+Write-Host "Installed standalone NA boot menu application: $Destination"
 Write-Host "SHA-256: $SourceHash"
 Write-Host "No firmware boot variables were changed."
 Write-Host "Use the motherboard's one-time boot menu to select this USB; do not change BootOrder for this test."
+Write-Warning "Windows chaining has not been validated on the target firmware. Keep the original Windows Boot Manager entry available."

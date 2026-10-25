@@ -37,6 +37,7 @@ find_image() {
         [ -f "$fv/OVMF_CODE.fd" ] || continue
         [ -f "$fv/OVMF_VARS.fd" ] || continue
         CODE_FD="$fv/OVMF_CODE.fd"
+        VARS_FD="$fv/OVMF_VARS.fd"
         return 0
     done
     return 1
@@ -48,6 +49,7 @@ echo "========================================"
 echo ""
 
 CODE_FD=""
+VARS_FD=""
 have_image=1
 have_qemu=1
 check "Firmware image exists" find_image || have_image=0
@@ -94,6 +96,20 @@ no_fail() {
     ! grep -qE "OVERALL[[:space:]]+\[FAIL\]" "$SERIAL_LOG" 2>/dev/null
 }
 check "No POST stage reported an unexpected failure" no_fail
+
+find_boot_menu_app() {
+    local app
+    for app in "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi; do
+        [ -f "$app" ] && { echo "$app"; return 0; }
+    done
+    return 1
+}
+
+BOOT_MENU_APP="$(find_boot_menu_app)" || BOOT_MENU_APP=""
+check "Standalone boot menu survives missing Windows option and runs diagnostics in QEMU" \
+    python3 "$SCRIPT_DIR/test_boot_menu.py" \
+    --qemu "$(command -v qemu-system-x86_64)" \
+    --code "$CODE_FD" --vars "$VARS_FD" --app "$BOOT_MENU_APP"
 
 echo ""
 if [ -f "$SERIAL_LOG" ]; then

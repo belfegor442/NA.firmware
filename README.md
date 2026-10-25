@@ -31,13 +31,26 @@ The firmware builds as an EDK II DXE driver targeting QEMU x86_64. It executes a
   firmware-volume/QEMU mode; filesystem-launched POST runs do not persist them
 - Build/run/clean scripts for Windows and Linux
 - Build and boot validation tests
-- Standalone x64 UEFI POST application build for removable-media testing
+- Standalone x64 UEFI boot menu and POST application builds for removable-media testing
+
+The boot menu offers diagnostics, a Windows Boot Manager handoff using EDK II's
+UEFI boot-manager library, restart, and a firmware-setup request when the
+firmware advertises `EFI_OS_INDICATIONS_BOOT_TO_FW_UI`. The Windows handoff
+searches the current `BootOrder` for the Microsoft loader path and reports an
+error if the option is absent or returns. It has been compiled, but Windows
+chainloading and setup entry have not yet been validated in QEMU or on physical
+hardware.
 
 The standalone application runs only after the platform firmware has initialized
 hardware and entered its boot manager. It does not replace the MSI POST splash,
 memory training, or early hardware initialization. See
 [Docs/MSIIntegration.md](Docs/MSIIntegration.md) for the verified scope,
 limitations, USB test procedure, and recovery guidance.
+
+An internal ESP installer/uninstaller is not available. Its installation
+remains blocked until Windows handoff is runtime-tested, Secure Boot signing is
+addressed without weakening firmware policy, and a separate reversible
+boot-order activation path is implemented and confirmed by the user.
 
 ## Project Structure
 
@@ -160,7 +173,9 @@ On displays with at least 140 text columns and 42 rows, POST uses the expanded d
 (outputs are written to `Build/test-build.log`). `test_boot` launches the
 firmware headless in QEMU and asserts that POST ran all stages, reported a
 summary, handled dashboard navigation through QMP, and handed off to the boot
-manager (`Build/QemuState/*.log`).
+manager. It also launches the standalone menu from a virtual FAT device and
+checks menu input, diagnostics, graceful handling when no Windows entry exists,
+and return to BDS (`Build/QemuState/*.log`).
 
 ## Continuous Integration
 

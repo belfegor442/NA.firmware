@@ -1204,6 +1204,7 @@
   #
   Firmware/Core/WSFirmwareCore.inf
   Firmware/Core/WSFirmwarePostApp.inf
+  Firmware/Core/WSFirmwareBootMenuApp.inf
   Firmware/Core/WsPostTestApp.inf
   Firmware/Core/WsPostLogViewer.inf
 

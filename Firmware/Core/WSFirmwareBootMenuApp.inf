@@ -1,0 +1,101 @@
+## @file
+# North Assembly UEFI boot menu application.
+#
+# The application uses firmware boot options to locate the Windows loader.
+# It must be installed only after Windows handoff and Secure Boot behavior are
+# validated on the target platform.
+#
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WSFirmwareBootMenuApp
+  FILE_GUID                      = B7C4012A-7DE4-4D65-A267-66F733CBE042
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WSFirmwareBootMenuEntryPoint
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  PrintLib
+  TimerLib
+  UefiApplicationEntryPoint
+  UefiBootManagerLib
+  UefiBootServicesTableLib
+  UefiLib
+  UefiRuntimeServicesTableLib
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+
+[Sources]
+  WSFirmwareBootMenuApp.c
+  WSFirmwarePostApp.c
+  ../POST/WsPostManager.c
+  ../POST/Stages/PostStagesCommon.c
+  ../POST/Stages/PostStageEntry.c
+  ../POST/Stages/PostStageFirmware.c
+  ../POST/Stages/PostStageCpu.c
+  ../POST/Stages/PostStageMemory.c
+  ../POST/Stages/PostStagePlatform.c
+  ../POST/Stages/PostStagePci.c
+  ../POST/Stages/PostStageStorage.c
+  ../POST/Stages/PostStageDisplay.c
+  ../POST/Stages/PostStageInput.c
+  ../POST/Stages/PostStageUsb.c
+  ../POST/Stages/PostStageNetwork.c
+  ../POST/Stages/PostStageBoot.c
+  ../POST/Stages/PostStageComplete.c
+  ../POST/PostDisplay.c
+  ../POST/PostDisplayFormat.c
+  ../POST/PostDisplayEvents.c
+  ../POST/PostDiagnostic.c
+  ../POST/PostDiagnosticEngine.c
+  ../POST/PostBootPolicy.c
+  ../POST/PostHistory.c
+  ../POST/PostPersistence.c
+  ../POST/PostEvents.c
+  ../POST/PostLogger.c
+  ../UI/UiRenderer.c
+  ../UI/UiLayout.c
+  ../UI/UiInput.c
+  ../UI/UiSettings.c
+  ../POST/StackCheckStub.nasm
+
+[Protocols]
+  gEfiPciRootBridgeIoProtocolGuid
+  gEfiPciIoProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+  gEfiSimplePointerProtocolGuid
+  gEfiAbsolutePointerProtocolGuid
+  gEfiUsbIoProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gEfiSimpleNetworkProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiSimpleTextInProtocolGuid
+  gEfiMpServiceProtocolGuid
+  gEfiTcg2ProtocolGuid
+  gEfiFirmwareVolume2ProtocolGuid
+  gEfiLoadedImageProtocolGuid
+
+[Guids]
+  gEfiSmbiosTableGuid
+  gEfiSmbios3TableGuid
+  gEfiAcpiTableGuid
+  gEfiGlobalVariableGuid
+
+[BuildOptions]
+  GCC:*_GCC_*_CC_FLAGS = -Wno-unused-function -Wno-unused-but-set-variable
+  GCC:*_*_X64_CC_FLAGS = -Wno-unused-function -Wno-unused-but-set-variable
+  GCC:*_*_X64_DLINK_FLAGS = -Wl,--image-base,0x100000
+  MSFT:*_*_X64_CC_FLAGS = /W4
+
+[Depex]
+  TRUE

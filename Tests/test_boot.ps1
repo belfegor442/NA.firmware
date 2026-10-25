@@ -148,6 +148,19 @@ Test-Check "QEMU boots firmware and POST completes" {
         Start-Sleep -Milliseconds 500
     }
 
+    if ($handedOff) {
+        $bdsDeadline = (Get-Date).AddSeconds(3)
+        while ((Get-Date) -lt $bdsDeadline -and -not $proc.HasExited) {
+            if (Test-Path $script:SerialLog) {
+                $serialContent = Get-Content $script:SerialLog -Raw -ErrorAction SilentlyContinue
+                if ($serialContent -match 'starting Boot[0-9A-Fa-f]{4} "BootManagerMenuApp"') {
+                    break
+                }
+            }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+
     if (-not $proc.HasExited) {
         $proc.Kill()
         $proc.WaitForExit()
@@ -367,6 +380,17 @@ Test-Check "QMP keyboard navigation preserves POST until Escape" {
         }
         if (Test-Path $varsCopy) { Remove-Item $varsCopy -Force }
     }
+}
+
+Test-Check "Standalone boot menu survives missing Windows option and runs diagnostics in QEMU" {
+    $buildDir = Get-WsBuildDir -WsRoot $WsRoot -BuildTarget DEBUG -ToolChain $ToolChain
+    $menuApp = Join-Path $buildDir "X64\Firmware\Core\WSFirmwareBootMenuApp\OUTPUT\WSFirmwareBootMenuApp.efi"
+    $python = Get-Command python -ErrorAction Stop
+    $qemu = Find-WsQemu
+    if (-not $qemu) { return $false }
+    & $python.Source (Join-Path $PSScriptRoot "test_boot_menu.py") `
+        --qemu $qemu --code $image.Code --vars $image.Vars --app $menuApp
+    return ($LASTEXITCODE -eq 0)
 }
 
 Write-Host ""

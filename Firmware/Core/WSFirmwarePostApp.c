@@ -28,6 +28,7 @@
 #include "../UI/UiInput.h"
 #include "../UI/UiRenderer.h"
 #include "../UI/UiSettings.h"
+#include "WSFirmwarePostApp.h"
 
 STATIC
 BOOLEAN

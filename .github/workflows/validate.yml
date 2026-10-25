@@ -26,6 +26,7 @@ jobs:
       - name: Validate Python sources
         run: |
           python3 -m compileall -q Scripts tools
+          python3 -m py_compile Tests/test_boot_menu.py
 
       - name: Check repository consistency
         shell: bash
