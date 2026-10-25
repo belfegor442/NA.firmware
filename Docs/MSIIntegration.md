@@ -235,7 +235,12 @@ behavior on MSI hardware, prove MSI splash replacement, test Secure Boot with
 the board's keys, demonstrate a successful Windows handoff, or runtime-test
 the firmware-setup request. The menu QEMU test verifies boot-menu startup,
 diagnostics, recovery when the Windows entry is absent, and return to BDS; it
-does not emulate a real Windows Boot Manager.
+does not emulate a real Windows Boot Manager. The menu also attempts the
+Windows handoff after 10 seconds without input; this bounded fallback is tested
+in OVMF, but does not establish that Windows chainloading succeeds on MSI. It
+can recover from an unattended menu or invisible text only if the UEFI app is
+running and the platform can execute the Windows handoff; it does not prove
+the cause of a black display on the target board.
 
 Internal ESP installation still requires a tested Windows handoff and an EFI
 image accepted by the target Secure Boot policy. To meet the original MSI

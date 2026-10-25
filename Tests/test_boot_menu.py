@@ -28,15 +28,15 @@ def wait_for_text(path, text, timeout, minimum_count=1):
     return read_text(path).count(text) >= minimum_count
 
 
-def wait_for_any_text(path, texts, timeout):
+def wait_for_any_text(path, texts, timeout, minimum_count=1):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         content = read_text(path)
-        if any(text in content for text in texts):
+        if any(content.count(text) >= minimum_count for text in texts):
             return True
         time.sleep(0.1)
     content = read_text(path)
-    return any(text in content for text in texts)
+    return any(content.count(text) >= minimum_count for text in texts)
 
 
 def read_qmp_response(reader):
@@ -164,6 +164,27 @@ def run_test(args):
 
             if not wait_for_text(debug_log, "[NA] UEFI boot menu started", 10):
                 raise RuntimeError("UEFI boot menu did not start from virtual FAT media")
+            if not wait_for_text(
+                debug_log,
+                "[NA] Boot menu inactivity timeout; attempting Windows handoff",
+                15,
+            ):
+                raise RuntimeError("Inactive boot menu did not attempt the Windows fallback")
+            if not wait_for_any_text(
+                debug_log,
+                (
+                    "[NA] Windows boot option not found: BootOrder is empty",
+                    "[NA] Windows boot option not found in BootOrder",
+                ),
+                10,
+            ):
+                raise RuntimeError("Automatic Windows fallback did not report the missing entry")
+            client.key("x")
+            if not wait_for_text(
+                debug_log, "[NA] UEFI boot menu action returned", 5
+            ):
+                raise RuntimeError("Menu did not recover after the automatic Windows attempt")
+
             client.key("w")
             if not wait_for_any_text(
                 debug_log,
@@ -172,6 +193,7 @@ def run_test(args):
                     "[NA] Windows boot option not found in BootOrder",
                 ),
                 10,
+                minimum_count=2,
             ):
                 raise RuntimeError("Missing Windows option was not reported")
 

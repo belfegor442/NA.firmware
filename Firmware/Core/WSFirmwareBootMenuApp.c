@@ -13,8 +13,10 @@
 #include <Protocol/DevicePath.h>
 
 #include "WSFirmwarePostApp.h"
+#include "../UI/UiInput.h"
 
 #define NA_MENU_ITEM_COUNT  4
+#define NA_MENU_AUTO_BOOT_TIMEOUT_100NS  (10ULL * 10000000ULL)
 
 typedef enum {
   NaMenuDiagnostics = 0,
@@ -239,6 +241,7 @@ BootMenuRender (
     Print (L"%c %s\n", (Index == Selected) ? L'>' : L' ', Items[Index]);
   }
   Print (L"\nUp/Down: select   Enter: run   Esc: return to firmware boot manager\n");
+  Print (L"If idle, Windows Boot Manager starts automatically in 10 seconds.\n");
 }
 
 STATIC
@@ -290,6 +293,7 @@ WSFirmwareBootMenuEntryPoint (
   EFI_STATUS     Status;
   EFI_INPUT_KEY  Key;
   UINTN          Selected;
+  BOOLEAN        InitialWait;
 
   if ((SystemTable == NULL) || (SystemTable->BootServices == NULL) ||
       (SystemTable->RuntimeServices == NULL) || (SystemTable->ConIn == NULL) ||
@@ -299,9 +303,21 @@ WSFirmwareBootMenuEntryPoint (
 
   DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu started\n"));
   Selected = NaMenuContinueWindows;
+  InitialWait = TRUE;
   for (;;) {
     BootMenuRender (Selected);
-    Status = BootMenuWaitForKey (&Key);
+    if (InitialWait) {
+      Status = UiInputWaitKeyTimeout (&Key, NA_MENU_AUTO_BOOT_TIMEOUT_100NS);
+      InitialWait = FALSE;
+      if (Status == EFI_TIMEOUT) {
+        DEBUG ((DEBUG_WARN, "[NA] Boot menu inactivity timeout; attempting Windows handoff\n"));
+        Status = BootMenuContinueToWindows ();
+        BootMenuWaitAfterError (Status);
+        continue;
+      }
+    } else {
+      Status = BootMenuWaitForKey (&Key);
+    }
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "[NA] Boot menu input failed: %r\n", Status));
       return Status;
