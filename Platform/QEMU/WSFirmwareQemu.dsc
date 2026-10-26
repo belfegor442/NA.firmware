@@ -42,7 +42,7 @@
   #
   # Shell can be useful for debugging but should not be enabled for production
   #
-  DEFINE BUILD_SHELL             = FALSE
+  DEFINE BUILD_SHELL             = TRUE
 
   #
   # Network definition
