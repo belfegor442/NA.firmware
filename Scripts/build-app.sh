@@ -110,4 +110,8 @@ APP_BYTES="$(wc -c < "$APP_PATH" | tr -d '[:space:]')"
 APP_MIB="$(awk -v bytes="$APP_BYTES" 'BEGIN { printf "%.2f", bytes / 1048576 }')"
 echo "UEFI application: $APP_PATH"
 echo "UEFI application size: $APP_BYTES bytes ($APP_MIB MiB)"
+if command -v sha256sum >/dev/null 2>&1; then
+    printf "SHA-256: "
+    sha256sum "$APP_PATH" | awk '{ print $1 }'
+fi
 echo "Build mode: $BUILD_TARGET; no full OVMF image was required."
