@@ -87,7 +87,11 @@ find_image() {
 }
 
 find_test_app() {
-    ls "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/WsPostTestApp.efi >/dev/null 2>&1
+    local app
+    for app in "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/Firmware/Core/WsPostTestApp/OUTPUT/WsPostTestApp.efi; do
+        [ -f "$app" ] && return 0
+    done
+    return 1
 }
 
 find_post_app() {
@@ -107,7 +111,7 @@ find_boot_menu_app() {
 }
 
 check "Firmware image (.fd) is generated" find_image
-check "Unit test application is generated" find_test_app
+check "Unit test application is generated at its EDK II module output path" find_test_app
 check "Standalone POST UEFI application is generated" find_post_app
 check "Standalone UEFI boot menu application is generated" find_boot_menu_app
 
