@@ -83,7 +83,8 @@ if (Test-Path -LiteralPath $appPath -PathType Leaf) {
     $app = Get-Item -LiteralPath $appPath
     Write-Host ("UEFI application size: {0:N0} bytes ({1:N2} MiB)" -f $app.Length, ($app.Length / 1MB))
 } else {
-    Write-Host "WARNING: standalone UEFI application artifact not found at expected path: $appPath" -ForegroundColor Yellow
+    Write-Host "ERROR: standalone UEFI application artifact not found at expected path: $appPath" -ForegroundColor Red
+    exit 1
 }
 Write-Host "  .\Scripts\run.ps1"
 exit 0
