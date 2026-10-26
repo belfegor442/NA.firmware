@@ -24,6 +24,38 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+function Test-NaEfiX64Application {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -lt 256 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+        throw "EFI image is not a valid PE/COFF file (missing MZ header): $Path"
+    }
+
+    $peOffset = [BitConverter]::ToUInt32($bytes, 0x3C)
+    if ($peOffset -gt ($bytes.Length - 24) -or
+        $bytes[$peOffset] -ne 0x50 -or $bytes[$peOffset + 1] -ne 0x45 -or
+        $bytes[$peOffset + 2] -ne 0 -or $bytes[$peOffset + 3] -ne 0) {
+        throw "EFI image has an invalid PE signature: $Path"
+    }
+
+    $machine = [BitConverter]::ToUInt16($bytes, [int]$peOffset + 4)
+    $optionalSize = [BitConverter]::ToUInt16($bytes, [int]$peOffset + 20)
+    $optionalOffset = [int]$peOffset + 24
+    if ($machine -ne 0x8664 -or $optionalSize -lt 70 -or
+        $optionalOffset -gt ($bytes.Length - $optionalSize)) {
+        throw "EFI image is not a complete x64 PE image. No USB files were written."
+    }
+
+    $optionalMagic = [BitConverter]::ToUInt16($bytes, $optionalOffset)
+    $subsystem = [BitConverter]::ToUInt16($bytes, $optionalOffset + 68)
+    if ($optionalMagic -ne 0x20B -or $subsystem -ne 10) {
+        throw "Image must be an x64 PE32+ EFI application (subsystem 10). No USB files were written."
+    }
+
+    return $true
+}
+
 . (Join-Path $PSScriptRoot "ws-env.ps1")
 
 $WsRoot = Get-WsRoot
@@ -38,6 +70,10 @@ $Application = Join-Path $BuildDir "X64\Firmware\Core\WSFirmwareBootMenuApp\OUTP
 if (-not (Test-Path -LiteralPath $Application -PathType Leaf)) {
     throw "Standalone boot menu application not found at '$Application'. Build it first with .\Scripts\build.ps1 $Target."
 }
+
+[Test-NaEfiX64Application -Path $Application] | Out-Null
+$ApplicationInfo = Get-Item -LiteralPath $Application
+Write-Host ("Validated x64 EFI application: {0} ({1:N0} bytes / {2:N2} MiB)" -f $Application, $ApplicationInfo.Length, ($ApplicationInfo.Length / 1MB))
 
 try {
     $ResolvedRoot = (Resolve-Path -LiteralPath $UsbRoot -ErrorAction Stop).Path
