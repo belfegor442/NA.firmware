@@ -36,7 +36,7 @@ jobs:
       - name: Upload firmware image
         uses: actions/upload-artifact@v4
         with:
-          name: NA-Firmware-Physical-Test-DEBUG
+          name: NA-Firmware-UEFI-App-DEBUG-UNSIGNED
           path: |
             Build/WSFirmwareQemu/**/FV/OVMF_CODE.fd
             Build/WSFirmwareQemu/**/FV/OVMF_VARS.fd
