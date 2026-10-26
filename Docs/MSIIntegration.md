@@ -144,9 +144,12 @@ Then:
    Selecting a one-time override may use `BootNext` or vendor-specific
    temporary state; the install script itself writes neither, and the exact
    MSI implementation is unknown.
-3. If Secure Boot rejects the application, stop. This build is not shown here
-   to be signed by a key trusted by the board. Do **not** disable Secure Boot
-   as an automatic workaround.
+3. The USB installer checks Secure Boot before writing files. If Secure Boot
+   is enabled, it refuses to install this unsigned build because the board is
+   not known to trust it. Do **not** disable Secure Boot as a workaround. Use
+   an EFI application signed by a key trusted by the PC before attempting this
+   test. If the script cannot determine Secure Boot state, it warns that boot
+   acceptance is not guaranteed.
 4. Select diagnostics to run POST and return to the NA menu. Select
    **Continue to Windows** to attempt a handoff through the existing Windows
    Boot Manager load option. This path is not runtime-tested; if it fails,
