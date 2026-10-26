@@ -36,10 +36,11 @@ jobs:
       - name: Upload firmware image
         uses: actions/upload-artifact@v4
         with:
-          name: WSFirmwareQemu-DEBUG
+          name: NA-Firmware-Physical-Test-DEBUG
           path: |
             Build/WSFirmwareQemu/**/FV/OVMF_CODE.fd
             Build/WSFirmwareQemu/**/FV/OVMF_VARS.fd
+            Build/WSFirmwareQemu/**/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi
           if-no-files-found: error
 
       - name: Upload boot logs
