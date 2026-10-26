@@ -23,9 +23,8 @@ jobs:
       - name: Setup EDK II
         run: bash ./Scripts/setup.sh
 
-      - name: Build WS.firmware
-        run: bash ./Scripts/build.sh DEBUG
-
+      # test_build.sh performs the DEBUG build and verifies all expected artifacts.
+      # Keeping a separate build step here would compile the same target twice.
       - name: Build tests
         run: bash ./Tests/test_build.sh
 
