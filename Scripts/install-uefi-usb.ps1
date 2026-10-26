@@ -87,7 +87,7 @@ try {
     if ($_.Exception.Message -like "Secure Boot is enabled.*") {
         throw
     }
-    Write-Warning "Secure Boot state could not be verified from Windows: $($_.Exception.Message). The application is unsigned; firmware may reject it. No firmware settings will be changed by this script."
+    throw "Could not verify Secure Boot state. No USB files have been written. Run PowerShell elevated on a UEFI-booted Windows installation and verify Secure Boot manually. Original error: $($_.Exception.Message)"
 }
 
 try {
