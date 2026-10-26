@@ -10,7 +10,7 @@
 .PARAMETER UsbRoot
     Root of a FAT/FAT32 USB volume, for example E:\.
 .PARAMETER Target
-    EDK II build target to install: DEBUG (default), RELEASE or NOOPT.
+    EDK II build target to install: RELEASE (default), DEBUG or NOOPT.
 #>
 
 param(
