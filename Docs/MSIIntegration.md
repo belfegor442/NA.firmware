@@ -130,8 +130,8 @@ separate FAT/FAT32 USB device. The script refuses to overwrite an existing
 From PowerShell at the repository root:
 
 ```powershell
-.\Scripts\build.ps1 DEBUG
-.\Scripts\install-uefi-usb.ps1 -UsbRoot E:\
+.\Scripts\build.ps1 RELEASE
+.\Scripts\install-uefi-usb.ps1 -UsbRoot E:\ -Target RELEASE
 ```
 
 Then:
