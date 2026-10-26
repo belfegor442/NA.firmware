@@ -76,8 +76,8 @@ if ($image.Combined) {
     Write-Host "Firmware vars:  $($image.Vars)"
 }
 Write-Host ""
-Write-Host "To run in QEMU:"
-Write-Host "UEFI application: $(Join-Path (Get-WsBuildDir -WsRoot $WsRoot -BuildTarget $Target -ToolChain $ToolChain) \"X64\Firmware\Core\WSFirmwareBootMenuApp\OUTPUT\WSFirmwareBootMenuApp.efi\")"
+Write-Host "Build artifacts:"
+Write-Host "UEFI application: $appPath"
 $appPath = Join-Path (Get-WsBuildDir -WsRoot $WsRoot -BuildTarget $Target -ToolChain $ToolChain) "X64\Firmware\Core\WSFirmwareBootMenuApp\OUTPUT\WSFirmwareBootMenuApp.efi"
 if (Test-Path -LiteralPath $appPath -PathType Leaf) {
     $app = Get-Item -LiteralPath $appPath
