@@ -22,7 +22,7 @@ resolve_edk2() {
 }
 
 EDK2_ROOT="$(resolve_edk2)"
-BUILD_TARGET="${1:-DEBUG}"
+BUILD_TARGET="${1:-RELEASE}"
 BUILD_ARCH="X64"
 TOOLCHAIN="${WS_TOOLCHAIN:-GCC}"
 JOBS="${WS_BUILD_JOBS:-$(nproc 2>/dev/null || echo 4)}"
@@ -73,6 +73,7 @@ python3 "$EDK2_ROOT/BaseTools/Source/Python/build/build.py" \
     -n "$JOBS"
 
 OUTPUT_DIR="$WS_ROOT/Build/WSFirmwareQemu/${BUILD_TARGET}_${TOOLCHAIN}"
+APP_FILE="$OUTPUT_DIR/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi"
 FD_FILE=""
 if [ -d "$OUTPUT_DIR/FV" ]; then
     if [ -f "$OUTPUT_DIR/FV/OVMF_CODE.fd" ]; then
@@ -82,19 +83,31 @@ if [ -d "$OUTPUT_DIR/FV" ]; then
     fi
 fi
 
-if [ -n "$FD_FILE" ]; then
-    echo ""
-    echo "========================================"
-    echo "  BUILD SUCCESSFUL"
-    echo "========================================"
-    echo ""
-    echo "Firmware image: $FD_FILE"
-    echo ""
-    echo "To run in QEMU:"
-    echo "  ./Scripts/run.sh"
-else
+if [ -z "$FD_FILE" ]; then
     echo ""
     echo "ERROR: Build completed without producing a firmware image."
     [ -d "$OUTPUT_DIR" ] && find "$OUTPUT_DIR" -name '*.fd' -type f -print
     exit 1
 fi
+
+if [ ! -s "$APP_FILE" ]; then
+    echo ""
+    echo "ERROR: Build completed without the standalone UEFI boot-menu application:"
+    echo "  $APP_FILE"
+    exit 1
+fi
+
+APP_BYTES="$(wc -c < "$APP_FILE" | tr -d '[:space:]')"
+APP_MIB="$(awk -v bytes="$APP_BYTES" 'BEGIN { printf "%.2f", bytes / 1048576 }')"
+
+echo ""
+echo "========================================"
+echo "  BUILD SUCCESSFUL"
+echo "========================================"
+echo ""
+echo "Firmware image: $FD_FILE"
+echo "UEFI app:       $APP_FILE"
+echo "UEFI app size:  $APP_BYTES bytes ($APP_MIB MiB)"
+echo ""
+echo "The UEFI app is the USB-test artifact; the .fd image is for emulation."
+echo "To run the emulation tests: ./Scripts/run.sh"
