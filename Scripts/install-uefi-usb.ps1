@@ -106,7 +106,7 @@ try {
     if ($_.Exception.Message -like "Secure Boot is enabled.*") {
         throw
     }
-    Write-Warning "Could not determine Secure Boot state: $($_.Exception.Message). The application is unsigned; boot acceptance is not guaranteed."
+    throw "Could not determine Secure Boot state: $($_.Exception.Message). No USB files were written. Run PowerShell elevated and verify Secure Boot status before retrying."
 }
 if ($DriveRoot -notmatch '^[A-Za-z]:\\$') {
     throw "UsbRoot must be a local drive-letter root such as E:\."
