@@ -37,7 +37,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: WSFirmwareQemu-DEBUG
-          path: Build/WSFirmwareQemu/**/FV/*.fd
+          path: |
+            Build/WSFirmwareQemu/**/FV/OVMF_CODE.fd
+            Build/WSFirmwareQemu/**/FV/OVMF_VARS.fd
           if-no-files-found: error
 
       - name: Upload boot logs
