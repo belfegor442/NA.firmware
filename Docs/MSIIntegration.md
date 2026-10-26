@@ -148,8 +148,8 @@ Then:
    is enabled, it refuses to install this unsigned build because the board is
    not known to trust it. Do **not** disable Secure Boot as a workaround. Use
    an EFI application signed by a key trusted by the PC before attempting this
-   test. If the script cannot determine Secure Boot state, it warns that boot
-   acceptance is not guaranteed.
+   test. If the script cannot determine Secure Boot state, it fails closed
+   before writing USB files; rerun PowerShell elevated and verify the state.
 4. Select diagnostics to run POST and return to the NA menu. Select
    **Continue to Windows** to attempt a handoff through the existing Windows
    Boot Manager load option. This path is not runtime-tested; if it fails,
