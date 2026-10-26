@@ -160,8 +160,8 @@ On displays with at least 140 text columns and 42 rows, POST uses the expanded d
 ### Build Targets
 
 ```powershell
-.\Scripts\build.ps1 DEBUG     # Default
-.\Scripts\build.ps1 RELEASE
+.\Scripts\build.ps1 RELEASE    # Default
+.\Scripts\build.ps1 DEBUG
 .\Scripts\build.ps1 NOOPT
 ```
 
@@ -196,7 +196,7 @@ and return to BDS (`Build/QemuState/*.log`).
 ## Continuous Integration
 
 - `.github/workflows/validate.yml` — shell/Python syntax and repository consistency checks.
-- `.github/workflows/build.yml` — full Linux build (`Scripts/setup.sh`, `Scripts/build.sh`), the build and boot tests, and uploads the firmware images plus QEMU logs as artifacts.
+- `.github/workflows/build.yml` — Linux build (`Scripts/setup.sh`, `Tests/test_build.sh`), the build and boot tests, a separate optimized RELEASE EFI application for physical testing, and uploads the firmware images plus QEMU logs as artifacts.
 
 ## Documentation
 

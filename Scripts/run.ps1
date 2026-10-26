@@ -56,6 +56,10 @@ if ($FirmwarePath) {
     $image = [pscustomobject]@{ Code = $null; Vars = $null; Combined = (Resolve-Path $FirmwarePath).Path }
 } else {
     $image = Find-WsFirmwareImage -WsRoot $WsRoot -BuildTarget DEBUG -ToolChain $ToolChain
+    if (-not $image) {
+        # build.ps1 defaults to RELEASE; fall back so a fresh quick-start build runs.
+        $image = Find-WsFirmwareImage -WsRoot $WsRoot -BuildTarget RELEASE -ToolChain $ToolChain
+    }
 }
 
 if (-not $image) {
