@@ -93,6 +93,21 @@ $Drive = [System.IO.DriveInfo]::new($DriveRoot)
 if (-not $Drive.IsReady) {
     throw "USB volume '$DriveRoot' is not ready."
 }
+
+# The current repository build is unsigned. Do not pretend it is bootable when
+# Secure Boot is enabled; do not change Secure Boot settings automatically.
+try {
+    $SecureBootEnabled = Confirm-SecureBootUEFI -ErrorAction Stop
+    if ($SecureBootEnabled) {
+        throw "Secure Boot is enabled. This NA.firmware EFI application is unsigned and is not known to be trusted by your firmware. No USB files were written. Do not disable Secure Boot as a workaround; use an EFI image signed by a key trusted by this PC, then retry."
+    }
+    Write-Host "Secure Boot: disabled (unsigned test image may be attempted; physical boot is still unverified)." -ForegroundColor Yellow
+} catch {
+    if ($_.Exception.Message -like "Secure Boot is enabled.*") {
+        throw
+    }
+    Write-Warning "Could not determine Secure Boot state: $($_.Exception.Message). The application is unsigned; boot acceptance is not guaranteed."
+}
 if ($DriveRoot -notmatch '^[A-Za-z]:\\$') {
     throw "UsbRoot must be a local drive-letter root such as E:\."
 }
