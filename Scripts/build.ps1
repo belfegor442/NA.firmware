@@ -6,7 +6,7 @@
     Builds the WS.firmware platform for QEMU x86_64 using EDK II.
     Auto-detects EDK II and the active toolchain.
 .PARAMETER Target
-    Build target: DEBUG (default), RELEASE or NOOPT.
+    Build target: RELEASE (default), DEBUG or NOOPT.
 .PARAMETER ToolChain
     Override the toolchain tag. Auto-detected when omitted.
 #>
@@ -14,7 +14,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet("DEBUG", "RELEASE", "NOOPT")]
-    [string]$Target = "DEBUG",
+    [string]$Target = "RELEASE",
 
     [string]$ToolChain
 )
@@ -77,5 +77,13 @@ if ($image.Combined) {
 }
 Write-Host ""
 Write-Host "To run in QEMU:"
+Write-Host "UEFI application: $(Join-Path (Get-WsBuildDir -WsRoot $WsRoot -BuildTarget $Target -ToolChain $ToolChain) \"X64\Firmware\Core\WSFirmwareBootMenuApp\OUTPUT\WSFirmwareBootMenuApp.efi\")"
+$appPath = Join-Path (Get-WsBuildDir -WsRoot $WsRoot -BuildTarget $Target -ToolChain $ToolChain) "X64\Firmware\Core\WSFirmwareBootMenuApp\OUTPUT\WSFirmwareBootMenuApp.efi"
+if (Test-Path -LiteralPath $appPath -PathType Leaf) {
+    $app = Get-Item -LiteralPath $appPath
+    Write-Host ("UEFI application size: {0:N0} bytes ({1:N2} MiB)" -f $app.Length, ($app.Length / 1MB))
+} else {
+    Write-Host "WARNING: standalone UEFI application artifact not found at expected path: $appPath" -ForegroundColor Yellow
+}
 Write-Host "  .\Scripts\run.ps1"
 exit 0
