@@ -18,7 +18,7 @@ param(
     [string]$UsbRoot,
 
     [ValidateSet("DEBUG", "RELEASE", "NOOPT")]
-    [string]$Target = "DEBUG"
+    [string]$Target = "RELEASE"
 )
 
 Set-StrictMode -Version Latest
