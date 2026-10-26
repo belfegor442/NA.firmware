@@ -4,6 +4,7 @@
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/PrintLib.h>
+#include <Library/DebugLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/MemoryAllocationLib.h>
@@ -25,8 +26,10 @@
 #include "PostStages.h"
 #include "PostStagesCommon.h"
 
-#define WS_POST_MEMORY_TEST_PAGES  256
-#define WS_POST_MEMORY_TEST_PASSES 4
+#define WS_POST_MEMORY_TEST_PAGES             256
+#define WS_POST_MEMORY_DIAGNOSTIC_TEST_PAGES  16384
+#define WS_POST_MEMORY_TEST_PASSES             4
+#define WS_POST_MEMORY_DIAGNOSTIC_TEST_PASSES  8
 
 STATIC
 UINT32
@@ -42,14 +45,24 @@ PostMemoryTestPattern (
       return MAX_UINT32;
     case 2:
       return (UINT32)WordIndex;
-    default:
+    case 3:
       return ~(UINT32)WordIndex;
+    case 4:
+      return (WordIndex & 1) ? 0x55555555U : 0xAAAAAAAAU;
+    case 5:
+      return (WordIndex & 1) ? 0xAAAAAAAAU : 0x55555555U;
+    case 6:
+      return (UINT32)1U << (WordIndex & 31);
+    default:
+      return ~((UINT32)1U << (WordIndex & 31));
   }
 }
 
 STATIC
 EFI_STATUS
 PostMemoryTestScratchPages (
+  IN  UINTN    PageCount,
+  IN  UINTN    PassCount,
   OUT BOOLEAN  *Mismatch,
   OUT UINTN    *FailedWord
   )
@@ -61,8 +74,10 @@ PostMemoryTestScratchPages (
   UINTN                 WordCount;
   UINTN                 Pass;
   UINTN                 Index;
+  CHAR16                Progress[32];
 
-  if (Mismatch == NULL || FailedWord == NULL) {
+  if (PageCount == 0 || PassCount == 0 ||
+      Mismatch == NULL || FailedWord == NULL) {
     return EFI_INVALID_PARAMETER;
   }
 
@@ -72,7 +87,7 @@ PostMemoryTestScratchPages (
   Status = gBS->AllocatePages (
                   AllocateAnyPages,
                   EfiBootServicesData,
-                  WS_POST_MEMORY_TEST_PAGES,
+                  PageCount,
                   &BaseAddress
                   );
   if (EFI_ERROR (Status)) {
@@ -80,11 +95,19 @@ PostMemoryTestScratchPages (
   }
 
   Words = (volatile UINT32 *)(UINTN)BaseAddress;
-  WordCount = (WS_POST_MEMORY_TEST_PAGES * EFI_PAGE_SIZE) / sizeof (*Words);
+  WordCount = (PageCount * EFI_PAGE_SIZE) / sizeof (*Words);
 
-  // Write then verify four complementary/address-based patterns in firmware-
-  // allocated RAM. The pages are released on every path after the probe.
-  for (Pass = 0; Pass < WS_POST_MEMORY_TEST_PASSES; Pass++) {
+  // Test only allocated boot-services RAM and release it after the probe.
+  for (Pass = 0; Pass < PassCount; Pass++) {
+    UnicodeSPrint (
+      Progress,
+      sizeof (Progress),
+      L"Pattern %lu/%lu",
+      Pass + 1,
+      PassCount
+      );
+    PostDisplayDetail (L"Memory stress", Progress);
+
     for (Index = 0; Index < WordCount; Index++) {
       Words[Index] = PostMemoryTestPattern (Index, Pass);
     }
@@ -102,7 +125,7 @@ PostMemoryTestScratchPages (
     }
   }
 
-  FreeStatus = gBS->FreePages (BaseAddress, WS_POST_MEMORY_TEST_PAGES);
+  FreeStatus = gBS->FreePages (BaseAddress, PageCount);
   return EFI_ERROR (FreeStatus) ? FreeStatus : EFI_SUCCESS;
 }
 
@@ -150,6 +173,10 @@ PostExecMemory (
   BOOLEAN                 MemoryMismatch;
   BOOLEAN                 MapReady;
   UINTN                   FailedWord;
+  UINTN                   ScratchPages;
+  UINTN                   ScratchPasses;
+  UINTN                   ScratchMegabytes;
+  WS_POST_MODE             Mode;
 
   StartUs = PostGetTimeUs ();
 
@@ -159,15 +186,52 @@ PostExecMemory (
 
   PostDisplayDetail (L"Inspecting memory map", L"...");
 
-  ScratchStatus = PostMemoryTestScratchPages (&MemoryMismatch, &FailedWord);
+  ScratchPages = WS_POST_MEMORY_TEST_PAGES;
+  ScratchPasses = WS_POST_MEMORY_TEST_PASSES;
+  Status = WsPostManagerGetMode (&Mode);
+  if (!EFI_ERROR (Status) &&
+      (Mode == PostModeExtended || Mode == PostModeDiagnostic)) {
+    ScratchPages = WS_POST_MEMORY_DIAGNOSTIC_TEST_PAGES;
+    ScratchPasses = WS_POST_MEMORY_DIAGNOSTIC_TEST_PASSES;
+  }
+  ScratchMegabytes = (ScratchPages * EFI_PAGE_SIZE) / (1024 * 1024);
+  DEBUG ((
+    DEBUG_INFO,
+    "[NA] RAM scratch test starting: %u MiB, %u patterns\n",
+    ScratchMegabytes,
+    ScratchPasses
+    ));
+  ScratchStatus = PostMemoryTestScratchPages (
+                    ScratchPages,
+                    ScratchPasses,
+                    &MemoryMismatch,
+                    &FailedWord
+                    );
   if (MemoryMismatch) {
+    DEBUG ((
+      DEBUG_ERROR,
+      "[NA] RAM scratch test mismatch at word %u\n",
+      FailedWord
+      ));
     PostDisplayDetail (L"Scratch RAM test", L"DATA MISMATCH");
   } else if (EFI_ERROR ((EFI_STATUS)ScratchStatus)) {
+    DEBUG ((
+      DEBUG_WARN,
+      "[NA] RAM scratch test could not run: %r\n",
+      ScratchStatus
+      ));
     PostDisplayDetail (L"Scratch RAM test", L"COULD NOT RUN");
   } else {
-    PostDisplayDetail (L"Scratch RAM test", L"1 MB, 4 patterns: PASS");
+    DEBUG ((DEBUG_INFO, "[NA] RAM scratch test passed\n"));
+    UnicodeSPrint (
+      Record->Detail,
+      sizeof (Record->Detail),
+      L"%lu MB scratch RAM, %lu patterns: PASS",
+      ScratchMegabytes,
+      ScratchPasses
+      );
+    PostDisplayDetail (L"Scratch RAM test", Record->Detail);
   }
-
   //
   // Retry with additional descriptor headroom if the map grows while the
   // buffer is allocated. GetMemoryMap may legitimately return a larger size
@@ -356,7 +420,7 @@ PostExecMemory (
     L"%lu MB addressable, %lu MB conventional%s",
     AddressablePages / 256,
     UsablePages / 256,
-      (!EFI_ERROR (ScratchStatus) && !MemoryMismatch) ? L", 1 MB scratch-tested" : L""
+      (!EFI_ERROR (ScratchStatus) && !MemoryMismatch) ? L", scratch RAM tested" : L""
     );
 
   if (Map != NULL) {

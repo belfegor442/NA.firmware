@@ -15,6 +15,8 @@
 
 #define WS_UI_BASE_CELL_WIDTH   8
 #define WS_UI_BASE_CELL_HEIGHT  16
+#define WS_UI_MAX_CELL_WIDTH    16
+#define WS_UI_MAX_CELL_HEIGHT   32
 
 STATIC UINTN mCellWidth  = WS_UI_BASE_CELL_WIDTH;
 STATIC UINTN mCellHeight = WS_UI_BASE_CELL_HEIGHT;
@@ -97,108 +99,6 @@ UiRendererLocateGop (
 }
 
 STATIC
-EFI_STATUS
-UiRendererSelectDashboardMode (
-  VOID
-  )
-{
-  EFI_STATUS                           Status;
-  EFI_GRAPHICS_OUTPUT_PROTOCOL        *Gop;
-  EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info;
-  UINTN                                InfoSize;
-  UINT32                               Mode;
-  UINT32                               BestMode;
-  UINT64                               AspectDelta;
-  UINT64                               AspectScore;
-  UINT64                               WidthDelta;
-  UINT64                               HeightDelta;
-  UINT64                               Score;
-  UINT64                               BestScore;
-  BOOLEAN                              Found;
-
-  Status = UiRendererLocateGop (&Gop);
-  if (EFI_ERROR (Status) || Gop == NULL ||
-      Gop->Mode == NULL || Gop->Mode->Info == NULL ||
-      Gop->Mode->MaxMode == 0 ||
-      Gop->QueryMode == NULL || Gop->SetMode == NULL) {
-    return EFI_NOT_FOUND;
-  }
-
-  BestMode  = Gop->Mode->Mode;
-  BestScore = MAX_UINT64;
-  Found     = FALSE;
-
-  for (Mode = 0; Mode < Gop->Mode->MaxMode; Mode++) {
-    Info     = NULL;
-    InfoSize = 0;
-
-    Status = Gop->QueryMode (Gop, Mode, &InfoSize, &Info);
-    if (EFI_ERROR (Status) || Info == NULL) {
-      if (Info != NULL && gBS->FreePool != NULL) {
-        gBS->FreePool (Info);
-      }
-
-      continue;
-    }
-
-    if (Info->HorizontalResolution >= 1120 &&
-        Info->VerticalResolution >= 672) {
-      AspectDelta = (UINT64)Info->HorizontalResolution * 9;
-      if (AspectDelta >= (UINT64)Info->VerticalResolution * 16) {
-        AspectDelta -= (UINT64)Info->VerticalResolution * 16;
-      } else {
-        AspectDelta = (UINT64)Info->VerticalResolution * 16 -
-                      AspectDelta;
-      }
-
-      AspectScore = (AspectDelta * 1000) /
-                    ((UINT64)Info->VerticalResolution * 16);
-
-      WidthDelta = (Info->HorizontalResolution >= 1680)
-                     ? Info->HorizontalResolution - 1680
-                     : 1680 - Info->HorizontalResolution;
-
-      HeightDelta = (Info->VerticalResolution >= 945)
-                      ? Info->VerticalResolution - 945
-                      : 945 - Info->VerticalResolution;
-
-      Score = AspectScore * 1000000 +
-              WidthDelta * 1000 +
-              HeightDelta;
-
-      if (!Found || Score < BestScore) {
-        BestMode  = Mode;
-        BestScore = Score;
-        Found     = TRUE;
-      }
-    }
-
-    if (gBS->FreePool != NULL) {
-      gBS->FreePool (Info);
-    }
-  }
-
-  if (!Found || BestMode == Gop->Mode->Mode) {
-    return EFI_SUCCESS;
-  }
-
-  Status = Gop->SetMode (Gop, BestMode);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  DEBUG ((
-    DEBUG_INFO,
-    "[NA] UI selected GOP mode %u (%ux%u) for the diagnostic dashboard\n",
-    BestMode,
-    Gop->Mode->Info->HorizontalResolution,
-    Gop->Mode->Info->VerticalResolution
-    ));
-
-  return EFI_SUCCESS;
-}
-
-STATIC
 BOOLEAN
 UiRendererGetGopTextSize (
   OUT UINTN *Columns,
@@ -232,8 +132,27 @@ UiRendererGetGopTextSize (
     return FALSE;
   }
 
-  mCellWidth  = WS_UI_BASE_CELL_WIDTH;
-  mCellHeight = WS_UI_BASE_CELL_HEIGHT;
+  //
+  // Keep the firmware-selected GOP mode. Changing it here can leave some
+  // firmware/monitor combinations at an unsupported or incorrectly scaled
+  // resolution.
+  //
+  if (Gop->Mode->Info->HorizontalResolution >= 2560 &&
+      Gop->Mode->Info->VerticalResolution >= 1440) {
+    mCellWidth  = 16;
+    mCellHeight = 32;
+  } else if (Gop->Mode->Info->HorizontalResolution >= 1920 &&
+             Gop->Mode->Info->VerticalResolution >= 1080) {
+    mCellWidth  = 12;
+    mCellHeight = 24;
+  } else if (Gop->Mode->Info->HorizontalResolution >= 1440 &&
+             Gop->Mode->Info->VerticalResolution >= 810) {
+    mCellWidth  = 10;
+    mCellHeight = 20;
+  } else {
+    mCellWidth  = WS_UI_BASE_CELL_WIDTH;
+    mCellHeight = WS_UI_BASE_CELL_HEIGHT;
+  }
 
   Cols = Gop->Mode->Info->HorizontalResolution / mCellWidth;
   Rws  = Gop->Mode->Info->VerticalResolution / mCellHeight;
@@ -566,17 +485,6 @@ UiRendererInitialize (
 {
   UINTN      Columns;
   UINTN      Rows;
-  EFI_STATUS Status;
-
-  Status = UiRendererSelectDashboardMode ();
-
-  if (EFI_ERROR (Status) && Status != EFI_NOT_FOUND) {
-    DEBUG ((
-      DEBUG_WARN,
-      "[NA] UI GOP mode switch failed; using current mode: %r\n",
-      Status
-      ));
-  }
 
   if (!UiRendererGetGopTextSize (&Columns, &Rows)) {
     return EFI_NOT_FOUND;
@@ -766,10 +674,14 @@ UiRendererDrawIcon (
 {
   EFI_STATUS                         Status;
   EFI_GRAPHICS_OUTPUT_PROTOCOL      *Gop;
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL      BltBuffer[WS_UI_ICON_WIDTH * WS_UI_ICON_HEIGHT];
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL      BltBuffer[WS_UI_MAX_CELL_WIDTH * WS_UI_MAX_CELL_HEIGHT];
   CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Source;
   UINTN                              DestinationX;
   UINTN                              DestinationY;
+  UINTN                              X;
+  UINTN                              Y;
+  UINTN                              SourceX;
+  UINTN                              SourceY;
   UINTN                              PixelCount;
 
   switch (Icon) {
@@ -808,15 +720,24 @@ UiRendererDrawIcon (
 
   if (DestinationX > Gop->Mode->Info->HorizontalResolution ||
       DestinationY > Gop->Mode->Info->VerticalResolution ||
-      WS_UI_ICON_WIDTH >
+      mCellWidth > WS_UI_MAX_CELL_WIDTH ||
+      mCellHeight > WS_UI_MAX_CELL_HEIGHT ||
+      mCellWidth >
         Gop->Mode->Info->HorizontalResolution - DestinationX ||
-      WS_UI_ICON_HEIGHT >
+      mCellHeight >
         Gop->Mode->Info->VerticalResolution - DestinationY) {
     return EFI_BAD_BUFFER_SIZE;
   }
 
-  PixelCount = WS_UI_ICON_WIDTH * WS_UI_ICON_HEIGHT;
-  CopyMem (BltBuffer, Source, PixelCount * sizeof (*BltBuffer));
+  PixelCount = mCellWidth * mCellHeight;
+  for (Y = 0; Y < mCellHeight; Y++) {
+    SourceY = (Y * WS_UI_ICON_HEIGHT) / mCellHeight;
+    for (X = 0; X < mCellWidth; X++) {
+      SourceX = (X * WS_UI_ICON_WIDTH) / mCellWidth;
+      BltBuffer[Y * mCellWidth + X] =
+        Source[SourceY * WS_UI_ICON_WIDTH + SourceX];
+    }
+  }
 
   return Gop->Blt (
                 Gop,
@@ -826,9 +747,9 @@ UiRendererDrawIcon (
                 0,
                 DestinationX,
                 DestinationY,
-                WS_UI_ICON_WIDTH,
-                WS_UI_ICON_HEIGHT,
-                WS_UI_ICON_WIDTH * sizeof (*BltBuffer)
+                mCellWidth,
+                mCellHeight,
+                mCellWidth * sizeof (*BltBuffer)
                 );
 }
 

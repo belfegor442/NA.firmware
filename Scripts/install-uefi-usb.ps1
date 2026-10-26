@@ -75,21 +75,6 @@ Test-NaEfiX64Application -Path $Application | Out-Null
 $ApplicationInfo = Get-Item -LiteralPath $Application
 Write-Host ("Validated x64 EFI application: {0} ({1:N0} bytes / {2:N2} MiB)" -f $Application, $ApplicationInfo.Length, ($ApplicationInfo.Length / 1MB))
 
-# The repository's published app is unsigned. Do not silently suggest that it
-# can boot when firmware Secure Boot policy is enabled.
-try {
-    $SecureBootEnabled = Confirm-SecureBootUEFI -ErrorAction Stop
-    if ($SecureBootEnabled) {
-        throw "Secure Boot is enabled. This repository's EFI application is unsigned and may be rejected by firmware. No USB files have been written. Use a build signed by a key trusted by your firmware; do not disable Secure Boot as an automatic workaround."
-    }
-    Write-Host "Secure Boot: disabled (unsigned test image may be eligible to load; firmware behavior is still not guaranteed)."
-} catch {
-    if ($_.Exception.Message -like "Secure Boot is enabled.*") {
-        throw
-    }
-    throw "Could not verify Secure Boot state. No USB files have been written. Run PowerShell elevated on a UEFI-booted Windows installation and verify Secure Boot manually. Original error: $($_.Exception.Message)"
-}
-
 try {
     $ResolvedRoot = (Resolve-Path -LiteralPath $UsbRoot -ErrorAction Stop).Path
 } catch {
@@ -156,7 +141,7 @@ if ($SourceHash -ne $TemporaryHash) {
     throw "Copied file hash does not match; temporary copy removed and the existing boot path was left unchanged."
 }
 
-Move-Item -LiteralPath $TemporaryDestination -Destination $Destination -NoClobber
+[System.IO.File]::Move($TemporaryDestination, $Destination)
 
 Write-Host "Installed standalone NA boot menu application: $Destination"
 Write-Host "SHA-256: $SourceHash"

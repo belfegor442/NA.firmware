@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise the standalone UEFI menu on a disposable QEMU FAT volume."""
+"""Exercise automatic NA startup, live POST, and recovery on disposable QEMU media."""
 
 import argparse
 import json
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -90,7 +91,7 @@ def run_test(args):
         if not required.is_file():
             raise RuntimeError("Required input does not exist: {}".format(required))
 
-    with tempfile.TemporaryDirectory(prefix="na-boot-menu-qemu-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="na-auto-start-qemu-") as temporary:
         work = pathlib.Path(temporary)
         media = work / "media"
         app_path = media / "EFI" / "BOOT" / "BOOTX64.EFI"
@@ -165,23 +166,56 @@ def run_test(args):
             client.key("down")
             client.key("ret")
 
-            if not wait_for_text(debug_log, "[NA] UEFI boot menu started", 10):
-                raise RuntimeError("UEFI boot menu did not start from virtual FAT media")
-            if not wait_for_any_text(
-                debug_log,
-                (
-                    "[NA] UEFI boot menu rendered through firmware text console without clearing the screen",
-                ),
-                5,
-            ):
-                raise RuntimeError("Boot menu did not render through the non-clearing UEFI text path")
+            if not wait_for_text(debug_log, "[NA] Automatic NA startup sequence started", 10):
+                raise RuntimeError("Automatic NA startup did not start from virtual FAT media")
             if not wait_for_text(diagnostic_log, "NA_DIAG: APP_ENTRY", 5):
-                raise RuntimeError("Boot menu did not write its start marker beside the EFI image")
-            if not wait_for_text(diagnostic_log, "NA_DIAG: MENU_RENDER", 5):
-                raise RuntimeError("Boot menu did not log its render result")
-            client.key("w")
-            if not wait_for_text(diagnostic_log, "NA_DIAG: KEY", 5):
-                raise RuntimeError("Boot menu did not log keyboard input")
+                raise RuntimeError("NA did not write its start marker beside the EFI image")
+            if not wait_for_text(debug_log, "[NA] Initial Screen displayed before live POST", 10):
+                raise RuntimeError("NA did not show the Initial Screen before POST")
+            if not wait_for_text(debug_log, "[NA] POST dashboard rendered", 10):
+                raise RuntimeError("Live POST dashboard was not rendered")
+            if not wait_for_text(debug_log, "[NA] RAM scratch test starting: 64 MiB, 8 patterns", 30):
+                raise RuntimeError("Diagnostic POST did not run the extended RAM test")
+            if not wait_for_text(debug_log, "[NA] RAM scratch test passed", 45):
+                raise RuntimeError("Extended RAM test did not complete")
+            if not wait_for_text(debug_log, "[NA] POST complete:", 60, 2):
+                raise RuntimeError("Automatic POST did not complete all stages")
+            if not wait_for_text(
+                debug_log,
+                "[NA] Automatic POST complete; attempting Windows Boot Manager",
+                30,
+            ):
+                raise RuntimeError("Automatic POST did not attempt the Windows handoff")
+            post_log = read_text(debug_log)
+            screen_position = post_log.index("[NA] Initial Screen displayed before live POST")
+            dashboard_position = post_log.index("[NA] POST dashboard rendered", screen_position)
+            memory_start_position = post_log.index(
+                "[NA] RAM scratch test starting: 64 MiB, 8 patterns", dashboard_position
+            )
+            memory_complete_position = post_log.index(
+                "[NA] RAM scratch test passed", memory_start_position
+            )
+            post_complete_position = post_log.rindex("[NA] POST complete:")
+            windows_position = post_log.index(
+                "[NA] Automatic POST complete; attempting Windows Boot Manager",
+                post_complete_position,
+            )
+            if not (
+                screen_position < dashboard_position < memory_start_position
+                < memory_complete_position < post_complete_position < windows_position
+            ):
+                raise RuntimeError("Initial Screen, live POST, and Windows handoff order was incorrect")
+            startup_log = post_log[post_log.rindex("[NA] Automatic NA startup sequence started") :]
+            event_times = [
+                int(value)
+                for value in re.findall(
+                    r"\[NA\] POST event clock: .* \+(\d+) us", startup_log
+                )
+            ]
+            if len(event_times) < 2 or event_times != sorted(event_times):
+                raise RuntimeError("POST event log timestamps were missing or not monotonic")
+            if "[NA] POST memory map MiB:" not in post_log:
+                raise RuntimeError("POST memory map type totals were not logged")
             if diagnostic_log.stat().st_size > 4096:
                 raise RuntimeError("Boot diagnostic log exceeded its 4 KiB limit")
             if not wait_for_any_text(
@@ -194,20 +228,11 @@ def run_test(args):
             ):
                 raise RuntimeError("Missing Windows option was not reported")
 
-            client.key("x")
+            client.key("esc")
             if not wait_for_text(
-                debug_log, "[NA] UEFI boot menu action returned", 5
+                debug_log, "[NA] Recovery requested return to firmware boot manager", 5
             ):
-                raise RuntimeError("Boot menu did not recover from missing Windows entry")
-            client.key("d")
-            if not wait_for_text(debug_log, "[NA] POST complete:", 30, 2):
-                raise RuntimeError("Menu diagnostics did not execute all POST stages")
-            client.key("esc")
-            if not wait_for_text(debug_log, "[NA] POST handoff to BDS", 5, 2):
-                raise RuntimeError("Diagnostics did not return to the boot flow")
-            client.key("esc")
-            if not wait_for_text(debug_log, "[NA] UEFI boot menu returned to BDS", 5):
-                raise RuntimeError("Boot menu did not return to the firmware boot manager")
+                raise RuntimeError("Recovery did not return to the firmware boot manager")
 
         except Exception:
             print("QEMU debug output tail:\n{}".format(read_text(debug_log)[-4000:]), file=sys.stderr)
@@ -229,122 +254,6 @@ def run_test(args):
                     print(stderr[-2000:], file=sys.stderr)
 
 
-def run_idle_fallback_test(args):
-    code = pathlib.Path(args.code).resolve()
-    vars_source = pathlib.Path(args.vars).resolve()
-    app = pathlib.Path(args.app).resolve()
-    qemu = pathlib.Path(args.qemu).resolve()
-    for required in (code, vars_source, app, qemu):
-        if not required.is_file():
-            raise RuntimeError("Required input does not exist: {}".format(required))
-
-    with tempfile.TemporaryDirectory(prefix="na-boot-timeout-qemu-") as temporary:
-        work = pathlib.Path(temporary)
-        media = work / "media"
-        app_path = media / "EFI" / "BOOT" / "BOOTX64.EFI"
-        app_path.parent.mkdir(parents=True)
-        shutil.copy2(str(app), str(app_path))
-        diagnostic_directory = media / "EFI" / "NorthAssembly"
-        diagnostic_directory.mkdir(parents=True)
-        diagnostic_log = diagnostic_directory / "boot-diagnostic.log"
-        vars_copy = work / "vars.fd"
-        shutil.copy2(str(vars_source), str(vars_copy))
-        serial_log = work / "serial.log"
-        debug_log = work / "debug.log"
-
-        with socket.socket() as port_socket:
-            port_socket.bind(("127.0.0.1", 0))
-            port = port_socket.getsockname()[1]
-
-        command = [
-            str(qemu),
-            "-drive",
-            "if=pflash,format=raw,readonly=on,file={}".format(code),
-            "-drive",
-            "if=pflash,format=raw,file={}".format(vars_copy),
-            "-drive",
-            "format=raw,file=fat:rw:{},if=virtio".format(media),
-            "-machine",
-            "q35",
-            "-m",
-            "512",
-            "-cpu",
-            "qemu64",
-            "-vga",
-            "std",
-            "-display",
-            "none",
-            "-serial",
-            "file:{}".format(serial_log),
-            "-debugcon",
-            "file:{}".format(debug_log),
-            "-global",
-            "isa-debugcon.iobase=0x402",
-            "-qmp",
-            "tcp:127.0.0.1:{},server=on,wait=off".format(port),
-            "-monitor",
-            "none",
-            "-no-reboot",
-        ]
-        process = subprocess.Popen(
-            command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
-        )
-        client = None
-        try:
-            deadline = time.monotonic() + 25
-            while time.monotonic() < deadline and process.poll() is None:
-                try:
-                    connection = socket.create_connection(
-                        ("127.0.0.1", port), timeout=1
-                    )
-                    client = QmpClient(connection)
-                    break
-                except OSError:
-                    time.sleep(0.2)
-            if client is None:
-                raise RuntimeError("QEMU QMP did not become available for timeout test")
-
-            if not wait_for_text(debug_log, "[NA] POST complete:", 30):
-                raise RuntimeError("Timeout-test OVMF POST did not complete")
-            client.key("esc")
-            if not wait_for_text(serial_log, "Please select boot device", 10):
-                raise RuntimeError("Timeout-test boot picker did not appear")
-            client.key("down")
-            client.key("ret")
-            if not wait_for_text(debug_log, "[NA] UEFI boot menu started", 10):
-                raise RuntimeError("Timeout-test UEFI menu did not start")
-            if not wait_for_text(
-                debug_log,
-                "[NA] Boot menu inactivity timeout; returning to firmware boot manager",
-                30,
-            ):
-                raise RuntimeError("Idle menu did not return to the firmware boot manager")
-            if not wait_for_text(
-                diagnostic_log,
-                "NA_DIAG: INPUT_TIMEOUT_RETURN_BDS",
-                5,
-            ):
-                raise RuntimeError("Timeout-return marker was not persisted to the diagnostic log")
-            if diagnostic_log.stat().st_size > 4096:
-                raise RuntimeError("Timeout boot diagnostic log exceeded its 4 KiB limit")
-            if not wait_for_text(serial_log, "Please select boot device", 10, 2):
-                raise RuntimeError("Firmware boot picker did not resume after menu timeout")
-        except Exception:
-            print("Timeout-test debug output tail:\n{}".format(read_text(debug_log)[-3000:]), file=sys.stderr)
-            print("Timeout-test serial output tail:\n{}".format(read_text(serial_log)[-2000:]), file=sys.stderr)
-            raise
-        finally:
-            if client is not None:
-                client.close()
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", required=True)
@@ -355,12 +264,11 @@ def main():
 
     try:
         run_test(args)
-        run_idle_fallback_test(args)
     except Exception as error:
-        print("UEFI boot menu QEMU test failed: {}".format(error), file=sys.stderr)
+        print("Automatic NA startup QEMU test failed: {}".format(error), file=sys.stderr)
         return 1
 
-    print("UEFI boot menu QEMU test passed: menu, missing Windows entry, diagnostics, and BDS return")
+    print("Automatic NA startup QEMU test passed: Initial Screen, live POST, RAM test, Windows handoff, and recovery")
     return 0
 
 

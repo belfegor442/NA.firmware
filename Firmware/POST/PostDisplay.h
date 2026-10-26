@@ -92,6 +92,11 @@ PostDisplayModeSelection (
   );
 
 VOID
+PostDisplayInitialScreen (
+  VOID
+  );
+
+VOID
 PostDisplayDiagnosticHeader (
   IN CONST WS_POST_MANAGER_CONTEXT *Context
   );
@@ -155,6 +160,15 @@ PostDisplayPciInventoryEnd (
 VOID
 PostDisplayRecordEvent (
   IN CONST WS_POST_EVENT *Event
+  );
+
+EFI_STATUS
+EFIAPI
+PostDisplayReadNvmeTemperature (
+  OUT INT16 *MinimumTemperatureC,
+  OUT INT16 *MaximumTemperatureC,
+  OUT UINTN *ControllersRead,
+  OUT UINTN *ControllersFailed
   );
 
 EFI_STATUS

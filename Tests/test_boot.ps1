@@ -382,7 +382,7 @@ Test-Check "QMP keyboard navigation preserves POST until Escape" {
     }
 }
 
-Test-Check "Standalone boot menu survives missing Windows option and runs diagnostics in QEMU" {
+Test-Check "Standalone automatic startup runs live POST and recovers from missing Windows option" {
     $buildDir = Get-WsBuildDir -WsRoot $WsRoot -BuildTarget DEBUG -ToolChain $ToolChain
     $menuApp = Join-Path $buildDir "X64\Firmware\Core\WSFirmwareBootMenuApp\OUTPUT\WSFirmwareBootMenuApp.efi"
     $python = Get-Command python -ErrorAction Stop

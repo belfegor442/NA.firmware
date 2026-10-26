@@ -4,12 +4,13 @@
 
 The original success criterion is **not met**: this project does not replace
 the MSI POST screen or run during the board's early hardware initialization.
-The technically supported approximation is a standalone UEFI boot-menu
-application that can be started from a FAT/FAT32 USB device after the MSI
-firmware has reached its boot-manager stage. It can run the existing real
-checks against interfaces exposed by that firmware. QEMU tests cover the menu,
-diagnostics, missing-Windows-entry recovery, and return to BDS. Successful
-Windows handoff and firmware-setup entry remain untested.
+The technically supported approximation is a standalone UEFI application that
+can start from a FAT/FAT32 USB device or the internal ESP after the MSI firmware
+has reached its boot-manager stage. It shows an animated Initial Screen, runs
+the diagnostic POST with live progress, reads NVMe composite temperature if
+the firmware exposes the standard pass-through protocol, then attempts Windows. QEMU tests cover
+the automatic flow and missing-Windows-entry recovery. Successful Windows
+handoff and physical MSI behavior remain untested.
 
 No MSI firmware image is built, patched, flashed, or changed by this work. The
 QEMU DXE scheduler is not included in an MSI image or used by the USB install
@@ -115,8 +116,9 @@ own initialization.
 
 They do not verify the complete physical RAM, AMD AGESA training, CPU
 microcode/platform initialization, GPU firmware bring-up, or MSI-specific
-fan/temperature sensors. Standard UEFI protocols do not guarantee NVIDIA
-temperature, utilization, or clock telemetry. A detected PCI device is not
+fan/temperature sensors. Standard UEFI protocols do not guarantee CPU/GPU
+temperature, utilization, or clock telemetry; NVMe composite temperature is
+available only when firmware exposes the NVMe pass-through protocol. A detected PCI device is not
 proof that the corresponding device has been fully diagnosed.
 
 ## Windows USB test (no boot-variable changes)
@@ -127,17 +129,33 @@ partition or format media, install a persistent boot entry, change
 separate FAT/FAT32 USB device. The script refuses to overwrite an existing
 `\EFI\BOOT\BOOTX64.EFI`.
 
-From PowerShell at the repository root:
+Build in a regular, non-elevated PowerShell window at the repository root.
+Windows may block local scripts under its current execution policy, so run the
+build in a child process with a one-process bypass:
 
 ```powershell
-.\Scripts\build.ps1 RELEASE
-.\Scripts\install-uefi-usb.ps1 -UsbRoot E:\ -Target RELEASE
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Scripts\build.ps1" RELEASE
 ```
+
+After the build succeeds, open a separate **PowerShell as Administrator**
+window. Set its location to the repository root (an elevated window may start
+in `C:\Windows\System32`), then run the installer:
+
+```powershell
+Set-Location "C:\path\to\NA.firmware"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Scripts\install-uefi-usb.ps1" -UsbRoot "E:\" -Target RELEASE
+```
+
+Replace `C:\path\to\NA.firmware` with the checkout path and `E:\` with the
+USB's drive letter. Each bypass applies only to its child process; neither
+command changes the machine or user execution policy. The installer checks the
+selected volume and refuses to format it or overwrite an existing fallback
+EFI application.
 
 Then:
 
 1. Leave the existing Windows boot configuration and firmware boot order
-   unchanged.
+   unchanged for this USB-only test.
 2. Insert the USB and use the board's one-time boot-device menu to select its
    UEFI entry. The MSI manual describes the board setup/boot-menu keys; confirm
    the current manual for this board and do not save a new permanent order.
@@ -150,14 +168,19 @@ Then:
    an EFI application signed by a key trusted by the PC before attempting this
    test. If the script cannot determine Secure Boot state, it fails closed
    before writing USB files; rerun PowerShell elevated and verify the state.
-4. Select diagnostics to run POST and return to the NA menu. Select
-   **Continue to Windows** to attempt a handoff through the existing Windows
-   Boot Manager load option. This path is not runtime-tested; if it fails,
-   return to the original firmware boot menu and choose Windows Boot Manager.
-   Escape returns to firmware BDS, whose fallback behavior on MSI is also
-   unverified. NA has not installed a persistent boot option; do not assume
-   MSI's transient one-time-override bookkeeping without testing the board.
-5. To undo the USB change, remove only the `BOOTX64.EFI` file created on that
+4. NA immediately shows the Initial Screen, then runs diagnostic POST,
+   including an allocated-RAM test (64 MiB, eight patterns), before it attempts
+   Windows. There is no normal NA boot menu. The RAM test uses temporary
+   boot-services memory and releases it afterwards; it is not a full-system
+   memory certification. POST does not write storage sectors. A required POST
+   failure pauses for operator input.
+5. Windows handoff through the existing Boot Manager entry is automatic and
+   has not been runtime-tested. If it fails, use the recovery prompt to retry
+   Windows or return to firmware, then choose Windows Boot Manager manually.
+   NA has not installed a persistent boot option for this USB test; do not
+   assume MSI's transient one-time-override bookkeeping without testing the
+   board.
+6. To undo the USB change, remove only the `BOOTX64.EFI` file created on that
    dedicated USB. If the script reports that it already existed, it did not
    overwrite it. The script verifies a temporary copy's SHA-256 before moving it
    to the fallback name; an interrupted copy may leave only
@@ -170,11 +193,31 @@ guidance if Windows requests it. Firmware, Secure Boot, TPM, or boot-path
 changes can affect measured boot; this procedure does not suspend BitLocker or
 alter its protectors.
 
-For convenience on every boot, users sometimes move a USB device to the front
-of `BootOrder`; that is a persistent configuration change and is deliberately
-not performed here. It can change the Windows boot path and trigger BitLocker
-recovery. Do not do that without explicit authorization, a recorded original
-order, and a tested recovery route.
+### Automatic POST before Windows on every boot
+
+The USB procedure above only runs when the firmware is told to boot that USB;
+it does not make NA the permanent default. For automatic startup on every boot,
+the existing internal installer can place the NA boot option first. This
+changes persistent `BootOrder`, so inspect its preview first and keep the
+Windows Boot Manager option intact:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Scripts\install-uefi-internal.ps1" -Action Install -Target RELEASE -MakeDefault -WhatIf
+```
+
+If the preview names the expected system ESP and NA image, run the same command
+without `-WhatIf` from an elevated PowerShell session and confirm its prompt.
+The unsigned image is refused when Secure Boot is enabled. NA then runs the
+diagnostic POST on each boot and attempts a Windows Boot Manager handoff; if
+that handoff is unavailable or returns, NA displays a keyboard recovery prompt.
+Physical behavior on MSI firmware is still unverified. To restore
+the prior boot behavior, use the installer's `Uninstall` action or select
+Windows Boot Manager from the firmware's one-time boot menu.
+
+Moving an entry to the front of `BootOrder` is a persistent configuration
+change and is never performed by the USB installer. The internal installer
+supports this only through the explicit `-MakeDefault` option above; it can
+change the Windows boot path and trigger BitLocker recovery.
 
 ## Internal ESP installation status
 
@@ -201,7 +244,10 @@ acceptance gates below are met:
    before appending its entry after existing `BootOrder` entries, leaving
    Windows first. Passing `-MakeDefault` explicitly requests that NA be placed
    first; the installer asks for confirmation before the NVRAM write and
-   preserves every existing entry's relative order. Uninstall filters only the
+   preserves every non-NA entry's relative order. Existing duplicate NA
+   references on the same ESP and application path are removed from
+   `BootOrder` when installing or running `-Action MakeDefault`; their
+   `Boot####` variables are left untouched. Uninstall filters only the
    recorded NA option and preserves other entries, rather than restoring an
    old order over later user changes.
 3. The current EFI image is unsigned and is not shown to be trusted by the
@@ -226,6 +272,8 @@ Get-AuthenticodeSignature .\Build\WSFirmwareQemu\DEBUG_VS2022\X64\Firmware\Core\
 .\Scripts\install-uefi-internal.ps1 -Action Install -MakeDefault
 # For an already-installed NA entry, update only its EFI application:
 .\Scripts\install-uefi-internal.ps1 -Action Update
+# For a verified installation, make NA the only first-position NA entry:
+.\Scripts\install-uefi-internal.ps1 -Action MakeDefault
 ```
 
 The plan/install commands must report Secure Boot as `Disabled`; otherwise the
@@ -247,19 +295,15 @@ consumption, and resumption of the EDK II boot manager after the application
 returns. They do **not** prove
 behavior on MSI hardware, prove MSI splash replacement, test Secure Boot with
 the board's keys, demonstrate a successful Windows handoff, or runtime-test
-the firmware-setup request. The menu QEMU test verifies boot-menu startup,
-diagnostics, recovery when the Windows entry is absent, and return to BDS; it
-does not emulate a real Windows Boot Manager. The menu returns to BDS after 10
-seconds without input rather than automatically chainloading Windows; the
-explicit Windows action remains available. The QEMU test verifies timeout
-return to the virtual boot picker but does not establish display behavior on
-MSI or diagnose the physical black screen. The menu uses UEFI Simple
-Text Output and returns to the firmware boot manager if a console operation
-fails; the QEMU test validates the text-console call path, but MSI console
-output still requires physical verification. The diagnostic application keeps
-its separate GOP dashboard renderer. The boot menu does not clear the
-framebuffer before writing text, so a text-console rendering failure does not
-deliberately turn the display black.
+the firmware-setup request. The standalone QEMU test verifies the Initial Screen, live diagnostic POST,
+extended RAM test, Windows handoff attempt, and recovery when the Windows entry
+is absent. It does not emulate a real Windows Boot Manager. The diagnostic UI preserves the active
+GOP mode and scales text and icons according to the reported pixel resolution;
+display behavior on MSI still requires physical verification and does not
+diagnose the previously reported physical black screen. The standalone startup
+application uses GOP rendering for the Initial Screen and diagnostic dashboard;
+the QEMU test validates this path, but MSI output still requires physical
+verification.
 With the operator's authorization, the standalone app also overwrites a
 diagnostic log beside its own EFI image, capped at 4 KiB. For the internal
 installation, read it from elevated PowerShell after one boot attempt with
@@ -267,10 +311,10 @@ installation, read it from elevated PowerShell after one boot attempt with
 mounts the system ESP, reads only `EFI\NorthAssembly\boot-diagnostic.log`, and
 removes its temporary mount point; it does not write firmware variables.
 
-The timeout behavior is intentionally separated from Windows chainloading so a
-black screen is not followed by an invisible automatic Windows attempt. The
-exact behavior after returning from a manually selected entry remains
-platform-dependent and must be confirmed on the board.
+The standalone app now intentionally attempts Windows automatically after
+diagnostics; a recovery prompt remains available if the handoff fails. The
+exact behavior after returning to firmware remains platform-dependent and must
+be confirmed on the board.
 
 Internal ESP installation still requires a tested Windows handoff and an EFI
 image accepted by the target Secure Boot policy. To meet the original MSI

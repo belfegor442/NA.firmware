@@ -17,9 +17,11 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/BlockIo.h>
+#include <Protocol/NvmExpressPassthru.h>
 #include <Protocol/SimpleNetwork.h>
 #include <Protocol/UsbIo.h>
 #include <Protocol/Tcg2Protocol.h>
+#include <IndustryStandard/Nvme.h>
 #include <Guid/GlobalVariable.h>
 
 #include "WsPostManager.h"
@@ -123,10 +125,16 @@ STATIC UINTN                 mDashboardEventCount;
 STATIC UINT64                mDashboardEventTotal;
 STATIC UINT64                mDashboardStartUs;
 STATIC UINTN         mActivityFrame;
+STATIC EFI_STATUS    mNvmeTemperatureStatus = EFI_NOT_READY;
+STATIC INT16         mNvmeMinimumTemperatureC;
+STATIC INT16         mNvmeMaximumTemperatureC;
+STATIC UINTN         mNvmeControllersRead;
+STATIC UINTN         mNvmeControllersFailed;
 
 STATIC BOOLEAN  mPerfExtended;
 STATIC UINT64   mPerfLastTicks;
 STATIC UINT64   mPerfExtension;
+STATIC UINT64   mPerfCounterRange;
 
 STATIC
 VOID
@@ -959,6 +967,12 @@ typedef struct {
   EFI_PHYSICAL_ADDRESS Starts[96];
   UINT64     Attributes[96];
   UINT64     ConventionalPages;
+  UINT64     LoaderPages;
+  UINT64     BootServicesPages;
+  UINT64     RuntimeServicesPages;
+  UINT64     AcpiPages;
+  UINT64     MmioPages;
+  UINT64     ReservedPages;
 } WS_UI_MEMORY_SNAPSHOT;
 STATIC WS_UI_MEMORY_SNAPSHOT mDashboardMemorySnapshot;
 
@@ -1075,6 +1089,40 @@ PostDisplayGetMemorySnapshot (
           break;
         }
         Snapshot->ConventionalPages += Descriptor->NumberOfPages;
+      } else {
+        UINT64 *TypePages;
+
+        switch (Descriptor->Type) {
+          case EfiLoaderCode:
+          case EfiLoaderData:
+            TypePages = &Snapshot->LoaderPages;
+            break;
+          case EfiBootServicesCode:
+          case EfiBootServicesData:
+            TypePages = &Snapshot->BootServicesPages;
+            break;
+          case EfiRuntimeServicesCode:
+          case EfiRuntimeServicesData:
+            TypePages = &Snapshot->RuntimeServicesPages;
+            break;
+          case EfiACPIReclaimMemory:
+          case EfiACPIMemoryNVS:
+            TypePages = &Snapshot->AcpiPages;
+            break;
+          case EfiMemoryMappedIO:
+          case EfiMemoryMappedIOPortSpace:
+            TypePages = &Snapshot->MmioPages;
+            break;
+          default:
+            TypePages = &Snapshot->ReservedPages;
+            break;
+        }
+
+        if (Descriptor->NumberOfPages > MAX_UINT64 - *TypePages) {
+          Status = EFI_COMPROMISED_DATA;
+          break;
+        }
+        *TypePages += Descriptor->NumberOfPages;
       }
     }
   }
@@ -1294,6 +1342,7 @@ PostDisplayDrawDashboardHeader (
   IN CONST WS_POST_MANAGER_CONTEXT *Context OPTIONAL
   )
 {
+  STATIC CONST CHAR16 ActivityFrames[] = L"|/-\\";
   EFI_STATUS Status;
   UINTN      Index;
   UINTN      Completed;
@@ -1362,10 +1411,11 @@ PostDisplayDrawDashboardHeader (
     UnicodeSPrint (
       Line,
       sizeof (Line),
-      L"POST RUNNING  |  %u/%u stages complete  |  CHECK: %s",
+      L"POST RUNNING  |  %u/%u stages complete  |  CHECK: %s %c",
       Completed,
       PostStageCount,
-      PostGetStageName ((WS_POST_STAGE)mCurrentStage)
+      PostGetStageName ((WS_POST_STAGE)mCurrentStage),
+      ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)]
       );
   } else {
     UnicodeSPrint (
@@ -1557,7 +1607,7 @@ PostDisplayDrawDashboardMemory (
     21,
     3,
     58,
-    L"Tile: descriptor index, type, MiB (999 means 999 MiB or more)",
+    L"Tiles: first 66 descriptors; F3: first 96 details.",
     WS_COLOR_MUTED
     );
 
@@ -1576,31 +1626,22 @@ PostDisplayDrawDashboardMemory (
     Snapshot->ConventionalPages
     );
   PostDisplayWriteField (23, 3, 58, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (Line, sizeof (Line), L"Loader: %lu MiB", Snapshot->LoaderPages / 256);
+  PostDisplayWriteField (24, 3, 58, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (Line, sizeof (Line), L"Boot services: %lu MiB", Snapshot->BootServicesPages / 256);
+  PostDisplayWriteField (25, 3, 58, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (Line, sizeof (Line), L"Runtime services: %lu MiB", Snapshot->RuntimeServicesPages / 256);
+  PostDisplayWriteField (26, 3, 58, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (Line, sizeof (Line), L"ACPI: %lu MiB", Snapshot->AcpiPages / 256);
+  PostDisplayWriteField (27, 3, 58, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (Line, sizeof (Line), L"MMIO: %lu MiB", Snapshot->MmioPages / 256);
+  PostDisplayWriteField (28, 3, 58, Line, WS_COLOR_NORMAL);
+  UnicodeSPrint (Line, sizeof (Line), L"Reserved / other: %lu MiB", Snapshot->ReservedPages / 256);
+  PostDisplayWriteField (29, 3, 58, Line, WS_COLOR_NORMAL);
   if (mMemorySmbios[0] != L'\0') {
-    UnicodeSPrint (
-      Line,
-      sizeof (Line),
-      L"SMBIOS installed: %s",
-      mMemorySmbios
-      );
-    PostDisplayWriteField (27, 3, 58, Line, WS_COLOR_NORMAL);
+    UnicodeSPrint (Line, sizeof (Line), L"SMBIOS installed: %s", mMemorySmbios);
+    PostDisplayWriteField (30, 3, 58, Line, WS_COLOR_NORMAL);
   }
-  if (mMemoryAddressable[0] != L'\0') {
-    UnicodeSPrint (Line, sizeof (Line), L"POST addressable: %s MiB", mMemoryAddressable);
-    PostDisplayWriteField (25, 3, 58, Line, WS_COLOR_NORMAL);
-  }
-  if (mMemoryConventional[0] != L'\0') {
-    UnicodeSPrint (Line, sizeof (Line), L"POST conventional: %s MiB", mMemoryConventional);
-    PostDisplayWriteField (26, 3, 58, Line, WS_COLOR_NORMAL);
-  }
-  PostDisplayWriteField (
-    28,
-    3,
-    58,
-    L"Descriptor view only; not a DRAM",
-    WS_COLOR_MUTED
-    );
-  PostDisplayWriteField (29, 3, 58, L"utilization or pressure sample.", WS_COLOR_MUTED);
 
   if (Snapshot->ShownCount == 0) {
     PostDisplayWriteField (31, 3, 58, L"No memory descriptors were returned.", WS_COLOR_WARN);
@@ -2257,10 +2298,21 @@ PostDisplayRecordEvent (
   )
 {
   WS_UI_DASHBOARD_EVENT *Entry;
+  UINT64                 ElapsedUs;
 
   if (Event == NULL || Event->Type >= PostEventCount) {
     return;
   }
+
+  ElapsedUs = (Event->TimestampUs >= mDashboardStartUs)
+                ? Event->TimestampUs - mDashboardStartUs
+                : 0;
+  DEBUG ((
+    DEBUG_INFO,
+    "[NA] POST event clock: %s +%Lu us\n",
+    PostEventTypeName (Event->Type),
+    ElapsedUs
+    ));
 
   Entry = &mDashboardEvents[mDashboardEventHead];
   Entry->TimestampUs = Event->TimestampUs;
@@ -2279,6 +2331,169 @@ PostDisplayRecordEvent (
   if (mDashboardMode && mPostLive) {
     PostDisplayDrawDashboardLogs ();
   }
+}
+
+EFI_STATUS
+EFIAPI
+PostDisplayReadNvmeTemperature (
+  OUT INT16 *MinimumTemperatureC,
+  OUT INT16 *MaximumTemperatureC,
+  OUT UINTN *ControllersRead,
+  OUT UINTN *ControllersFailed
+  )
+{
+  EFI_STATUS                                  Status;
+  EFI_STATUS                                  ProbeStatus;
+  EFI_HANDLE                                  *Handles;
+  UINTN                                       HandleCount;
+  UINTN                                       Index;
+  EFI_NVM_EXPRESS_PASS_THRU_PROTOCOL          *PassThru;
+  EFI_NVM_EXPRESS_PASS_THRU_COMMAND_PACKET    Packet;
+  EFI_NVM_EXPRESS_COMMAND                     Command;
+  EFI_NVM_EXPRESS_COMPLETION                  Completion;
+  NVME_ADMIN_GET_LOG_PAGE                     GetLogPage;
+  NVME_SMART_HEALTH_INFO_LOG                  *SmartLog;
+  VOID                                        *Allocation;
+  VOID                                        *AlignedBuffer;
+  UINTN                                       Alignment;
+  UINTN                                       AllocationSize;
+  UINTN                                       AlignedAddress;
+  UINT16                                      TemperatureKelvin;
+  INT16                                       TemperatureC;
+  BOOLEAN                                     HasTemperature;
+
+  if (MinimumTemperatureC == NULL || MaximumTemperatureC == NULL ||
+      ControllersRead == NULL || ControllersFailed == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  *MinimumTemperatureC = 0;
+  *MaximumTemperatureC = 0;
+  *ControllersRead = 0;
+  *ControllersFailed = 0;
+  Handles = NULL;
+  HandleCount = 0;
+  HasTemperature = FALSE;
+
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  &gEfiNvmExpressPassThruProtocolGuid,
+                  NULL,
+                  &HandleCount,
+                  &Handles
+                  );
+  if (EFI_ERROR (Status) || HandleCount == 0 || Handles == NULL) {
+    mNvmeTemperatureStatus = (Status == EFI_NOT_FOUND || HandleCount == 0)
+                               ? EFI_NOT_FOUND : Status;
+    mNvmeControllersRead = 0;
+    mNvmeControllersFailed = 0;
+    if (Handles != NULL) {
+      gBS->FreePool (Handles);
+    }
+    return mNvmeTemperatureStatus;
+  }
+
+  ProbeStatus = EFI_SUCCESS;
+  for (Index = 0; Index < HandleCount; Index++) {
+    PassThru = NULL;
+    Status = gBS->HandleProtocol (
+                    Handles[Index],
+                    &gEfiNvmExpressPassThruProtocolGuid,
+                    (VOID **)&PassThru
+                    );
+    if (EFI_ERROR (Status) || PassThru == NULL || PassThru->Mode == NULL ||
+        PassThru->PassThru == NULL) {
+      (*ControllersFailed)++;
+      ProbeStatus = EFI_DEVICE_ERROR;
+      continue;
+    }
+
+    Alignment = PassThru->Mode->IoAlign;
+    if (Alignment == 0) {
+      Alignment = 1;
+    }
+    if (((Alignment & (Alignment - 1)) != 0) ||
+        (Alignment - 1) > MAX_UINTN - sizeof (*SmartLog)) {
+      (*ControllersFailed)++;
+      ProbeStatus = EFI_UNSUPPORTED;
+      continue;
+    }
+
+    AllocationSize = sizeof (*SmartLog) + Alignment - 1;
+    Allocation = NULL;
+    Status = gBS->AllocatePool (
+                    EfiBootServicesData,
+                    AllocationSize,
+                    &Allocation
+                    );
+    if (EFI_ERROR (Status)) {
+      (*ControllersFailed)++;
+      ProbeStatus = Status;
+      continue;
+    }
+
+    AlignedAddress = ((UINTN)Allocation + Alignment - 1) & ~(Alignment - 1);
+    AlignedBuffer = (VOID *)AlignedAddress;
+    SmartLog = (NVME_SMART_HEALTH_INFO_LOG *)AlignedBuffer;
+    ZeroMem (SmartLog, sizeof (*SmartLog));
+    ZeroMem (&Packet, sizeof (Packet));
+    ZeroMem (&Command, sizeof (Command));
+    ZeroMem (&Completion, sizeof (Completion));
+    ZeroMem (&GetLogPage, sizeof (GetLogPage));
+
+    GetLogPage.Lid = LID_SMART_INFO;
+    GetLogPage.Numd = (sizeof (*SmartLog) / sizeof (UINT32)) - 1;
+    Command.Cdw0.Opcode = NVME_ADMIN_GET_LOG_PAGE_CMD;
+    Command.Nsid = 0;
+    Command.Flags = CDW10_VALID;
+    CopyMem (&Command.Cdw10, &GetLogPage, sizeof (GetLogPage));
+    Packet.TransferBuffer = SmartLog;
+    Packet.TransferLength = sizeof (*SmartLog);
+    Packet.CommandTimeout = EFI_TIMER_PERIOD_SECONDS (5);
+    Packet.QueueType = NVME_ADMIN_QUEUE;
+    Packet.NvmeCmd = &Command;
+    Packet.NvmeCompletion = &Completion;
+
+    Status = PassThru->PassThru (PassThru, 0, &Packet, NULL);
+    if (!EFI_ERROR (Status)) {
+      TemperatureKelvin = SmartLog->TemperatureSensor[0];
+    }
+    gBS->FreePool (Allocation);
+    if (EFI_ERROR (Status)) {
+      (*ControllersFailed)++;
+      ProbeStatus = Status;
+      continue;
+    }
+
+    if ((TemperatureKelvin == 0) || (TemperatureKelvin == MAX_UINT16)) {
+      (*ControllersFailed)++;
+      ProbeStatus = EFI_NOT_FOUND;
+      continue;
+    }
+
+    TemperatureC = (INT16)TemperatureKelvin - 273;
+    if (!HasTemperature) {
+      *MinimumTemperatureC = TemperatureC;
+      *MaximumTemperatureC = TemperatureC;
+      HasTemperature = TRUE;
+    } else {
+      if (TemperatureC < *MinimumTemperatureC) {
+        *MinimumTemperatureC = TemperatureC;
+      }
+      if (TemperatureC > *MaximumTemperatureC) {
+        *MaximumTemperatureC = TemperatureC;
+      }
+    }
+    (*ControllersRead)++;
+  }
+
+  gBS->FreePool (Handles);
+  mNvmeTemperatureStatus = HasTemperature ? EFI_SUCCESS : ProbeStatus;
+  mNvmeMinimumTemperatureC = *MinimumTemperatureC;
+  mNvmeMaximumTemperatureC = *MaximumTemperatureC;
+  mNvmeControllersRead = *ControllersRead;
+  mNvmeControllersFailed = *ControllersFailed;
+  return mNvmeTemperatureStatus;
 }
 
 STATIC
@@ -2392,7 +2607,7 @@ PostDisplayDrawDashboardInteractivePage (
         14,
         4,
         mScreenCols - 9,
-        L"Storage throughput / latency / SMART health: N/A (Block I/O exposes geometry and read-only state)",
+        L"Storage throughput / latency / SMART health: N/A (no standard UEFI telemetry protocol)",
         WS_COLOR_MUTED
         );
       PostDisplayWriteField (
@@ -2416,6 +2631,25 @@ PostDisplayDrawDashboardInteractivePage (
         L"Temperature and voltage control are not exposed or modified by this generic UEFI application.",
         WS_COLOR_WARN
         );
+      if (!EFI_ERROR (mNvmeTemperatureStatus)) {
+        UnicodeSPrint (
+          Line,
+          sizeof (Line),
+          L"NVMe composite temperature: %d-%d C (%u controllers; %u unavailable)",
+          mNvmeMinimumTemperatureC,
+          mNvmeMaximumTemperatureC,
+          mNvmeControllersRead,
+          mNvmeControllersFailed
+          );
+      } else {
+        UnicodeSPrint (
+          Line,
+          sizeof (Line),
+          L"NVMe composite temperature: N/A (%r)",
+          mNvmeTemperatureStatus
+          );
+      }
+      PostDisplayWriteField (22, 4, mScreenCols - 9, Line, WS_COLOR_NORMAL);
       break;
 
     case 2:
@@ -2745,6 +2979,17 @@ PostDisplayDrawDashboard (
     ));
   DEBUG ((
     DEBUG_INFO,
+    "[NA] POST memory map MiB: conventional=%Lu loader=%Lu boot-services=%Lu runtime=%Lu acpi=%Lu mmio=%Lu reserved=%Lu\n",
+    Snapshot.ConventionalPages / 256,
+    Snapshot.LoaderPages / 256,
+    Snapshot.BootServicesPages / 256,
+    Snapshot.RuntimeServicesPages / 256,
+    Snapshot.AcpiPages / 256,
+    Snapshot.MmioPages / 256,
+    Snapshot.ReservedPages / 256
+    ));
+  DEBUG ((
+    DEBUG_INFO,
     "[NA] POST dashboard events: retained=%u total=%Lu\n",
     mDashboardEventCount,
     mDashboardEventTotal
@@ -2825,17 +3070,28 @@ PostGetTimeUs (
   UINT64 Counter;
   UINT64 Start;
   UINT64 End;
+  UINT64 Range;
 
   Counter = GetPerformanceCounter ();
   (VOID)GetPerformanceCounterProperties (&Start, &End);
 
-  if (End > Start && End <= 0x00FFFFFF) {
-    if (mPerfExtended && Counter < mPerfLastTicks) {
-      mPerfExtension += End - Start + 1;
+  if ((End > Start) && (End != MAX_UINT64)) {
+    Range = End - Start + 1;
+    if (!mPerfExtended || (Range != mPerfCounterRange)) {
+      mPerfExtended = TRUE;
+      mPerfCounterRange = Range;
+      mPerfExtension = 0;
+    } else if (Counter < mPerfLastTicks) {
+      if (Range > MAX_UINT64 - mPerfExtension) {
+        mPerfExtension = 0;
+      } else {
+        mPerfExtension += Range;
+      }
     }
-    mPerfExtended = TRUE;
     mPerfLastTicks = Counter;
-    Counter += mPerfExtension;
+    if (mPerfExtension <= MAX_UINT64 - Counter) {
+      Counter += mPerfExtension;
+    }
   }
 
   return GetTimeInNanoSecond (Counter) / 1000;
@@ -2890,6 +3146,11 @@ PostDisplayBanner (
   mDashboardResultKnown = FALSE;
   mDashboardOverallResult = PostResultNotPerformed;
   mDashboardStartUs = PostGetTimeUs ();
+  mNvmeTemperatureStatus = EFI_NOT_READY;
+  mNvmeMinimumTemperatureC = 0;
+  mNvmeMaximumTemperatureC = 0;
+  mNvmeControllersRead = 0;
+  mNvmeControllersFailed = 0;
   ZeroMem (mPciDeviceLines, sizeof (mPciDeviceLines));
   mPciDeviceCount = 0;
   mPciReadErrors = 0;
@@ -2910,6 +3171,8 @@ PostDisplayStageHeader (
   IN UINT8        PostCode
   )
 {
+  UINTN Frame;
+
   (VOID)Name;
   (VOID)PostCode;
   mCurrentStage = StageNumber;
@@ -2926,6 +3189,18 @@ PostDisplayStageHeader (
       PostDisplayRefreshDashboard ();
     } else {
       PostDisplayDrawLiveStatus (mFrameTop + 12, FALSE);
+    }
+
+    for (Frame = 0; Frame < 3; Frame++) {
+      mActivityFrame++;
+      if (mDashboardMode) {
+        PostDisplayRefreshDashboard ();
+      } else {
+        PostDisplayDrawLiveStatus (mFrameTop + 12, FALSE);
+      }
+      if (gBS != NULL && gBS->Stall != NULL) {
+        gBS->Stall (100000);
+      }
     }
   }
 }
@@ -3573,6 +3848,13 @@ PostDisplayModeSelection (
   CHAR16 VersionLine[48];
   INT32  Row;
   INT32  LogoRow;
+  INT32  LogoColumn;
+  INT32  MetadataColumn;
+  INT32  TaglineRow;
+  UINTN  PixelWidth;
+  UINTN  PixelHeight;
+  UINTN  LogoColumns;
+  UINTN  ContentColumns;
   EFI_STATUS LogoStatus;
 
   (VOID)CurrentMode;
@@ -3586,23 +3868,42 @@ PostDisplayModeSelection (
   UiRenderDrawHLine (4, 2, mScreenCols - 2, L'|', L'-', L'|');
   UiRenderResetColor ();
 
-  Row = 7;
+  Row = (mScreenRows >= 36) ? (mScreenRows - 23) / 2 : 6;
+  if (Row < 5) {
+    Row = 5;
+  }
   LogoRow = Row;
+  PixelWidth = 0;
+  PixelHeight = 0;
+  LogoColumns = 44;
+  if (!EFI_ERROR (UiRendererGetGopResolution (&PixelWidth, &PixelHeight)) &&
+      PixelWidth > 0 && PixelHeight > 0) {
+    LogoColumns = ((UINTN)WS_UI_BANNER_WIDTH * (UINTN)mScreenCols +
+                   PixelWidth - 1) / PixelWidth;
+  }
+  ContentColumns = LogoColumns + 6 + 26;
+  LogoColumn = (mScreenCols > (INT32)ContentColumns)
+                 ? (mScreenCols - (INT32)ContentColumns) / 2 : 2;
+  MetadataColumn = LogoColumn + (INT32)LogoColumns + 6;
+
   PostDisplayGetBuildDate (BuildDate, sizeof (BuildDate));
-  PostDisplayWriteAt (Row + 0, 55, L"PLATFORM : PC", WS_COLOR_NORMAL);
-  PostDisplayWriteAt (Row + 1, 55, L"FIRMWARE : NA.FIRMWARE", WS_COLOR_NORMAL);
+  PostDisplayWriteAt (Row + 0, MetadataColumn, L"PLATFORM : PC", WS_COLOR_NORMAL);
+  PostDisplayWriteAt (Row + 1, MetadataColumn, L"FIRMWARE : NA.FIRMWARE", WS_COLOR_NORMAL);
   PostDisplayGetVersion (Version, sizeof (Version));
   UnicodeSPrint (VersionLine, sizeof (VersionLine), L"VERSION  : %s", Version);
-  PostDisplayWriteAt (Row + 2, 55, VersionLine, WS_COLOR_NORMAL);
-  PostDisplayWriteAt (Row + 3, 55, L"BUILD    : ", WS_COLOR_NORMAL);
-  PostDisplayWriteAt (Row + 3, 66, BuildDate, WS_COLOR_NORMAL);
+  PostDisplayWriteAt (Row + 2, MetadataColumn, VersionLine, WS_COLOR_NORMAL);
+  PostDisplayWriteAt (Row + 3, MetadataColumn, L"BUILD    : ", WS_COLOR_NORMAL);
+  PostDisplayWriteAt (Row + 3, MetadataColumn + 11, BuildDate, WS_COLOR_NORMAL);
 
-  PostDisplayWriteAt (
-    mScreenRows - 6,
-    5,
-    L"POST will report each completed hardware check.",
-    WS_COLOR_NORMAL
-    );
+  TaglineRow = LogoRow + 9;
+  if (TaglineRow < mScreenRows - 8) {
+    PostDisplayWriteAt (
+      TaglineRow,
+      (mScreenCols - UiRenderStrLen (L"Automatic hardware checks before Windows starts")) / 2,
+      L"Automatic hardware checks before Windows starts",
+      WS_COLOR_NORMAL
+      );
+  }
   PostDisplayWriteAt (
     mScreenRows - 3,
     mScreenCols - 17,
@@ -3615,22 +3916,86 @@ PostDisplayModeSelection (
                  WS_UI_BANNER_WIDTH,
                  WS_UI_BANNER_HEIGHT,
                  WS_UI_BANNER_STRIDE,
-                 5,
+                 (UINTN)LogoColumn,
                  (UINTN)LogoRow,
                  0x00FFFFFF,
                  0x00000000
                  );
   if (EFI_ERROR (LogoStatus)) {
-    PostDisplayWriteAt (LogoRow + 0, 5, L"  |\\", WS_COLOR_BRIGHT);
-    PostDisplayWriteAt (LogoRow + 1, 5, L"  ||\\", WS_COLOR_BRIGHT);
-    PostDisplayWriteAt (LogoRow + 2, 5, L"  || \\", WS_COLOR_BRIGHT);
-    PostDisplayWriteAt (LogoRow + 3, 5, L"  ||  >", WS_COLOR_BRIGHT);
-    PostDisplayWriteAt (LogoRow + 4, 5, L"  || /", WS_COLOR_BRIGHT);
-    PostDisplayWriteAt (LogoRow + 5, 5, L"  ||/", WS_COLOR_BRIGHT);
-    PostDisplayWriteAt (LogoRow + 6, 5, L"  |/", WS_COLOR_BRIGHT);
-    PostDisplayWriteAt (LogoRow + 2, 19, L"North Assembly", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 0, LogoColumn, L"  |\\", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 1, LogoColumn, L"  ||\\", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 2, LogoColumn, L"  || \\", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 3, LogoColumn, L"  ||  >", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 4, LogoColumn, L"  || /", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 5, LogoColumn, L"  ||/", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 6, LogoColumn, L"  |/", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (LogoRow + 2, LogoColumn + 14, L"North Assembly", WS_COLOR_BRIGHT);
   }
-  PostDisplayWriteAt (LogoRow + 4, 19, L"NA.Firmware", WS_COLOR_NORMAL);
+  PostDisplayWriteAt (LogoRow + 4, LogoColumn + 14, L"NA.Firmware", WS_COLOR_NORMAL);
+}
+
+VOID
+PostDisplayInitialScreen (
+  VOID
+  )
+{
+  STATIC CONST CHAR16 Frames[] = L"|/-\\";
+  UINTN                Frame;
+  INT32                HelpRow;
+  INT32                StatusRow;
+  INT32                ProgressColumn;
+  INT32                ProgressWidth;
+  CHAR16               Status[64];
+
+  PostDisplayModeSelection (PostModeDiagnostic);
+  HelpRow = mScreenRows - 3;
+  StatusRow = (mScreenRows >= 36) ? mScreenRows - 9 :
+              ((mScreenRows >= 25) ? mScreenRows - 8 : mScreenRows - 5);
+  ProgressWidth = mScreenCols - 12;
+  if (ProgressWidth > 60) {
+    ProgressWidth = 60;
+  }
+  if (ProgressWidth > 0) {
+    ProgressColumn = (mScreenCols - ProgressWidth) / 2;
+  } else {
+    ProgressColumn = 0;
+  }
+  PostDisplayFillRow (HelpRow, mScreenCols - 20, mScreenCols - 1, WS_COLOR_NORMAL);
+
+  for (Frame = 0; Frame < 12; Frame++) {
+    UnicodeSPrint (
+      Status,
+      sizeof (Status),
+      L"INITIALIZING %c  Preparing hardware diagnostics",
+      Frames[Frame % (ARRAY_SIZE (Frames) - 1)]
+      );
+    PostDisplayFillRow (StatusRow, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+    PostDisplayWriteAt (
+      StatusRow,
+      (mScreenCols - UiRenderStrLen (Status)) / 2,
+      Status,
+      WS_COLOR_ACCENT
+      );
+    if (ProgressWidth >= 8) {
+      PostDisplayFillRow (
+        StatusRow + 1,
+        ProgressColumn,
+        ProgressColumn + ProgressWidth - 1,
+        WS_COLOR_NORMAL
+        );
+      UiRenderDrawProgressBar (
+        StatusRow + 1,
+        ProgressColumn,
+        ProgressWidth,
+        (UINT8)(((Frame + 1) * 100) / 12)
+        );
+    }
+    if (gBS != NULL && gBS->Stall != NULL) {
+      gBS->Stall (100000);
+    }
+  }
+
+  DEBUG ((DEBUG_INFO, "[NA] Initial Screen displayed before live POST\n"));
 }
 
 VOID

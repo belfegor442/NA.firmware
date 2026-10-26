@@ -1,19 +1,21 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Installs, updates, verifies, or removes the NA UEFI boot menu on the Windows system ESP.
+    Installs, updates, verifies, or removes the NA UEFI startup application on the Windows system ESP.
 .DESCRIPTION
     Installation writes only EFI\NorthAssembly, one Boot#### variable, and
-    appends that option to BootOrder after Windows' existing options. The
-    ShouldProcess confirmation is mandatory for installation and removal.
+    adds that option to BootOrder. Without -MakeDefault it is appended after
+    existing options; with -MakeDefault it is placed first. The ShouldProcess
+    confirmation is mandatory for installation and removal.
     Secure Boot enabled or unreadable, untrusted signing, invalid ESP layout,
     or an unverified installed image blocks installation.
 .PARAMETER Action
-    Install, Update, Verify, ReadLog, Uninstall, Plan, or SelfTest. Update
-    replaces only the manifest-owned NA EFI image and does not modify firmware
-    variables. ReadLog temporarily mounts the ESP read-only in purpose and
-    displays NA's boot-diagnostic.log. Plan is read-only; -WhatIf also provides
-    a read-only install preview.
+    Install, MakeDefault, Update, Verify, ReadLog, Uninstall, Plan, or SelfTest.
+    MakeDefault moves the verified NA entry to the front of BootOrder and
+    removes duplicate NA references while preserving all other entries.
+    Update replaces only the manifest-owned NA EFI image and does not modify
+    firmware variables. ReadLog temporarily mounts the ESP and displays NA's
+    boot-diagnostic.log. Plan is read-only; -WhatIf previews installation.
 .PARAMETER ApplicationPath
     Optional x64 EFI application to install. Defaults to the DEBUG build output.
 .PARAMETER Target
@@ -25,7 +27,7 @@
 
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = "High")]
 param(
-    [ValidateSet("Install", "Update", "Verify", "ReadLog", "Uninstall", "Plan", "SelfTest")]
+    [ValidateSet("Install", "MakeDefault", "Update", "Verify", "ReadLog", "Uninstall", "Plan", "SelfTest")]
     [string]$Action = "Install",
 
     [string]$ApplicationPath,
@@ -253,12 +255,28 @@ function Get-InstalledBootOrder {
     param(
         [Parameter(Mandatory = $true)][uint16[]]$OriginalNumbers,
         [Parameter(Mandatory = $true)][uint16]$BootOptionNumber,
+        [uint16[]]$RemoveNumbers = @(),
         [switch]$MakeDefault
     )
+    $remainingNumbers = @($OriginalNumbers | Where-Object {
+        $_ -ne $BootOptionNumber -and $_ -notin $RemoveNumbers
+    })
     if ($MakeDefault) {
-        return ,([uint16[]](@($BootOptionNumber) + @($OriginalNumbers)))
+        return ,([uint16[]](@($BootOptionNumber) + $remainingNumbers))
     }
-    return ,([uint16[]](@($OriginalNumbers) + @($BootOptionNumber)))
+    return ,([uint16[]]($remainingNumbers + @($BootOptionNumber)))
+}
+
+function Test-BootOrderEquals {
+    param(
+        [Parameter(Mandatory = $true)][uint16[]]$Left,
+        [Parameter(Mandatory = $true)][uint16[]]$Right
+    )
+    if ($Left.Length -ne $Right.Length) { return $false }
+    for ($index = 0; $index -lt $Left.Length; $index++) {
+        if ($Left[$index] -ne $Right[$index]) { return $false }
+    }
+    return $true
 }
 
 function ConvertTo-EfiLoadOption {
@@ -317,6 +335,10 @@ function Test-EfiLoadOption {
         $offset += 2
     }
     if ($offset + 2 -gt $Data.Length) { return $false }
+    $description = [Text.Encoding]::Unicode.GetString($Data, 6, $offset - 6)
+    if (-not [string]::Equals($description, $script:EntryDescription, [StringComparison]::Ordinal)) {
+        return $false
+    }
     $offset += 2
     if ($offset + $filePathLength -gt $Data.Length -or $filePathLength -lt 50) { return $false }
 
@@ -345,8 +367,30 @@ function Test-EfiLoadOption {
         [string]::Equals($pathText, $ExpectedPath, [StringComparison]::OrdinalIgnoreCase))
 }
 
+function Get-NorthAssemblyBootOptionNumbers {
+    param(
+        [Parameter(Mandatory = $true)][uint16[]]$Numbers,
+        [Parameter(Mandatory = $true)][string]$PartitionGuid,
+        [uint16]$ExcludeNumber = [uint16]::MaxValue
+    )
+    $matches = New-Object 'System.Collections.Generic.List[UInt16]'
+    foreach ($number in $Numbers) {
+        if ($number -eq $ExcludeNumber) { continue }
+        $variable = Get-FirmwareVariable -Name ("Boot{0:X4}" -f [int]$number)
+        if ($null -ne $variable -and
+            (Test-EfiLoadOption -Data $variable.Data `
+                -ExpectedPath ("\EFI\NorthAssembly\WSFirmwareBootMenuApp.efi") `
+                -ExpectedPartitionGuid $PartitionGuid)) {
+            $matches.Add([uint16]$number)
+        }
+    }
+    return ,([uint16[]]$matches.ToArray())
+}
+
 function Get-FreeBootOptionNumber {
+    param([uint16[]]$ReservedNumbers = @())
     for ($number = 0; $number -le 0xFFFF; $number++) {
+        if ([uint16]$number -in $ReservedNumbers) { continue }
         $variableName = "Boot{0:X4}" -f $number
         if ($null -eq (Get-FirmwareVariable -Name $variableName)) {
             return [uint16]$number
@@ -486,6 +530,91 @@ function Invoke-Verify {
     Write-Host "Verified x64 EFI image SHA-256: $actualHash"
     Write-Host "Verified UEFI entry $bootVariableName targets $script:RelativeImage on ESP $($script:SystemEsp.Partition.Guid)."
     Write-Host "Existing Windows Boot Manager files were not accessed or modified."
+}
+
+function Invoke-MakeDefault {
+    if (-not (Test-Administrator)) {
+        throw "MakeDefault requires an elevated Administrator PowerShell session. No firmware changes made."
+    }
+
+    Enable-FirmwareWritePrivilege
+    $script:SystemEsp = Get-SystemEsp
+    $mount = Get-EspMount -SystemEsp $script:SystemEsp
+    try {
+        $directory = Join-Path $mount.Root $script:RelativeDirectory
+        $manifest = Read-InstallManifest -ManifestPath (Join-Path $directory $script:ManifestName)
+        if ($manifest.State -ne "Installed") {
+            throw "NA installation is not in the Installed state; refusing to change BootOrder."
+        }
+
+        $imagePath = Join-Path $mount.Root $script:RelativeImage
+        if (-not (Test-Path -LiteralPath $imagePath -PathType Leaf) -or
+            (Get-FileSha256 -Path $imagePath) -ne $manifest.Sha256) {
+            throw "NA EFI image is missing or does not match its manifest; refusing to change BootOrder."
+        }
+
+        $bootNumber = [uint16]$manifest.BootOptionNumber
+        $bootVariableName = "Boot{0:X4}" -f [int]$bootNumber
+        $bootVariable = Get-FirmwareVariable -Name $bootVariableName
+        if ($null -eq $bootVariable -or
+            -not (Test-EfiLoadOption -Data $bootVariable.Data `
+                -ExpectedPath ("\EFI\NorthAssembly\WSFirmwareBootMenuApp.efi") `
+                -ExpectedPartitionGuid ([string]$script:SystemEsp.Partition.Guid))) {
+            throw "UEFI entry $bootVariableName does not identify this NA image and ESP."
+        }
+
+        $originalOrder = Get-BootOrder
+        if ($bootNumber -notin $originalOrder.Numbers) {
+            throw "UEFI entry $bootVariableName is not in BootOrder; refusing to add an unverified firmware entry."
+        }
+        $duplicateNumbers = Get-NorthAssemblyBootOptionNumbers `
+            -Numbers $originalOrder.Numbers `
+            -PartitionGuid ([string]$script:SystemEsp.Partition.Guid) `
+            -ExcludeNumber $bootNumber
+        $newOrder = Get-InstalledBootOrder `
+            -OriginalNumbers $originalOrder.Numbers `
+            -BootOptionNumber $bootNumber `
+            -RemoveNumbers $duplicateNumbers `
+            -MakeDefault
+
+        $description = "place verified North Assembly first in BootOrder and remove only duplicate NA references; preserve all other entries"
+        if (-not $PSCmdlet.ShouldProcess("BootOrder", $description)) { return }
+
+        try {
+            Set-FirmwareVariable -Name "BootOrder" `
+                -Data (ConvertTo-BootOrderBytes -Numbers $newOrder) `
+                -Attributes $originalOrder.Attributes
+            $verifiedOrder = Get-BootOrder
+            if (-not (Test-BootOrderEquals -Left $verifiedOrder.Numbers -Right $newOrder)) {
+                throw "BootOrder read-back did not match the requested NA-first order."
+            }
+        } catch {
+            $updateError = $_
+            try {
+                $currentOrder = Get-BootOrder
+                if (Test-BootOrderEquals -Left $currentOrder.Numbers -Right $newOrder) {
+                    Set-FirmwareVariable -Name "BootOrder" `
+                        -Data (ConvertTo-BootOrderBytes -Numbers $originalOrder.Numbers) `
+                        -Attributes $originalOrder.Attributes
+                    $restoredOrder = Get-BootOrder
+                    if (-not (Test-BootOrderEquals -Left $restoredOrder.Numbers -Right $originalOrder.Numbers)) {
+                        throw "BootOrder rollback read-back did not match the original order."
+                    }
+                } elseif (-not (Test-BootOrderEquals -Left $currentOrder.Numbers -Right $originalOrder.Numbers)) {
+                    throw "BootOrder changed concurrently; refusing to overwrite the current order."
+                }
+            } catch {
+                throw "Could not safely set North Assembly first: $($updateError.Exception.Message) Rollback needs inspection: $($_.Exception.Message)"
+            }
+            throw "Could not set North Assembly first; the original BootOrder was preserved: $($updateError.Exception.Message)"
+        }
+
+        Write-Host "Verified NA EFI image and entry."
+        Write-Host "North Assembly is first in BootOrder; $($duplicateNumbers.Count) duplicate NA reference(s) were removed."
+        Write-Host "All non-NA BootOrder entries retain their relative order."
+    } finally {
+        Remove-EspMount -Mount $mount
+    }
 }
 
 function Invoke-ReadDiagnosticLog {
@@ -680,6 +809,10 @@ function Invoke-Install {
     Write-Host "Image SHA-256: $sourceHash"
     Write-Host "Secure Boot: $secureBoot"
 
+    if (Test-Path -LiteralPath $directory -PathType Container) {
+        throw "An NA install directory already exists at '$directory'. No changes made. Run -Action Verify to check the current installation, or -Action Update -Target $Target to replace its EFI image without changing BootOrder."
+    }
+
     if ($Action -eq "Plan" -or $WhatIfPreference) {
         if ($secureBoot -ne "Disabled") {
             Write-Warning "INSTALL BLOCKED: Secure Boot is '$secureBoot'; this EFI image is unsigned and is not certified as trusted by the target firmware."
@@ -709,8 +842,7 @@ function Invoke-Install {
     $script:SystemEsp = $systemEsp
     $mount = $null
     $bootVariableName = $null
-    $bootVariableWritten = $false
-    $bootOrderWritten = $false
+    $bootVariableWriteAttempted = $false
     $bootNumber = $null
     $originalOrder = Get-BootOrder
     if ($originalOrder.Numbers.Count -eq 0) {
@@ -719,6 +851,9 @@ function Invoke-Install {
     if ($originalOrder.Numbers | Where-Object { $_ -eq 0xFFFF }) {
         throw "UEFI BootOrder contains an invalid option identifier."
     }
+    $supersededBootNumbers = Get-NorthAssemblyBootOptionNumbers `
+        -Numbers $originalOrder.Numbers `
+        -PartitionGuid ([string]$systemEsp.Partition.Guid)
 
     try {
         $mount = Get-EspMount -SystemEsp $systemEsp
@@ -727,7 +862,7 @@ function Invoke-Install {
             throw "An NA install directory already exists. Verify or uninstall that installation before retrying; existing files will not be overwritten."
         }
 
-        $bootNumber = Get-FreeBootOptionNumber
+        $bootNumber = Get-FreeBootOptionNumber -ReservedNumbers $originalOrder.Numbers
         $bootVariableName = "Boot{0:X4}" -f [int]$bootNumber
         $targetFile = Join-Path $mount.Root $script:RelativeImage
         if (Test-Path -LiteralPath (Join-Path $mount.Root "EFI\Microsoft\Boot\bootmgfw.efi") -PathType Leaf) {
@@ -755,6 +890,7 @@ function Invoke-Install {
             BootOptionNumber = [int]$bootNumber
             OriginalBootOrder = @($originalOrder.Numbers | ForEach-Object { [int]$_ })
             OriginalBootOrderAttributes = [uint32]$originalOrder.Attributes
+            SupersededBootOptionNumbers = @($supersededBootNumbers | ForEach-Object { [int]$_ })
             RequestedAsDefault = [bool]$MakeDefault
             InstalledUtc = [DateTime]::UtcNow.ToString("o")
             State = "Prepared"
@@ -766,8 +902,8 @@ function Invoke-Install {
             (New-Object Text.UTF8Encoding($false)))
 
         $loadOption = ConvertTo-EfiLoadOption -Partition $systemEsp -Path ("\EFI\NorthAssembly\WSFirmwareBootMenuApp.efi")
+        $bootVariableWriteAttempted = $true
         Set-FirmwareVariable -Name $bootVariableName -Data $loadOption
-        $bootVariableWritten = $true
         $readBack = Get-FirmwareVariable -Name $bootVariableName
         if ($null -eq $readBack -or
             -not (Test-EfiLoadOption -Data $readBack.Data -ExpectedPath ("\EFI\NorthAssembly\WSFirmwareBootMenuApp.efi") -ExpectedPartitionGuid ([string]$systemEsp.Partition.Guid))) {
@@ -775,9 +911,10 @@ function Invoke-Install {
         }
 
         $newOrder = Get-InstalledBootOrder -OriginalNumbers $originalOrder.Numbers `
-            -BootOptionNumber ([uint16]$bootNumber) -MakeDefault:$MakeDefault
+            -BootOptionNumber ([uint16]$bootNumber) `
+            -RemoveNumbers $supersededBootNumbers `
+            -MakeDefault:$MakeDefault
         Set-FirmwareVariable -Name "BootOrder" -Data (ConvertTo-BootOrderBytes -Numbers $newOrder) -Attributes $originalOrder.Attributes
-        $bootOrderWritten = $true
         $verifiedOrder = Get-BootOrder
         $orderMatches = $verifiedOrder.Numbers.Count -eq $newOrder.Count
         for ($index = 0; $orderMatches -and $index -lt $newOrder.Count; $index++) {
@@ -807,28 +944,56 @@ function Invoke-Install {
         Write-Host "Windows Boot Manager hash unchanged: $windowsLoaderHashAfter"
     } catch {
         $failure = $_
-        if ($bootOrderWritten) {
-            $currentOrder = Get-BootOrder
-            $expectedOrder = Get-InstalledBootOrder -OriginalNumbers $originalOrder.Numbers `
-                -BootOptionNumber ([uint16]$bootNumber) -MakeDefault:$MakeDefault
-            $orderUnchangedExceptNa = $currentOrder.Numbers.Count -eq $expectedOrder.Count
-            for ($index = 0; $orderUnchangedExceptNa -and $index -lt $expectedOrder.Count; $index++) {
-                $orderUnchangedExceptNa = $currentOrder.Numbers[$index] -eq $expectedOrder[$index]
-            }
-            if ($orderUnchangedExceptNa) {
-                Set-FirmwareVariable -Name "BootOrder" -Data (ConvertTo-BootOrderBytes -Numbers $originalOrder.Numbers) -Attributes $originalOrder.Attributes
-            } else {
-                Write-Warning "Rollback preserved BootOrder because another change was detected. Remove only $bootVariableName manually after inspection."
+        $rollbackErrors = New-Object System.Collections.Generic.List[string]
+        $safeToRemoveBootOption = $true
+        if ($bootVariableWriteAttempted -and $null -ne $bootNumber) {
+            try {
+                $currentOrder = Get-BootOrder
+                if ($bootNumber -in $currentOrder.Numbers) {
+                    $expectedOrder = Get-InstalledBootOrder -OriginalNumbers $originalOrder.Numbers `
+                        -BootOptionNumber ([uint16]$bootNumber) `
+                        -RemoveNumbers $supersededBootNumbers `
+                        -MakeDefault:$MakeDefault
+                    if (Test-BootOrderEquals -Left $currentOrder.Numbers -Right $expectedOrder) {
+                        Set-FirmwareVariable -Name "BootOrder" `
+                            -Data (ConvertTo-BootOrderBytes -Numbers $originalOrder.Numbers) `
+                            -Attributes $originalOrder.Attributes
+                        $restoredOrder = Get-BootOrder
+                        if (-not (Test-BootOrderEquals -Left $restoredOrder.Numbers -Right $originalOrder.Numbers)) {
+                            throw "BootOrder read-back did not match the original order."
+                        }
+                    } else {
+                        $safeToRemoveBootOption = $false
+                        $rollbackErrors.Add("BootOrder changed during installation and still references $bootVariableName.")
+                    }
+                }
+            } catch {
+                $safeToRemoveBootOption = $false
+                $rollbackErrors.Add("BootOrder rollback failed: $($_.Exception.Message)")
             }
         }
-        if ($bootVariableWritten) {
-            $currentOption = Get-FirmwareVariable -Name $bootVariableName
-            if ($null -ne $currentOption -and
-                (Test-EfiLoadOption -Data $currentOption.Data -ExpectedPath ("\EFI\NorthAssembly\WSFirmwareBootMenuApp.efi") -ExpectedPartitionGuid ([string]$systemEsp.Partition.Guid))) {
-                Set-FirmwareVariable -Name $bootVariableName -Data $null
+
+        if ($bootVariableWriteAttempted -and $safeToRemoveBootOption) {
+            try {
+                $currentOption = Get-FirmwareVariable -Name $bootVariableName
+                if ($null -ne $currentOption) {
+                    if (-not (Test-EfiLoadOption -Data $currentOption.Data `
+                                -ExpectedPath ("\EFI\NorthAssembly\WSFirmwareBootMenuApp.efi") `
+                                -ExpectedPartitionGuid ([string]$systemEsp.Partition.Guid))) {
+                        throw "UEFI variable $bootVariableName no longer identifies this NA installation."
+                    }
+                    Set-FirmwareVariable -Name $bootVariableName -Data $null
+                    if ($null -ne (Get-FirmwareVariable -Name $bootVariableName)) {
+                        throw "UEFI variable $bootVariableName remains after rollback."
+                    }
+                }
+            } catch {
+                $safeToRemoveBootOption = $false
+                $rollbackErrors.Add("Boot#### rollback failed: $($_.Exception.Message)")
             }
         }
-        if ($mount) {
+
+        if ($mount -and $safeToRemoveBootOption) {
             $ownedDirectory = Join-Path $mount.Root $script:RelativeDirectory
             if (Test-Path -LiteralPath $ownedDirectory -PathType Container) {
                 foreach ($ownedFile in @(
@@ -845,6 +1010,12 @@ function Invoke-Install {
                     Write-Warning "Unexpected files remain in the NA directory after failed installation; preserving them for inspection."
                 }
             }
+        } elseif (-not $safeToRemoveBootOption) {
+            $rollbackErrors.Add("The NA EFI files and $bootVariableName were preserved to avoid leaving BootOrder pointing to a missing application.")
+            Write-Warning ($rollbackErrors -join " ")
+        }
+        if ($rollbackErrors.Count -gt 0) {
+            throw "Install failed: $($failure.Exception.Message) Rollback needs inspection: $($rollbackErrors -join '; ')"
         }
         throw $failure
     } finally {
@@ -970,6 +1141,11 @@ function Invoke-SelfTest {
     $originalOrder = [uint16[]]@(1, 7, 0xABCD)
     $defaultOrder = Get-InstalledBootOrder -OriginalNumbers $originalOrder -BootOptionNumber 3 -MakeDefault
     $appendedOrder = Get-InstalledBootOrder -OriginalNumbers $originalOrder -BootOptionNumber 3
+    $cleanedDefaultOrder = Get-InstalledBootOrder `
+        -OriginalNumbers $originalOrder `
+        -BootOptionNumber 3 `
+        -RemoveNumbers ([uint16[]]@(7)) `
+        -MakeDefault
     Assert-Test "MakeDefault places NA first without reordering existing entries" (
         ($defaultOrder.Count -eq 4) -and ($defaultOrder[0] -eq 3) -and
         ($defaultOrder[1] -eq 1) -and ($defaultOrder[2] -eq 7) -and ($defaultOrder[3] -eq 0xABCD))
@@ -977,10 +1153,21 @@ function Invoke-SelfTest {
         ($appendedOrder.Count -eq 4) -and ($appendedOrder[0] -eq 1) -and
         ($appendedOrder[1] -eq 7) -and ($appendedOrder[2] -eq 0xABCD) -and
         ($appendedOrder[3] -eq 3))
+    Assert-Test "MakeDefault removes duplicate NA references and preserves other entry order" (
+        ($cleanedDefaultOrder.Count -eq 3) -and ($cleanedDefaultOrder[0] -eq 3) -and
+        ($cleanedDefaultOrder[1] -eq 1) -and ($cleanedDefaultOrder[2] -eq 0xABCD))
+    Assert-Test "BootOrder comparison detects unchanged sequences" (
+        (Test-BootOrderEquals -Left $originalOrder -Right ([uint16[]]@(1, 7, 0xABCD))))
+    Assert-Test "BootOrder comparison detects concurrent ordering changes" (
+        -not (Test-BootOrderEquals -Left $originalOrder -Right ([uint16[]]@(3, 1, 7, 0xABCD))))
     Assert-Test "EFI load option flags are active and path length is bounded" (
         ([BitConverter]::ToUInt32($option, 0) -eq 1) -and
         ([BitConverter]::ToUInt16($option, 4) -gt 0) -and
         ((6 + [BitConverter]::ToUInt16($option, 4)) -lt $option.Length))
+    $wrongDescriptionOption = [byte[]]$option.Clone()
+    $wrongDescriptionOption[6] = [byte][char]'X'
+    Assert-Test "Load-option validation rejects a different boot-entry description" (
+        -not (Test-EfiLoadOption -Data $wrongDescriptionOption -ExpectedPath $path -ExpectedPartitionGuid ([string]$partitionGuid)))
     $manifestFixture = [pscustomobject]@{
         Schema = 1
         Sha256 = "OLDHASH"
@@ -1014,6 +1201,7 @@ function Invoke-SelfTest {
 $script:SystemEsp = $null
 switch ($Action) {
     "Install" { Invoke-Install }
+    "MakeDefault" { Invoke-MakeDefault }
     "Update" { Invoke-Update }
     "ReadLog" { Invoke-ReadDiagnosticLog }
     "Plan" { Invoke-Install }

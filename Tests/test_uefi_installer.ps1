@@ -20,6 +20,8 @@ try {
 }
 if ($planOutput -match "PLAN ONLY:") {
     Write-Host "PASS: Internal ESP -WhatIf preview completed without system writes."
+} elseif ($planOutput -match "An NA install directory already exists.*-Action Verify.*-Action Update") {
+    Write-Host "PASS: Existing installation was detected before presenting an install plan."
 } elseif ($planOutput -match "Windows Storage could not provide filesystem and free-space metadata") {
     Write-Warning "BLOCKED: This session cannot read the hidden system ESP metadata. The real install requires elevated PowerShell."
 } else {

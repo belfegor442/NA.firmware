@@ -82,6 +82,7 @@
   gEfiSimpleTextInProtocolGuid
   gEfiMpServiceProtocolGuid
   gEfiTcg2ProtocolGuid
+  gEfiNvmExpressPassThruProtocolGuid
   gEfiFirmwareVolume2ProtocolGuid
   gEfiLoadedImageProtocolGuid
 

@@ -100,11 +100,13 @@ PostAppReportBootNext (
   }
 }
 
+STATIC
 EFI_STATUS
 EFIAPI
-WSFirmwarePostAppEntryPoint (
+WSFirmwarePostAppRun (
   IN EFI_HANDLE        ImageHandle,
-  IN EFI_SYSTEM_TABLE  *SystemTable
+  IN EFI_SYSTEM_TABLE  *SystemTable,
+  IN BOOLEAN           Automatic
   )
 {
   EFI_STATUS               Status;
@@ -149,10 +151,15 @@ WSFirmwarePostAppEntryPoint (
     DEBUG ((DEBUG_WARN, "[NA] Firmware settings unavailable: %r\n", SettingsLoadStatus));
   }
 
-  PostMode = (WS_POST_MODE)Settings.DefaultPostMode;
-  Status = PostDiagnosticSelectMode (PostMode, &PostMode);
-  if (EFI_ERROR (Status)) {
-    PostMode = PostModeNormal;
+  PostMode = Automatic
+               ? PostModeDiagnostic
+               : (WS_POST_MODE)Settings.DefaultPostMode;
+  PostDisplayInitialScreen ();
+  if (!Automatic) {
+    Status = PostDiagnosticSelectMode (PostMode, &PostMode);
+    if (EFI_ERROR (Status)) {
+      PostMode = PostModeNormal;
+    }
   }
 
   Status = WsPostManagerInitializeMode (PostMode);
@@ -211,4 +218,24 @@ WSFirmwarePostAppEntryPoint (
   UiRenderPrintf (L"\n[WS] WS_BOOT_HANDOFF\n");
   DEBUG ((DEBUG_INFO, "[NA] POST handoff to BDS\n"));
   return EFI_SUCCESS;
+}
+
+EFI_STATUS
+EFIAPI
+WSFirmwarePostAppEntryPoint (
+  IN EFI_HANDLE        ImageHandle,
+  IN EFI_SYSTEM_TABLE  *SystemTable
+  )
+{
+  return WSFirmwarePostAppRun (ImageHandle, SystemTable, FALSE);
+}
+
+EFI_STATUS
+EFIAPI
+WSFirmwarePostAppAutomaticEntryPoint (
+  IN EFI_HANDLE        ImageHandle,
+  IN EFI_SYSTEM_TABLE  *SystemTable
+  )
+{
+  return WSFirmwarePostAppRun (ImageHandle, SystemTable, TRUE);
 }

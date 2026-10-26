@@ -181,6 +181,20 @@ WsPostManagerGetContext (
   );
 
 /**
+  Get the selected mode while the POST stage registry is executing.
+
+  @param[out] Mode  Receives the active POST mode.
+
+  @retval EFI_SUCCESS    Mode returned.
+  @retval EFI_NOT_READY  POST stages are not currently executing.
+**/
+EFI_STATUS
+EFIAPI
+WsPostManagerGetMode (
+  OUT WS_POST_MODE  *Mode
+  );
+
+/**
   Get the stage descriptor for a given stage.
 
   @param[in]  Stage       The stage to look up.

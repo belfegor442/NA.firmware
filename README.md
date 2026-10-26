@@ -26,26 +26,29 @@ The firmware builds as an EDK II DXE driver targeting QEMU x86_64. It executes a
 - Firmware Core DXE driver with POST Manager
 - 13-stage POST tracking (ENTRY → FIRMWARE → CPU → MEMORY → PLATFORM → PCI → STORAGE → DISPLAY → INPUT → USB → NETWORK → BOOT → COMPLETE)
 - GOP-adaptive POST dashboard with a live POST checklist, UEFI memory-map descriptors, and protocol inventory
-- Read-only CPU/GPU telemetry; sensors not exposed by standard UEFI are explicitly shown as unavailable
+- Read-only NVMe composite temperature telemetry through the standard UEFI NVMe pass-through protocol; CPU/GPU sensors not exposed by standard UEFI are explicitly shown as unavailable
 - Persisted setup controls for the default POST mode and POST handoff delay in
   firmware-volume/QEMU mode; filesystem-launched POST runs do not persist them
 - Build/run/clean scripts for Windows and Linux
 - Build and boot validation tests
-- Standalone x64 UEFI boot menu and POST application builds for removable-media testing
+- Standalone x64 UEFI automatic-start and POST application builds for removable-media and internal-ESP testing
 
-The boot menu offers diagnostics, a Windows Boot Manager handoff using EDK II's
-UEFI boot-manager library, restart, and a firmware-setup request when the
-firmware advertises `EFI_OS_INDICATIONS_BOOT_TO_FW_UI`. The Windows handoff
-searches the current `BootOrder` for the Microsoft loader path and reports an
-error if the option is absent or returns. If no key is pressed for 10 seconds,
-the menu returns to the firmware boot manager instead of attempting a Windows
-handoff; the explicit Windows menu action remains available. The menu uses the
-firmware's Simple Text Output protocol and checks render errors before waiting
-for input, avoiding direct framebuffer clearing in the boot-menu path; it
-repositions the firmware text cursor but preserves the existing screen if text
-is not visible. It has been compiled, but Windows
-chainloading and setup entry have not yet been validated in QEMU or on physical
-hardware.
+The standalone boot application always presents the animated Initial Screen,
+runs the diagnostic POST profile with live stage/progress updates, and then
+attempts the existing Windows Boot Manager entry using EDK II's UEFI boot
+manager library. It does not show the normal NA selection menu. If POST fails
+or the Windows handoff returns, a keyboard recovery prompt allows retrying
+Windows or returning to firmware. The handoff searches `BootOrder` for the
+Microsoft loader path and reports an error if the option is absent or returns.
+The application preserves the firmware-selected GOP resolution and adapts its
+text and icons to common display sizes. Windows chainloading and physical
+display behavior have not yet been validated on MSI hardware.
+
+In extended and diagnostic POST modes, the memory stage tests 64 MiB of allocated
+boot-services RAM with eight data patterns and releases the memory afterward.
+This is a bounded scratch test, not certification of all installed RAM; POST
+does not write storage sectors. The UI preserves the GOP resolution selected
+by platform firmware and adapts its text and icons to common display sizes.
 
 The standalone application runs only after the platform firmware has initialized
 hardware and entered its boot manager. It does not replace the MSI POST splash,
@@ -119,7 +122,7 @@ Shared services:
 
 The stage registry in `WsPostManager.c` is the single source of truth for stage order, POST codes, required/optional status, category, and executor function. Stage implementations must report real observations; unavailable hardware is not represented as a fabricated PASS.
 
-On displays with at least 140 text columns and 42 rows, POST uses the expanded dashboard. Its up-to-66 memory tiles represent the first descriptors from the live UEFI memory map, with the actual total shown; the tiles are not a fabricated fixed-size RAM map. The device panel includes live PCI location/vendor/device/class records and device counts from installed UEFI protocols. POST lifecycle events are displayed from a bounded 32-entry circular buffer with elapsed firmware time and an overwrite count. After POST, F2 opens sensor-source availability, F3 opens address/page/attribute details for real memory descriptors (up/down selects a descriptor), F4 cycles the event-log filter, and F5 reports the Secure Boot and Setup Mode variables plus TCG2 protocol availability without changing them. Escape returns control to BDS. Generic UEFI does not expose standardized CPU/GPU utilization, temperature, clock, or storage-throughput telemetry; these fields are labeled `N/A` rather than simulated. Smaller GOP modes retain the compact POST page.
+On displays with at least 140 text columns and 42 rows, POST uses the expanded dashboard. Its up-to-66 memory tiles represent the first descriptors from the live UEFI memory map, with totals by memory type across the full map; F3 inspects up to 96 individual descriptor ranges. The tile and detail limits are reported explicitly. The device panel includes live PCI location/vendor/device/class records and device counts from installed UEFI protocols. POST lifecycle events are displayed from a bounded 32-entry circular buffer with monotonic elapsed firmware time and an overwrite count. After POST, F2 opens sensor-source availability, F3 opens address/page/attribute details for real memory descriptors (up/down selects a descriptor), F4 cycles the event-log filter, and F5 reports the Secure Boot and Setup Mode variables plus TCG2 protocol availability without changing them. Escape returns control to BDS. When a UEFI NVMe pass-through controller is available, POST reads the standard NVMe SMART composite temperature (read-only); CPU/GPU temperature and utilization remain `N/A` unless a platform-specific sensor protocol is provided. Generic UEFI exposes no standard CPU/GPU telemetry or storage throughput. Smaller GOP modes retain the compact POST page.
 ## Requirements
 
 - Windows or Linux
@@ -189,9 +192,9 @@ On displays with at least 140 text columns and 42 rows, POST uses the expanded d
 (outputs are written to `Build/test-build.log`). `test_boot` launches the
 firmware headless in QEMU and asserts that POST ran all stages, reported a
 summary, handled dashboard navigation through QMP, and handed off to the boot
-manager. It also launches the standalone menu from a virtual FAT device and
-checks menu input, diagnostics, graceful handling when no Windows entry exists,
-and return to BDS (`Build/QemuState/*.log`).
+manager. It also launches the standalone application from a virtual FAT device
+and checks the Initial Screen, live POST, extended RAM test, automatic Windows
+handoff, and recovery when no Windows entry exists (`Build/QemuState/*.log`).
 
 ## Continuous Integration
 

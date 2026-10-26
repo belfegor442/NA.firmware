@@ -29,6 +29,7 @@
 /// Global POST Manager context.
 ///
 STATIC WS_POST_MANAGER_CONTEXT  mPostContext;
+STATIC BOOLEAN                  mPostManagerExecuting;
 
 ///
 /// Defined in Stages/PostStagePlatform.c. Resolves the platform identity from
@@ -713,6 +714,7 @@ WsPostManagerInitializeMode (
   }
 
   ZeroMem (&mPostContext, sizeof (mPostContext));
+  mPostManagerExecuting = FALSE;
 
   mPostContext.Version       = (WS_POST_MANAGER_VERSION_MAJOR << 16) |
                                WS_POST_MANAGER_VERSION_MINOR;
@@ -736,6 +738,18 @@ WsPostManagerInitializeMode (
 
   PostDisplayRegisterEventHandler ();
 
+  //
+  // Load previous POST history. Failure is non-fatal.
+  //
+  {
+    WS_POST_HISTORY_LOG  PreviousLog;
+
+    ZeroMem (&PreviousLog, sizeof (PreviousLog));
+    PostHistoryLoad (&PreviousLog);
+  }
+
+  PostDisplayBanner ();
+
   PostManagerEmitEvent (
     PostEventModeChanged,
     PostStageEntry,
@@ -752,24 +766,8 @@ WsPostManagerInitializeMode (
     L"POST sequence started"
     );
 
-  //
-  // Load previous POST history. Failure is non-fatal.
-  //
-  {
-    WS_POST_HISTORY_LOG  PreviousLog;
-
-    ZeroMem (&PreviousLog, sizeof (PreviousLog));
-    PostHistoryLoad (&PreviousLog);
-  }
-
-  //
-  // Display banner for modes with the full initialization screen.
-  //
-  if ((Mode == PostModeQuick) || (Mode == PostModeNormal)) {
-    PostDisplayBanner ();
-  }
-
   PostStartUs = PostGetTimeUs ();
+  mPostManagerExecuting = TRUE;
 
   //
   // Execute all stages from the validated registry.
@@ -867,6 +865,7 @@ WsPostManagerInitializeMode (
 
     Status = PostRecordStage (&Record);
     if (EFI_ERROR (Status)) {
+      mPostManagerExecuting = FALSE;
       PostDisplayUnregisterEventHandler ();
       return Status;
     }
@@ -931,6 +930,7 @@ WsPostManagerInitializeMode (
   }
 
   PostEndUs = PostGetTimeUs ();
+  mPostManagerExecuting = FALSE;
 
   if (PostEndUs >= PostStartUs) {
     mPostContext.TotalDurationUs = PostEndUs - PostStartUs;
@@ -994,6 +994,7 @@ WsPostManagerReset (
   )
 {
   PostDisplayUnregisterEventHandler ();
+  mPostManagerExecuting = FALSE;
   ZeroMem (&mPostContext, sizeof (mPostContext));
 
   return EFI_SUCCESS;
@@ -1028,5 +1029,23 @@ WsPostManagerGetContext (
     sizeof (WS_POST_MANAGER_CONTEXT)
     );
 
+  return EFI_SUCCESS;
+}
+
+EFI_STATUS
+EFIAPI
+WsPostManagerGetMode (
+  OUT WS_POST_MODE  *Mode
+  )
+{
+  if (Mode == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  if (!mPostManagerExecuting) {
+    return EFI_NOT_READY;
+  }
+
+  *Mode = mPostContext.Mode;
   return EFI_SUCCESS;
 }

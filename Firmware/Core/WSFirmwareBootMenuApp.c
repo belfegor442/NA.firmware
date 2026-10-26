@@ -1,6 +1,5 @@
-/** @file North Assembly UEFI boot menu application. */
+/** @file North Assembly automatic POST and Windows handoff application. */
 #include <Uefi.h>
-#include <Guid/GlobalVariable.h>
 #include <Library/BaseLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
@@ -9,27 +8,16 @@
 #include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
-#include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/SimpleFileSystem.h>
 
 #include "WSFirmwarePostApp.h"
-#include "../UI/UiInput.h"
 
-#define NA_MENU_ITEM_COUNT  4
-#define NA_MENU_AUTO_BOOT_TIMEOUT_100NS  (10ULL * 10000000ULL)
 #define NA_BOOT_DIAGNOSTIC_LOG_NAME     L"boot-diagnostic.log"
 #define NA_BOOT_DIAGNOSTIC_PATH_CHARS   512
 #define NA_BOOT_DIAGNOSTIC_MAX_BYTES    4096
 #define NA_BOOT_DIAGNOSTIC_INTERNAL_PATH L"\\EFI\\NorthAssembly\\boot-diagnostic.log"
-
-typedef enum {
-  NaMenuDiagnostics = 0,
-  NaMenuContinueWindows,
-  NaMenuRestart,
-  NaMenuFirmwareSetup
-} NA_MENU_ITEM;
 
 STATIC EFI_FILE_PROTOCOL *mBootDiagnosticFile;
 
@@ -399,159 +387,6 @@ BootMenuContinueToWindows (
 
 STATIC
 EFI_STATUS
-BootMenuRequestFirmwareSetup (
-  VOID
-  )
-{
-  EFI_STATUS  Status;
-  UINT64      Supported;
-  UINT64      Indications;
-  UINTN       DataSize;
-  UINT32      Attributes;
-
-  DataSize = sizeof (Supported);
-  Status = gRT->GetVariable (
-                  L"OsIndicationsSupported",
-                  &gEfiGlobalVariableGuid,
-                  NULL,
-                  &DataSize,
-                  &Supported
-                  );
-  if (EFI_ERROR (Status) || (DataSize != sizeof (Supported))) {
-    return EFI_UNSUPPORTED;
-  }
-  if ((Supported & EFI_OS_INDICATIONS_BOOT_TO_FW_UI) == 0) {
-    return EFI_UNSUPPORTED;
-  }
-
-  DataSize = sizeof (Indications);
-  Attributes = 0;
-  Status = gRT->GetVariable (
-                  EFI_OS_INDICATIONS_VARIABLE_NAME,
-                  &gEfiGlobalVariableGuid,
-                  &Attributes,
-                  &DataSize,
-                  &Indications
-                  );
-  if (Status == EFI_NOT_FOUND) {
-    Indications = 0;
-    Attributes = EFI_VARIABLE_NON_VOLATILE |
-                 EFI_VARIABLE_BOOTSERVICE_ACCESS |
-                 EFI_VARIABLE_RUNTIME_ACCESS;
-  } else if (EFI_ERROR (Status) || (DataSize != sizeof (Indications))) {
-    return EFI_COMPROMISED_DATA;
-  }
-
-  Indications |= EFI_OS_INDICATIONS_BOOT_TO_FW_UI;
-  Status = gRT->SetVariable (
-                  EFI_OS_INDICATIONS_VARIABLE_NAME,
-                  &gEfiGlobalVariableGuid,
-                  Attributes,
-                  sizeof (Indications),
-                  &Indications
-                  );
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  Print (L"\nRequesting firmware setup through the UEFI OS-indication protocol.\n");
-  gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
-  return EFI_DEVICE_ERROR;
-}
-
-STATIC
-EFI_STATUS
-BootMenuWriteText (
-  IN CONST CHAR16  *Text
-  )
-{
-  if (gST == NULL || gST->ConOut == NULL ||
-      gST->ConOut->OutputString == NULL || Text == NULL) {
-    return EFI_NOT_READY;
-  }
-
-  return gST->ConOut->OutputString (gST->ConOut, (CHAR16 *)Text);
-}
-
-STATIC
-EFI_STATUS
-BootMenuRender (
-  IN UINTN  Selected
-  )
-{
-  EFI_STATUS  Status;
-  UINTN       Index;
-  CONST CHAR16 *Items[NA_MENU_ITEM_COUNT] = {
-    L"NA.firmware Diagnostics\r\n",
-    L"Continue to Windows\r\n",
-    L"Restart\r\n",
-    L"Firmware Setup\r\n"
-  };
-  CONST CHAR16  *Header;
-  CONST CHAR16  *Footer;
-
-  if (gST == NULL || gST->ConOut == NULL ||
-      gST->ConOut->OutputString == NULL ||
-      gST->ConOut->SetCursorPosition == NULL) {
-    return EFI_UNSUPPORTED;
-  }
-
-  Status = gST->ConOut->SetCursorPosition (gST->ConOut, 0, 0);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "[NA] Boot menu console cursor setup failed: %r\n", Status));
-    return Status;
-  }
-
-  if (gST->ConOut->SetAttribute != NULL) {
-    Status = gST->ConOut->SetAttribute (
-                            gST->ConOut,
-                            EFI_TEXT_ATTR (EFI_WHITE, EFI_BLACK)
-                            );
-    if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "[NA] Boot menu console attribute setup failed: %r\n", Status));
-      return Status;
-    }
-  }
-
-  Header = L"North Assembly | UEFI Boot Menu\r\n";
-  Footer = L"\r\nUp/Down: select   Enter: run   Esc: return to firmware boot manager\r\n"
-           L"If idle, control returns to the firmware boot manager in 10 seconds.\r\n";
-  Status = BootMenuWriteText (Header);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "[NA] Boot menu console header output failed: %r\n", Status));
-    return Status;
-  }
-  Status = BootMenuWriteText (L"Hardware initialization has already been performed by platform firmware.\r\n\r\n");
-  if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "[NA] Boot menu console introduction output failed: %r\n", Status));
-    return Status;
-  }
-
-  for (Index = 0; Index < NA_MENU_ITEM_COUNT; Index++) {
-    Status = BootMenuWriteText ((Index == Selected) ? L"> " : L"  ");
-    if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "[NA] Boot menu console selection output failed: %r\n", Status));
-      return Status;
-    }
-    Status = BootMenuWriteText (Items[Index]);
-    if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "[NA] Boot menu console item output failed: %r\n", Status));
-      return Status;
-    }
-  }
-  Status = BootMenuWriteText (Footer);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "[NA] Boot menu console footer output failed: %r\n", Status));
-    return Status;
-  }
-
-  DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu rendered, selection=%u\n", Selected));
-  DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu rendered through firmware text console without clearing the screen\n"));
-  return EFI_SUCCESS;
-}
-
-STATIC
-EFI_STATUS
 BootMenuWaitForKey (
   OUT EFI_INPUT_KEY  *Key
   )
@@ -576,19 +411,6 @@ BootMenuWaitForKey (
   return Status;
 }
 
-STATIC
-VOID
-BootMenuWaitAfterError (
-  IN EFI_STATUS  Status
-  )
-{
-  EFI_INPUT_KEY  Key;
-
-  DEBUG ((DEBUG_ERROR, "[NA] UEFI boot menu action returned: %r\n", Status));
-  Print (L"\nOperation did not complete: %r\nPress any key to return to the menu.\n", Status);
-  (VOID)BootMenuWaitForKey (&Key);
-}
-
 EFI_STATUS
 EFIAPI
 WSFirmwareBootMenuEntryPoint (
@@ -596,11 +418,8 @@ WSFirmwareBootMenuEntryPoint (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  EFI_STATUS     RenderStatus;
   EFI_STATUS     Status;
   EFI_INPUT_KEY  Key;
-  UINTN          Selected;
-  BOOLEAN        InitialWait;
 
   if ((SystemTable == NULL) || (SystemTable->BootServices == NULL) ||
       (SystemTable->RuntimeServices == NULL) || (SystemTable->ConIn == NULL) ||
@@ -608,7 +427,7 @@ WSFirmwareBootMenuEntryPoint (
     return EFI_NOT_READY;
   }
 
-  DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu started\n"));
+  DEBUG ((DEBUG_INFO, "[NA] Automatic NA startup sequence started\n"));
   Status = BootMenuDiagnosticOpen (ImageHandle);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_WARN, "[NA] Boot diagnostic log unavailable: %r\n", Status));
@@ -616,117 +435,40 @@ WSFirmwareBootMenuEntryPoint (
     DEBUG ((DEBUG_INFO, "[NA] Boot diagnostic log opened beside the EFI application\n"));
   }
   BootMenuDiagnosticWriteStatus ("APP_ENTRY", EFI_SUCCESS);
-  RenderStatus = EFI_SUCCESS;
+  BootMenuDiagnosticWrite ("NA_DIAG: AUTO_POST_BEGIN\r\n");
+  Status = WSFirmwarePostAppAutomaticEntryPoint (ImageHandle, SystemTable);
+  BootMenuDiagnosticWriteStatus ("AUTO_POST_RETURN", Status);
+  if (!EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_INFO, "[NA] Automatic POST complete; attempting Windows Boot Manager\n"));
+    BootMenuDiagnosticWrite ("NA_DIAG: AUTO_WINDOWS_BEGIN\r\n");
+    Status = BootMenuContinueToWindows ();
+    BootMenuDiagnosticWriteStatus ("AUTO_WINDOWS_RETURN", Status);
+  }
 
-  Selected = NaMenuContinueWindows;
-  InitialWait = TRUE;
+  DEBUG ((DEBUG_ERROR, "[NA] Automatic startup could not continue to Windows: %r\n", Status));
+  Print (L"\nNA Firmware could not start Windows: %r\n", Status);
+  Print (L"Press W to retry Windows Boot Manager, or Esc to continue firmware boot.\n");
   for (;;) {
-    RenderStatus = BootMenuRender (Selected);
-    BootMenuDiagnosticWriteStatus ("MENU_RENDER", RenderStatus);
-    if (EFI_ERROR (RenderStatus)) {
-      DEBUG ((DEBUG_ERROR, "[NA] Boot menu text rendering failed; returning to firmware boot manager: %r\n", RenderStatus));
-      BootMenuDiagnosticWriteStatus ("RETURN_RENDER_ERROR", RenderStatus);
-      BootMenuDiagnosticClose ();
-      return RenderStatus;
-    }
-    if (InitialWait) {
-      BootMenuDiagnosticWrite ("NA_DIAG: INPUT_WAIT_BEGIN\r\n");
-      Status = UiInputWaitKeyTimeout (&Key, NA_MENU_AUTO_BOOT_TIMEOUT_100NS);
-      InitialWait = FALSE;
-      if (Status == EFI_TIMEOUT) {
-        DEBUG ((DEBUG_WARN, "[NA] Boot menu inactivity timeout; returning to firmware boot manager\n"));
-        BootMenuDiagnosticWrite ("NA_DIAG: INPUT_TIMEOUT_RETURN_BDS\r\n");
-        BootMenuDiagnosticClose ();
-        return EFI_ABORTED;
-      }
-    } else {
-      Status = BootMenuWaitForKey (&Key);
-    }
-    BootMenuDiagnosticWriteStatus ("INPUT_WAIT", Status);
+    Status = BootMenuWaitForKey (&Key);
     if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "[NA] Boot menu input failed: %r\n", Status));
-      BootMenuDiagnosticWriteStatus ("RETURN_INPUT_ERROR", Status);
+      BootMenuDiagnosticWriteStatus ("RECOVERY_INPUT_ERROR", Status);
       BootMenuDiagnosticClose ();
       return Status;
     }
-    {
-      CHAR8  KeyMessage[80];
-
-      AsciiSPrint (
-        KeyMessage,
-        sizeof (KeyMessage),
-        "NA_DIAG: KEY scan=%u unicode=%u\r\n",
-        Key.ScanCode,
-        Key.UnicodeChar
-        );
-      BootMenuDiagnosticWrite (KeyMessage);
-    }
-
-    if (Key.ScanCode == SCAN_UP) {
-      Selected = (Selected == 0) ? (NA_MENU_ITEM_COUNT - 1) : Selected - 1;
-      continue;
-    }
-    if (Key.ScanCode == SCAN_DOWN) {
-      Selected = (Selected + 1) % NA_MENU_ITEM_COUNT;
-      continue;
-    }
     if ((Key.ScanCode == SCAN_ESC) || (Key.UnicodeChar == 0x1B)) {
-      DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu returned to BDS\n"));
-      BootMenuDiagnosticWrite ("NA_DIAG: ESC_RETURN_BDS\r\n");
+      DEBUG ((DEBUG_WARN, "[NA] Recovery requested return to firmware boot manager\n"));
+      BootMenuDiagnosticWrite ("NA_DIAG: RECOVERY_RETURN_BDS\r\n");
       BootMenuDiagnosticClose ();
       return EFI_SUCCESS;
     }
-    if ((Key.UnicodeChar == L'd') || (Key.UnicodeChar == L'D')) {
-      Selected = NaMenuDiagnostics;
-    } else if ((Key.UnicodeChar == L'w') || (Key.UnicodeChar == L'W')) {
-      Selected = NaMenuContinueWindows;
-    } else if ((Key.UnicodeChar == L'r') || (Key.UnicodeChar == L'R')) {
-      Selected = NaMenuRestart;
-    } else if ((Key.UnicodeChar == L'f') || (Key.UnicodeChar == L'F')) {
-      Selected = NaMenuFirmwareSetup;
-    } else if (Key.UnicodeChar != CHAR_CARRIAGE_RETURN) {
-      continue;
-    }
-
-    switch ((NA_MENU_ITEM)Selected) {
-      case NaMenuDiagnostics:
-        DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu selected diagnostics\n"));
-        BootMenuDiagnosticWrite ("NA_DIAG: DIAGNOSTICS_BEGIN\r\n");
-        Status = WSFirmwarePostAppEntryPoint (ImageHandle, SystemTable);
-        BootMenuDiagnosticWriteStatus ("DIAGNOSTICS_RETURN", Status);
-        if (EFI_ERROR (Status)) {
-          BootMenuWaitAfterError (Status);
-        }
-        break;
-
-      case NaMenuContinueWindows:
-        DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu selected Windows handoff\n"));
-        BootMenuDiagnosticWrite ("NA_DIAG: WINDOWS_HANDOFF_BEGIN\r\n");
-        Status = BootMenuContinueToWindows ();
-        BootMenuDiagnosticWriteStatus ("WINDOWS_HANDOFF_RETURN", Status);
-        BootMenuWaitAfterError (Status);
-        break;
-
-      case NaMenuRestart:
-        DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu selected restart\n"));
-        BootMenuDiagnosticWrite ("NA_DIAG: RESET_REQUEST\r\n");
-        gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
-        Status = EFI_DEVICE_ERROR;
-        BootMenuWaitAfterError (Status);
-        break;
-
-      case NaMenuFirmwareSetup:
-        DEBUG ((DEBUG_INFO, "[NA] UEFI boot menu selected firmware setup\n"));
-        BootMenuDiagnosticWrite ("NA_DIAG: FIRMWARE_SETUP_BEGIN\r\n");
-        Status = BootMenuRequestFirmwareSetup ();
-        BootMenuDiagnosticWriteStatus ("FIRMWARE_SETUP_RETURN", Status);
-        BootMenuWaitAfterError (Status);
-        break;
-
-      default:
-        BootMenuDiagnosticWrite ("NA_DIAG: INVALID_MENU_SELECTION\r\n");
-        BootMenuDiagnosticClose ();
-        return EFI_COMPROMISED_DATA;
+    if ((Key.UnicodeChar == L'w') || (Key.UnicodeChar == L'W')) {
+      BootMenuDiagnosticWrite ("NA_DIAG: RECOVERY_WINDOWS_RETRY\r\n");
+      Status = BootMenuContinueToWindows ();
+      BootMenuDiagnosticWriteStatus ("RECOVERY_WINDOWS_RETURN", Status);
+      if (!EFI_ERROR (Status)) {
+        Status = EFI_ABORTED;
+      }
+      Print (L"\nWindows Boot Manager returned: %r\n", Status);
     }
   }
 }

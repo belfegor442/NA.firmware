@@ -40,6 +40,11 @@ PostExecStorage (
   UINTN                 DeviceCount;
   UINTN                 PresentCount;
   UINTN                 FailedDevices;
+  EFI_STATUS            TemperatureStatus;
+  INT16                 MinimumTemperatureC;
+  INT16                 MaximumTemperatureC;
+  UINTN                 TemperatureControllers;
+  UINTN                 FailedTemperatureControllers;
   CHAR16                Detail[80];
   CHAR16                SizeStr[32];
 
@@ -49,12 +54,40 @@ PostExecStorage (
   DeviceCount = 0;
   PresentCount = 0;
   FailedDevices = 0;
+  MinimumTemperatureC = 0;
+  MaximumTemperatureC = 0;
+  TemperatureControllers = 0;
+  FailedTemperatureControllers = 0;
 
   if (Record == NULL) {
     return EFI_INVALID_PARAMETER;
   }
 
   PostDisplayDetail (L"Detecting storage devices", L"...");
+  TemperatureStatus = PostDisplayReadNvmeTemperature (
+                        &MinimumTemperatureC,
+                        &MaximumTemperatureC,
+                        &TemperatureControllers,
+                        &FailedTemperatureControllers
+                        );
+  if (!EFI_ERROR (TemperatureStatus)) {
+    UnicodeSPrint (
+      Detail,
+      sizeof (Detail),
+      L"NVMe composite temperature: %d-%d C (%u controllers)",
+      MinimumTemperatureC,
+      MaximumTemperatureC,
+      TemperatureControllers
+      );
+  } else {
+    UnicodeSPrint (
+      Detail,
+      sizeof (Detail),
+      L"NVMe temperature unavailable: %r",
+      TemperatureStatus
+      );
+  }
+  PostDisplayDetail (L"Storage temperature", Detail);
 
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
