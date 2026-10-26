@@ -95,7 +95,7 @@ Test-Check "Firmware image (.fd) is generated" {
 Test-Check "Unit test application is generated" {
     if (-not $ToolChain) { return $false }
     $buildDir = Get-WsBuildDir -WsRoot $WsRoot -BuildTarget DEBUG -ToolChain $ToolChain
-    Test-Path (Join-Path $buildDir "X64\WsPostTestApp.efi")
+    Test-Path (Join-Path $buildDir "X64\Firmware\Core\WsPostTestApp\OUTPUT\WsPostTestApp.efi")
 }
 
 Test-Check "Standalone POST UEFI application is generated" {
