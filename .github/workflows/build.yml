@@ -33,6 +33,18 @@ jobs:
         env:
           WS_BOOT_TIMEOUT: "60"
 
+      # Keep the tested DEBUG image for boot tests and build a separate
+      # optimized RELEASE application for the removable-media test.
+      - name: Build RELEASE UEFI application
+        run: bash ./Scripts/build.sh RELEASE
+
+      - name: Upload RELEASE UEFI application
+        uses: actions/upload-artifact@v4
+        with:
+          name: NA-Firmware-UEFI-App-RELEASE-UNSIGNED
+          path: Build/WSFirmwareQemu/RELEASE_*/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi
+          if-no-files-found: error
+
       - name: Upload firmware image
         uses: actions/upload-artifact@v4
         with:
