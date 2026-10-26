@@ -77,8 +77,8 @@ if ($image.Combined) {
 }
 Write-Host ""
 Write-Host "Build artifacts:"
-Write-Host "UEFI application: $appPath"
 $appPath = Join-Path (Get-WsBuildDir -WsRoot $WsRoot -BuildTarget $Target -ToolChain $ToolChain) "X64\Firmware\Core\WSFirmwareBootMenuApp\OUTPUT\WSFirmwareBootMenuApp.efi"
+Write-Host "UEFI application: $appPath"
 if (Test-Path -LiteralPath $appPath -PathType Leaf) {
     $app = Get-Item -LiteralPath $appPath
     Write-Host ("UEFI application size: {0:N0} bytes ({1:N2} MiB)" -f $app.Length, ($app.Length / 1MB))
