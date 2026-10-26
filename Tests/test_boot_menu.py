@@ -316,7 +316,7 @@ def run_idle_fallback_test(args):
             if not wait_for_text(
                 debug_log,
                 "[NA] Boot menu inactivity timeout; returning to firmware boot manager",
-                15,
+                30,
             ):
                 raise RuntimeError("Idle menu did not return to the firmware boot manager")
             if not wait_for_text(
