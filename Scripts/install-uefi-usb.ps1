@@ -71,7 +71,7 @@ if (-not (Test-Path -LiteralPath $Application -PathType Leaf)) {
     throw "Standalone boot menu application not found at '$Application'. Build it first with .\Scripts\build.ps1 $Target."
 }
 
-[Test-NaEfiX64Application -Path $Application] | Out-Null
+Test-NaEfiX64Application -Path $Application | Out-Null
 $ApplicationInfo = Get-Item -LiteralPath $Application
 Write-Host ("Validated x64 EFI application: {0} ({1:N0} bytes / {2:N2} MiB)" -f $Application, $ApplicationInfo.Length, ($ApplicationInfo.Length / 1MB))
 
