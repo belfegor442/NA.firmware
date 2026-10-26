@@ -76,10 +76,9 @@ find_image() {
     local fv
     for fv in "$WS_ROOT"/Build/WSFirmwareQemu/*/FV; do
         [ -d "$fv" ] || continue
-        if [ -f "$fv/OVMF_CODE.fd" ]; then
-            return 0
-        fi
-        if ls "$fv"/*.fd >/dev/null 2>&1; then
+        # The QEMU boot tests use split pflash and require both files.
+        # A lone .fd file is not a bootable artifact for this test suite.
+        if [ -f "$fv/OVMF_CODE.fd" ] && [ -f "$fv/OVMF_VARS.fd" ]; then
             return 0
         fi
     done
