@@ -2855,6 +2855,13 @@ PostDisplayDrawDashboard (
       );
     PostDisplayWriteAt (7, 1, Line, WS_COLOR_NORMAL);
 
+    UnicodeSPrint (
+      Line, sizeof (Line), L"FIRMWARE  %s %s",
+      (mBiosVendor[0] != L'\\0') ? mBiosVendor : L"Vendor N/A",
+      (mBiosVersion[0] != L'\\0') ? mBiosVersion : L"Version N/A"
+      );
+    PostDisplayWriteAt (8, 1, Line, WS_COLOR_NORMAL);
+
     if (!EFI_ERROR (Snapshot.Status)) {
       UnicodeSPrint (
         Line, sizeof (Line), L"MEMORY    %Lu MiB conventional  |  %u descriptors",
@@ -2866,6 +2873,12 @@ PostDisplayDrawDashboard (
       UnicodeSPrint (Line, sizeof (Line), L"MEMORY MAP  %r", Snapshot.Status);
       PostDisplayWriteAt (9, 1, Line, WS_COLOR_WARN);
     }
+
+    UnicodeSPrint (
+      Line, sizeof (Line), L"BOOT ORDER  %s",
+      (mBootOrderSummary[0] != L'\\0') ? mBootOrderSummary : L"Not reported"
+      );
+    PostDisplayWriteAt (10, 1, Line, WS_COLOR_NORMAL);
 
     PostDisplayWriteAt (
       11, 1,
