@@ -27,6 +27,19 @@ BUILD_ARCH="X64"
 TOOLCHAIN="${WS_TOOLCHAIN:-GCC}"
 JOBS="${WS_BUILD_JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
+case "$BUILD_TARGET" in
+    DEBUG|RELEASE|NOOPT) ;;
+    *) echo "ERROR: target must be DEBUG, RELEASE or NOOPT (got '$BUILD_TARGET')." >&2; exit 2 ;;
+esac
+if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: WS_BUILD_JOBS must be a positive integer (got '$JOBS')." >&2
+    exit 2
+fi
+if ! [[ "$TOOLCHAIN" =~ ^[A-Za-z0-9_+-]+$ ]]; then
+    echo "ERROR: invalid WS_TOOLCHAIN value." >&2
+    exit 2
+fi
+
 echo "========================================"
 echo "  WS.firmware Build"
 echo "========================================"
@@ -36,8 +49,13 @@ echo "Toolchain:  $TOOLCHAIN"
 echo ""
 
 if [ -z "$EDK2_ROOT" ]; then
-    echo "ERROR: EDK II not found (looked in \$EDK2_ROOT, $WS_ROOT/edk2 and a sibling checkout)."
-    echo "Run ./Scripts/setup.sh first."
+    echo "ERROR: EDK II not found (looked in \$EDK2_ROOT, $WS_ROOT/edk2 and a sibling checkout)." >&2
+    echo "Run ./Scripts/setup.sh first." >&2
+    exit 1
+fi
+if [ ! -x "$EDK2_ROOT/BaseTools/BinWrappers/PosixLike/build" ] &&
+   [ ! -f "$EDK2_ROOT/BaseTools/Source/Python/build/build.py" ]; then
+    echo "ERROR: EDK2_ROOT does not contain the EDK II build system: $EDK2_ROOT" >&2
     exit 1
 fi
 
