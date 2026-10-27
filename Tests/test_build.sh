@@ -126,6 +126,9 @@ check "Boot menu INF includes NVMe telemetry source" grep -Fq '../POST/PostNvmeT
 check "Boot menu INF includes POST display source" grep -Fq '../POST/PostDisplay.c' "$WS_ROOT/Firmware/Core/WSFirmwareBootMenuApp.inf"
 check "Boot menu INF declares NVMe passthrough protocol" grep -Fq 'gEfiNvmExpressPassThruProtocolGuid' "$WS_ROOT/Firmware/Core/WSFirmwareBootMenuApp.inf"
 check "POST stages compatibility header has include guard" grep -Fq 'WS_POST_STAGES_H_' "$WS_ROOT/Firmware/POST/PostStages.h"
+check "POST event log clamps corrupted ring-buffer count" grep -Fq 'if (Count > WS_UI_EVENT_CAPACITY)' "$WS_ROOT/Firmware/POST/PostDisplay.c"
+check "POST event log prevents dropped-counter underflow" grep -Fq '(mDashboardEventTotal >= Count)' "$WS_ROOT/Firmware/POST/PostDisplay.c"
+check "POST event log bounds count before ring-buffer indexing" grep -Fq 'Count = WS_UI_EVENT_CAPACITY;' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 
 build_firmware() {
     mkdir -p "$WS_ROOT/Build"
