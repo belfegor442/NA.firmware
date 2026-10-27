@@ -2839,19 +2839,19 @@ PostDisplayDrawDashboard (
 
     UnicodeSPrint (
       Line, sizeof (Line), L"PLATFORM  %s",
-      (mPlatformName[0] != L'\\0') ? mPlatformName : L"Platform information unavailable"
+      (mPlatformName[0] != L'\0') ? mPlatformName : L"Platform information unavailable"
       );
     PostDisplayWriteAt (5, 1, Line, WS_COLOR_NORMAL);
 
     UnicodeSPrint (
       Line, sizeof (Line), L"CPU       %s",
-      (mCpuBrand[0] != L'\\0') ? mCpuBrand : L"Not reported"
+      (mCpuBrand[0] != L'\0') ? mCpuBrand : L"Not reported"
       );
     PostDisplayWriteAt (6, 1, Line, WS_COLOR_NORMAL);
 
     UnicodeSPrint (
       Line, sizeof (Line), L"GPU PCI   %s",
-      (mGpuPciIdentity[0] != L'\\0') ? mGpuPciIdentity : L"Not reported"
+      (mGpuPciIdentity[0] != L'\0') ? mGpuPciIdentity : L"Not reported"
       );
     PostDisplayWriteAt (7, 1, Line, WS_COLOR_NORMAL);
 
