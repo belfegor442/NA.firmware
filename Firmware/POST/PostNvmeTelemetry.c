@@ -178,7 +178,7 @@ PostDisplayReadNvmeTemperature (
 
     Status = PassThru->PassThru (PassThru, 0, &Packet, NULL);
     if (!EFI_ERROR (Status)) {
-      TemperatureKelvin = SmartLog->TemperatureSensor[0];
+      TemperatureKelvin = SmartLog->CompositeTemp;
     }
     gBS->FreePool (Allocation);
     if (EFI_ERROR (Status)) {

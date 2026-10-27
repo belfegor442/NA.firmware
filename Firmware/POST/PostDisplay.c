@@ -1703,6 +1703,7 @@ PostDisplayDrawDashboardStage (
   INT32          TextColumn;
   INT32          ColumnWidth;
   CHAR16         Line[96];
+  STATIC CONST CHAR16 ActivityFrames[] = L"|/-\\";
 
   if (StageIndex >= PostStageCount) {
     return;
@@ -1738,6 +1739,25 @@ PostDisplayDrawDashboardStage (
             );
     TextColumn += 3;
   }
+  if (mPostLive && mCurrentStage == (INT32)StageIndex &&
+      !mStageCompleted[StageIndex]) {
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"%c %-12s CHECKING",
+      ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+      PostGetStageName ((WS_POST_STAGE)StageIndex)
+      );
+    PostDisplayWriteField (
+      Row,
+      Column,
+      ColumnWidth - 2,
+      Line,
+      WS_COLOR_ACCENT
+      );
+    return;
+  }
+
   if (DurationUs != 0 && DurationUs < 1000) {
     UnicodeSPrint (
       Line,
@@ -1914,14 +1934,25 @@ PostDisplayDrawDashboardLogs (
   CHAR16                  Line[192];
   CHAR16                  Title[64];
 
+  //
+  // Keep the ring-buffer view safe even if state is corrupted or partially
+  // initialized. The event total is monotonic, but never trust subtraction
+  // when displaying diagnostics.
+  //
   Count = mDashboardEventCount;
+  if (Count > WS_UI_EVENT_CAPACITY) {
+    Count = WS_UI_EVENT_CAPACITY;
+  }
+
   UnicodeSPrint (
     Title,
     sizeof (Title),
     L"POST EVENT LOG (%u/%u, DROPPED %Lu)",
     Count,
     WS_UI_EVENT_CAPACITY,
-    mDashboardEventTotal - Count
+    (mDashboardEventTotal >= Count)
+      ? (mDashboardEventTotal - Count)
+      : 0
     );
   PostDisplayDrawDashboardPanel (
     67,
@@ -2584,6 +2615,9 @@ PostDisplayDrawDashboardInteractivePage (
         WS_COLOR_MUTED
         );
       Count = mDashboardEventCount;
+      if (Count > WS_UI_EVENT_CAPACITY) {
+        Count = WS_UI_EVENT_CAPACITY;
+      }
       Start = (mDashboardEventHead + WS_UI_EVENT_CAPACITY - Count) %
               WS_UI_EVENT_CAPACITY;
       Rendered = 0;
@@ -2776,14 +2810,266 @@ PostDisplayDrawDashboard (
   INT32                   CpuRight;
   INT32                   GpuLeft;
   INT32                   GpuRight;
+  UINTN                   CompletedStages;
+  UINTN                   TotalStages;
+  UINTN                   ProgressPercent;
+  INT32                   ProgressWidth;
+  INT32                   ProgressColumn;
+  UINTN                   ProgressIndex;
+  STATIC CONST CHAR16     ActivityFrames[] = L"|/-\\";
 
-  RightBound = mScreenCols - 2;
-  RightWidth = RightBound - 67 + 1;
-  LeftWidth = RightWidth / 2;
   if (Context != NULL) {
     mDashboardOverallResult = Context->OverallResult;
     mDashboardResultKnown = TRUE;
   }
+
+  //
+  // The full dashboard is a fixed two-column composition with its right
+  // pane starting at column 67. Do not calculate negative pane widths or
+  // let that layout overlap on 80-column firmware consoles.
+  //
+  if (mScreenCols < 100 || mScreenRows < 30) {
+    UINTN  Index;
+    UINTN  VisibleStages;
+    CHAR16 Line[128];
+    CHAR16 Version[16];
+
+    Status = PostDisplayGetMemorySnapshot (&Snapshot);
+    if (EFI_ERROR (Status)) {
+      Snapshot.Status = Status;
+    }
+    CopyMem (&mDashboardMemorySnapshot, &Snapshot, sizeof (Snapshot));
+
+    UiRenderResetColor ();
+    (VOID)UiRenderClearScreen ();
+    PostDisplayGetVersion (Version, sizeof (Version));
+
+    //
+    // Compact, information-dense console layout. Keep the footer reserved
+    // and never let the stage list overwrite platform telemetry or controls.
+    //
+    PostDisplayWriteAt (0, 1, L"NORTH ASSEMBLY  /  NA.FIRMWARE", WS_COLOR_BRIGHT);
+    UnicodeSPrint (
+      Line, sizeof (Line), L"POST DIAGNOSTIC SYSTEM  |  BUILD %s",
+      Version
+      );
+    PostDisplayWriteAt (1, 1, Line, WS_COLOR_ACCENT);
+    PostDisplayWriteAt (
+      2, 1,
+      L"============================================================================",
+      WS_COLOR_DIM
+      );
+
+    //
+    // Compact animated progress strip. Percentages are derived from recorded
+    // stage completion, never from animation frames or estimated time.
+    //
+    CompletedStages = 0;
+    TotalStages = (Context != NULL && Context->StageCount != 0)
+                    ? Context->StageCount : PostStageCount;
+    for (ProgressIndex = 0; ProgressIndex < PostStageCount; ProgressIndex++) {
+      if (mStageCompleted[ProgressIndex]) {
+        CompletedStages++;
+      }
+    }
+    if (Context != NULL) {
+      CompletedStages = Context->Stats.StagesExecuted;
+    }
+    if (TotalStages == 0) {
+      ProgressPercent = 0;
+    } else {
+      ProgressPercent = (CompletedStages >= TotalStages)
+                          ? 100 : (CompletedStages * 100) / TotalStages;
+    }
+    ProgressWidth = mScreenCols - 8;
+    if (ProgressWidth > 68) {
+      ProgressWidth = 68;
+    }
+    if (ProgressWidth >= 8 && mScreenRows > 15) {
+      ProgressColumn = (mScreenCols - ProgressWidth) / 2;
+      UiRenderDrawProgressBar (
+        3,
+        ProgressColumn,
+        ProgressWidth,
+        (UINT8)ProgressPercent
+        );
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"%c  POST PROGRESS  %u%%  |  %u/%u STAGES",
+        ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+        ProgressPercent,
+        CompletedStages,
+        TotalStages
+        );
+      PostDisplayFillRow (4, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+      PostDisplayWriteAt (
+        4,
+        (mScreenCols - (INT32)UiRenderStrLen (Line)) / 2,
+        Line,
+        Final ? WS_COLOR_BRIGHT : WS_COLOR_ACCENT
+        );
+      if (ProgressWidth >= 12 && mScreenRows > 6) {
+        INT32 SweepWidth;
+        INT32 SweepOffset;
+
+        SweepWidth = (ProgressWidth >= 18) ? 9 : 3;
+        SweepOffset = (INT32)(
+          (mActivityFrame % (UINTN)(ProgressWidth - SweepWidth + 1))
+          );
+        PostDisplayFillRow (
+          5, ProgressColumn, ProgressColumn + ProgressWidth - 1,
+          WS_COLOR_NORMAL
+          );
+        if (UiRenderSetCursor (ProgressColumn + SweepOffset, 5)) {
+          UiRenderColor (WS_COLOR_ACCENT);
+          UiRenderRepeatChar (L'=', SweepWidth);
+          UiRenderResetColor ();
+        }
+      }
+    }
+
+    if (Context != NULL) {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"STATE: %-10s  RESULT: %-8s  STAGES: %u/%u",
+        Final ? L"COMPLETE" : L"RUNNING",
+        PostDisplayDashboardResultLabel (Context->OverallResult),
+        Context->Stats.StagesExecuted,
+        Context->StageCount
+        );
+    } else {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"STATE: %-10s  RESULT: %-8s",
+        Final ? L"COMPLETE" : L"RUNNING",
+        mDashboardResultKnown
+          ? PostDisplayDashboardResultLabel (mDashboardOverallResult) : L"N/A"
+        );
+    }
+    PostDisplayWriteAt (
+      4, 1, Line,
+      (Context != NULL)
+        ? PostDisplayResultColor (Context->OverallResult)
+        : (mDashboardResultKnown
+            ? PostDisplayResultColor (mDashboardOverallResult)
+            : (Final ? WS_COLOR_WARN : WS_COLOR_BRIGHT))
+      );
+
+    UnicodeSPrint (
+      Line, sizeof (Line), L"PLATFORM  %s",
+      (mPlatformName[0] != L'\0') ? mPlatformName : L"Platform information unavailable"
+      );
+    PostDisplayWriteAt (5, 1, Line, WS_COLOR_NORMAL);
+
+    UnicodeSPrint (
+      Line, sizeof (Line), L"CPU       %s",
+      (mCpuBrand[0] != L'\0') ? mCpuBrand : L"Not reported"
+      );
+    PostDisplayWriteAt (6, 1, Line, WS_COLOR_NORMAL);
+
+    UnicodeSPrint (
+      Line, sizeof (Line), L"GPU PCI   %s",
+      (mGpuPciIdentity[0] != L'\0') ? mGpuPciIdentity : L"Not reported"
+      );
+    PostDisplayWriteAt (7, 1, Line, WS_COLOR_NORMAL);
+
+    UnicodeSPrint (
+      Line, sizeof (Line), L"FIRMWARE  %s %s",
+      (mBiosVendor[0] != L'\0') ? mBiosVendor : L"Vendor N/A",
+      (mBiosVersion[0] != L'\0') ? mBiosVersion : L"Version N/A"
+      );
+    PostDisplayWriteAt (8, 1, Line, WS_COLOR_NORMAL);
+
+    if (!EFI_ERROR (Snapshot.Status)) {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"MEMORY    %Lu MiB conventional  |  %u descriptors",
+        Snapshot.ConventionalPages / 256,
+        Snapshot.DescriptorCount
+        );
+      PostDisplayWriteAt (9, 1, Line, WS_COLOR_NORMAL);
+    } else {
+      UnicodeSPrint (Line, sizeof (Line), L"MEMORY MAP  %r", Snapshot.Status);
+      PostDisplayWriteAt (9, 1, Line, WS_COLOR_WARN);
+    }
+
+    UnicodeSPrint (
+      Line, sizeof (Line), L"BOOT ORDER  %s",
+      (mBootOrderSummary[0] != L'\0') ? mBootOrderSummary : L"Not reported"
+      );
+    PostDisplayWriteAt (10, 1, Line, WS_COLOR_NORMAL);
+
+    PostDisplayWriteAt (
+      11, 1,
+      L"----------------------------------------------------------------------------",
+      WS_COLOR_DIM
+      );
+    PostDisplayWriteAt (12, 1, L"POST SEQUENCE  /  STAGE RESULTS", WS_COLOR_ACCENT);
+
+    VisibleStages = (Context != NULL) ? Context->StageCount : 0;
+    // Reserve the third-last row for the animated active-check indicator.
+    if (mScreenRows > 16) {
+      if (VisibleStages > (UINTN)(mScreenRows - 16)) {
+        VisibleStages = (UINTN)(mScreenRows - 16);
+      }
+    } else {
+      VisibleStages = 0;
+    }
+
+    for (Index = 0; Index < VisibleStages; Index++) {
+      if (mPostLive &&
+          mCurrentStage == (INT32)Context->Stages[Index].Stage) {
+        UnicodeSPrint (
+          Line, sizeof (Line), L"  %02u  %c %-18s  CHECKING",
+          Index + 1,
+          ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+          PostGetStageName (Context->Stages[Index].Stage)
+          );
+        PostDisplayWriteAt (
+          13 + (INT32)Index, 1, Line, WS_COLOR_ACCENT
+          );
+      } else {
+        UnicodeSPrint (
+          Line, sizeof (Line), L"  %02u    %-18s  %s",
+          Index + 1,
+          PostGetStageName (Context->Stages[Index].Stage),
+          PostDisplayResultLabel (Context->Stages[Index].Result)
+          );
+        PostDisplayWriteAt (
+          13 + (INT32)Index, 1, Line,
+          PostDisplayResultColor (Context->Stages[Index].Result)
+          );
+      }
+    }
+
+    if (Context != NULL && VisibleStages < Context->StageCount &&
+        mScreenRows >= 18) {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"  ... %u additional stages omitted",
+        Context->StageCount - VisibleStages
+        );
+      PostDisplayWriteAt (
+        mScreenRows - 2, 1, Line, WS_COLOR_DIM
+        );
+    }
+
+    PostDisplayWriteAt (
+      mScreenRows - 1, 1,
+      L"F2 DIAGNOSTICS   F3 DETAILS   ESC EXIT",
+      WS_COLOR_ACCENT
+      );
+    DEBUG ((
+      DEBUG_INFO,
+      "[NA] Compact POST dashboard rendered: %dx%d; memory-status=%r; visible-stages=%u\n",
+      mScreenCols,
+      mScreenRows,
+      Snapshot.Status,
+      VisibleStages
+      ));
+    return;
+  }
+
+  RightBound = mScreenCols - 2;
+  RightWidth = RightBound - 67 + 1;
+  LeftWidth = RightWidth / 2;
   CpuLeft = 67;
   CpuRight = CpuLeft + LeftWidth - 1;
   GpuLeft = CpuRight + 2;
@@ -2852,6 +3138,89 @@ PostDisplayRefreshDashboard (
   VOID
   )
 {
+  UINTN  Index;
+  UINTN  CompletedStages;
+  UINTN  ProgressPercent;
+  INT32  ProgressWidth;
+  INT32  ProgressColumn;
+  CHAR16 Line[128];
+  STATIC CONST CHAR16 ActivityFrames[] = L"|/-\\";
+
+  //
+  // Compact mode uses a different row map; update its live status in place
+  // instead of drawing the wide dashboard header over the compact layout.
+  //
+  if (mScreenCols < 100 || mScreenRows < 30) {
+    CompletedStages = 0;
+    for (Index = 0; Index < PostStageCount; Index++) {
+      if (mStageCompleted[Index]) {
+        CompletedStages++;
+      }
+    }
+    ProgressPercent = (PostStageCount == 0) ? 0 :
+                      ((CompletedStages >= PostStageCount)
+                        ? 100 : (CompletedStages * 100) / PostStageCount);
+    ProgressWidth = mScreenCols - 8;
+    if (ProgressWidth > 68) {
+      ProgressWidth = 68;
+    }
+    if (ProgressWidth >= 8 && mScreenRows > 15) {
+      ProgressColumn = (mScreenCols - ProgressWidth) / 2;
+      PostDisplayFillRow (3, ProgressColumn, ProgressColumn + ProgressWidth - 1, WS_COLOR_NORMAL);
+      UiRenderDrawProgressBar (
+        3,
+        ProgressColumn,
+        ProgressWidth,
+        (UINT8)ProgressPercent
+        );
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"%c  POST PROGRESS  %u%%  |  %u/%u STAGES",
+        ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+        ProgressPercent,
+        CompletedStages,
+        PostStageCount
+        );
+      PostDisplayFillRow (4, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+      PostDisplayWriteAt (
+        4,
+        (mScreenCols - (INT32)UiRenderStrLen (Line)) / 2,
+        Line,
+        WS_COLOR_ACCENT
+        );
+      if (ProgressWidth >= 12 && mScreenRows > 6) {
+        INT32 SweepWidth;
+        INT32 SweepOffset;
+
+        SweepWidth = (ProgressWidth >= 18) ? 9 : 3;
+        SweepOffset = (INT32)(
+          (mActivityFrame % (UINTN)(ProgressWidth - SweepWidth + 1))
+          );
+        PostDisplayFillRow (
+          5, ProgressColumn, ProgressColumn + ProgressWidth - 1,
+          WS_COLOR_NORMAL
+          );
+        if (UiRenderSetCursor (ProgressColumn + SweepOffset, 5)) {
+          UiRenderColor (WS_COLOR_ACCENT);
+          UiRenderRepeatChar (L'=', SweepWidth);
+          UiRenderResetColor ();
+        }
+      }
+    }
+    if (mCurrentStage >= 0 && mCurrentStage < PostStageCount && mScreenRows > 14) {
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"ACTIVE CHECK  %c  %s",
+        ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+        PostGetStageName ((WS_POST_STAGE)mCurrentStage)
+        );
+      PostDisplayWriteAt (mScreenRows - 3, 1, Line, WS_COLOR_ACCENT);
+    }
+    return;
+  }
+
   PostDisplayDrawDashboardHeader (FALSE, NULL);
   if (mCurrentStage >= 0 && mCurrentStage < PostStageCount) {
     PostDisplayDrawDashboardStage ((UINTN)mCurrentStage, NULL);
@@ -3289,6 +3658,67 @@ PostDisplaySetupPage (
   PostDisplayGetVersion (Version, sizeof (Version));
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  //
+  // Keep setup usable on low-resolution GOP modes. The full split-pane
+  // layout assumes at least 64 columns and 22 rows; smaller modes get a
+  // clipped, single-column page instead of drawing panels off-screen.
+  //
+  if (mScreenCols < 100 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"NA.FIRMWARE SETUP", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (2, 1, Pages[Page], WS_COLOR_ACCENT);
+
+    switch (Page) {
+      case 0:
+        PostDisplayWriteAt (4, 1, L"CPU:", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (4, 7, CpuDetail, WS_COLOR_BRIGHT);
+        PostDisplayWriteAt (5, 1, L"Memory:", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (5, 9, MemoryDetail, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"Version: %s", Version);
+        PostDisplayWriteAt (6, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      case 1:
+        UnicodeSPrint (Line, sizeof (Line), L"POST mode: %s", PostModes[DefaultMode]);
+        PostDisplayWriteAt (4, 1, Line, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"Continue delay: %u sec", ContinueSeconds);
+        PostDisplayWriteAt (5, 1, Line, WS_COLOR_BRIGHT);
+        PostDisplayWriteAt (7, 1, L"Diagnostics are read-only.", WS_COLOR_NORMAL);
+        break;
+
+      case 2:
+        PostDisplayReadSecurityState (
+          SecureBoot, sizeof (SecureBoot),
+          SetupMode, sizeof (SetupMode),
+          Tpm2, sizeof (Tpm2)
+          );
+        UnicodeSPrint (Line, sizeof (Line), L"Secure Boot: %s", SecureBoot);
+        PostDisplayWriteAt (4, 1, Line, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"Setup Mode: %s", SetupMode);
+        PostDisplayWriteAt (5, 1, Line, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"TPM 2.0: %s", Tpm2);
+        PostDisplayWriteAt (6, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      case 3:
+        PostDisplayWriteAt (4, 1, L"Boot options:", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (5, 1, BootDetail, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"POST mode: %s", PostModes[DefaultMode]);
+        PostDisplayWriteAt (7, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      default:
+        PostDisplayWriteAt (4, 1, L"Settings are read-only.", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (5, 1, L"No firmware variables will be changed.", WS_COLOR_NORMAL);
+        break;
+    }
+
+    PostDisplayWriteAt (
+      mScreenRows - 1, 1, L"Left/Right: page  Esc: return", WS_COLOR_ACCENT
+      );
+    return;
+  }
+
   PostDisplayWriteAt (1, 2, L"UEFI", WS_COLOR_BRIGHT);
   PostDisplayDrawFrame (1, 4, mScreenCols - 2, mScreenRows - 2, WS_COLOR_DIM);
 
@@ -3490,6 +3920,74 @@ PostDisplayBiosSetupPage (
   PostDisplayInitPage ();
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  //
+  // The BIOS-style page uses fixed tab and split-pane coordinates. Use a
+  // compact single-column view when the active GOP grid cannot fit them.
+  //
+  if (mScreenCols < 100 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"NA.FIRMWARE BIOS", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (2, 1, Pages[SelectedPage], WS_COLOR_ACCENT);
+
+    switch (SelectedPage) {
+      case 0:
+        PostDisplayWriteAt (4, 1, L"System Information", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (5, 1, CpuDetail, WS_COLOR_BRIGHT);
+        PostDisplayWriteAt (6, 1, MemoryDetail, WS_COLOR_BRIGHT);
+        PostDisplayGetVersion (Version, sizeof (Version));
+        UnicodeSPrint (Line, sizeof (Line), L"Version: %s", Version);
+        PostDisplayWriteAt (7, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      case 1:
+        PostDisplayWriteAt (4, 1, L"POST Stage Results", WS_COLOR_NORMAL);
+        VisibleStages = (Context != NULL) ? Context->StageCount : 0;
+        if (VisibleStages > 5) {
+          VisibleStages = 5;
+        }
+        for (Index = 0; Index < VisibleStages && Index + 5 < (UINTN)mScreenRows - 1; Index++) {
+          UnicodeSPrint (
+            Line, sizeof (Line), L"%-10s %s",
+            PostGetStageName (Context->Stages[Index].Stage),
+            PostDisplayResultLabel (Context->Stages[Index].Result)
+            );
+          PostDisplayWriteAt (5 + (INT32)Index, 1, Line, WS_COLOR_NORMAL);
+        }
+        break;
+
+      case 2:
+        PostDisplayWriteAt (4, 1, L"Boot Configuration", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (5, 1, BootDetail, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"POST mode: %s", PostModes[DefaultMode]);
+        PostDisplayWriteAt (7, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      case 3:
+        PostDisplayReadSecurityState (
+          SecureBoot, sizeof (SecureBoot),
+          SetupMode, sizeof (SetupMode),
+          Tpm2, sizeof (Tpm2)
+          );
+        UnicodeSPrint (Line, sizeof (Line), L"Secure Boot: %s", SecureBoot);
+        PostDisplayWriteAt (4, 1, Line, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"Setup Mode: %s", SetupMode);
+        PostDisplayWriteAt (5, 1, Line, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"TPM 2.0: %s", Tpm2);
+        PostDisplayWriteAt (6, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      default:
+        PostDisplayWriteAt (4, 1, L"Read-only setup; no changes pending.", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (6, 1, L"Esc: return to POST summary", WS_COLOR_NORMAL);
+        break;
+    }
+
+    PostDisplayWriteAt (
+      mScreenRows - 1, 1, L"Left/Right: page  Esc: return", WS_COLOR_ACCENT
+      );
+    return;
+  }
+
   PostDisplayDrawFrame (1, 4, mScreenCols - 2, mScreenRows - 2, WS_COLOR_DIM);
   PostDisplayWriteAt (1, 2, L"BIOS", WS_COLOR_BRIGHT);
 
@@ -3698,6 +4196,27 @@ PostDisplayModeSelection (
   PostDisplayInitPage ();
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  //
+  // The branded splash uses a wide logo/metadata composition. On compact
+  // GOP modes that composition would be clipped, so retain the identity,
+  // build information and diagnostic hint in a legible single-column view.
+  //
+  if (mScreenCols < 100 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"NORTH ASSEMBLY", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (2, 1, L"NA.FIRMWARE", WS_COLOR_ACCENT);
+    PostDisplayGetVersion (Version, sizeof (Version));
+    UnicodeSPrint (VersionLine, sizeof (VersionLine), L"Version: %s", Version);
+    PostDisplayWriteAt (4, 1, VersionLine, WS_COLOR_NORMAL);
+    PostDisplayGetBuildDate (BuildDate, sizeof (BuildDate));
+    PostDisplayWriteAt (5, 1, L"Build:", WS_COLOR_NORMAL);
+    PostDisplayWriteAt (5, 8, BuildDate, WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (
+      mScreenRows - 2, 1, L"F2: Diagnostics", WS_COLOR_ACCENT
+      );
+    return;
+  }
+
   PostDisplayDrawFrame (0, 0, mScreenCols - 1, mScreenRows - 2, WS_COLOR_ACCENT);
 
   PostDisplayWriteAt (1, 2, L"> Initial Screen", WS_COLOR_BRIGHT);
@@ -3777,12 +4296,21 @@ PostDisplayInitialScreen (
   )
 {
   STATIC CONST CHAR16 Frames[] = L"|/-\\";
+  STATIC CONST CHAR16 *Phases[] = {
+    L"PREPARING POST INTERFACE",
+    L"INITIALIZING DIAGNOSTIC VIEW",
+    L"SETTING UP HARDWARE CHECKS",
+    L"READY TO START POST"
+  };
   UINTN                Frame;
+  UINTN                Phase;
   INT32                HelpRow;
   INT32                StatusRow;
   INT32                ProgressColumn;
   INT32                ProgressWidth;
-  CHAR16               Status[64];
+  INT32                SweepColumn;
+  INT32                SweepWidth;
+  CHAR16               Status[80];
 
   PostDisplayModeSelection (PostModeDiagnostic);
   HelpRow = mScreenRows - 3;
@@ -3797,22 +4325,31 @@ PostDisplayInitialScreen (
   } else {
     ProgressColumn = 0;
   }
+  SweepWidth = (ProgressWidth >= 12) ? 9 : 3;
   PostDisplayFillRow (HelpRow, mScreenCols - 20, mScreenCols - 1, WS_COLOR_NORMAL);
 
-  for (Frame = 0; Frame < 12; Frame++) {
+  //
+  // This is an interface-startup animation, not a measurement of hardware
+  // progress. The real POST result and stage counters replace it immediately
+  // when the diagnostic manager starts.
+  //
+  for (Frame = 0; Frame < 20; Frame++) {
+    Phase = Frame / 5;
     UnicodeSPrint (
       Status,
       sizeof (Status),
-      L"INITIALIZING %c  Preparing hardware diagnostics",
-      Frames[Frame % (ARRAY_SIZE (Frames) - 1)]
+      L"%c  %s",
+      Frames[Frame % (ARRAY_SIZE (Frames) - 1)],
+      Phases[Phase]
       );
     PostDisplayFillRow (StatusRow, 0, mScreenCols - 1, WS_COLOR_NORMAL);
     PostDisplayWriteAt (
       StatusRow,
       (mScreenCols - UiRenderStrLen (Status)) / 2,
       Status,
-      WS_COLOR_ACCENT
+      (Frame >= 19) ? WS_COLOR_BRIGHT : WS_COLOR_ACCENT
       );
+
     if (ProgressWidth >= 8) {
       PostDisplayFillRow (
         StatusRow + 1,
@@ -3824,17 +4361,30 @@ PostDisplayInitialScreen (
         StatusRow + 1,
         ProgressColumn,
         ProgressWidth,
-        (UINT8)(((Frame + 1) * 100) / 12)
+        (UINT8)(((Frame + 1) * 100) / 20)
         );
+
+      PostDisplayFillRow (
+        StatusRow + 2,
+        ProgressColumn,
+        ProgressColumn + ProgressWidth - 1,
+        WS_COLOR_NORMAL
+        );
+      SweepColumn = ProgressColumn +
+                    (INT32)((Frame * (UINTN)(ProgressWidth - SweepWidth)) / 19);
+      if (UiRenderSetCursor (SweepColumn, StatusRow + 2)) {
+        UiRenderColor (WS_COLOR_ACCENT);
+        UiRenderRepeatChar (L'#', SweepWidth);
+        UiRenderResetColor ();
+      }
     }
     if (gBS != NULL && gBS->Stall != NULL) {
-      gBS->Stall (100000);
+      gBS->Stall (80000);
     }
   }
 
   DEBUG ((DEBUG_INFO, "[NA] Initial Screen displayed before live POST\n"));
 }
-
 VOID
 PostDisplayDiagnosticHeader (
   IN CONST WS_POST_MANAGER_CONTEXT *Context
@@ -3845,6 +4395,29 @@ PostDisplayDiagnosticHeader (
   PostDisplayInitPage ();
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  if (mScreenCols < 100 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"NA.FIRMWARE DIAGNOSTICS", WS_COLOR_BRIGHT);
+    if (Context != NULL) {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"POST STATUS: %s",
+        PostGetResultName (Context->OverallResult)
+        );
+      PostDisplayWriteAt (2, 1, Line, PostDisplayResultColor (Context->OverallResult));
+      UnicodeSPrint (
+        Line, sizeof (Line), L"CHECKS COMPLETED: %u",
+        Context->Stats.StagesExecuted
+        );
+      PostDisplayWriteAt (4, 1, Line, WS_COLOR_NORMAL);
+    } else {
+      PostDisplayWriteAt (2, 1, L"POST results unavailable", WS_COLOR_WARN);
+    }
+    PostDisplayWriteAt (
+      mScreenRows - 1, 1, L"Esc: return", WS_COLOR_ACCENT
+      );
+    return;
+  }
+
   PostDisplayDrawFrame (1, 2, mScreenCols - 2, mScreenRows - 2, WS_COLOR_ACCENT);
   PostDisplayWriteAt (3, 3, L"UEFI SETUP UTILITY", WS_COLOR_BRIGHT);
   {
@@ -3885,6 +4458,19 @@ PostDisplayBurnInHeader (
   PostDisplayInitPage ();
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  if (mScreenCols < 100 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"NA.FIRMWARE / BURN-IN", WS_COLOR_BRIGHT);
+    UnicodeSPrint (Line, sizeof (Line), L"RUN %02u / %02u", CurrentRun, TotalRuns);
+    PostDisplayWriteAt (2, 1, Line, WS_COLOR_NORMAL);
+    UnicodeSPrint (
+      Line, sizeof (Line), L"STAGE: %s",
+      StageName != NULL ? StageName : L"INITIALIZING"
+      );
+    PostDisplayWriteAt (4, 1, Line, WS_COLOR_ACCENT);
+    return;
+  }
+
   PostDisplayDrawFrame (1, 2, mScreenCols - 2, mScreenRows - 2, WS_COLOR_ACCENT);
   PostDisplayWriteAt (3, 3, L"NA.FIRMWARE / BURN-IN", WS_COLOR_BRIGHT);
   UnicodeSPrint (Line, sizeof (Line), L"RUN %02u / %02u", CurrentRun, TotalRuns);
@@ -3968,6 +4554,22 @@ PostDisplayErrorScreen (
   PostDisplayInitPage ();
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  if (mScreenCols < 100 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"POST FAILURE", WS_COLOR_ERROR);
+    UnicodeSPrint (Line, sizeof (Line), L"POST CODE: %02X", PostCode);
+    PostDisplayWriteAt (2, 1, Line, WS_COLOR_NORMAL);
+    PostDisplayWriteAt (
+      4, 1, DeviceName != NULL ? DeviceName : L"Unknown device",
+      WS_COLOR_BRIGHT
+      );
+    PostDisplayWriteAt (
+      6, 1, Message != NULL ? Message : PostDisplayResultLabel (Result),
+      WS_COLOR_NORMAL
+      );
+    return;
+  }
+
   PostDisplayDrawFrame (1, 2, mScreenCols - 2, mScreenRows - 2, WS_COLOR_ERROR);
   PostDisplayWriteAt (4, 4, L"POST FAILURE", WS_COLOR_ERROR);
   UnicodeSPrint (Line, sizeof (Line), L"POST CODE: %02X", PostCode);

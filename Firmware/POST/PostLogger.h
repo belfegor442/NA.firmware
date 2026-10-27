@@ -28,6 +28,7 @@ typedef enum {
 
 ///
 /// Log destination flags (can be ORed).
+/// Serial is reserved for a platform backend and is not included in ALL.
 ///
 #define WS_LOG_DEST_CONSOLE   0x01
 #define WS_LOG_DEST_DEBUG     0x02
@@ -37,8 +38,7 @@ typedef enum {
 #define WS_LOG_DEST_ALL ( \
   WS_LOG_DEST_CONSOLE |   \
   WS_LOG_DEST_DEBUG   |   \
-  WS_LOG_DEST_MEMORY  |   \
-  WS_LOG_DEST_SERIAL    \
+  WS_LOG_DEST_MEMORY    \
   )
 
 ///

@@ -31,16 +31,13 @@ check() {
 }
 
 find_image() {
-    local fv
-    for fv in "$WS_ROOT"/Build/WSFirmwareQemu/*/FV; do
-        [ -d "$fv" ] || continue
-        [ -f "$fv/OVMF_CODE.fd" ] || continue
-        [ -f "$fv/OVMF_VARS.fd" ] || continue
-        CODE_FD="$fv/OVMF_CODE.fd"
-        VARS_FD="$fv/OVMF_VARS.fd"
-        return 0
-    done
-    return 1
+    local fv="$WS_ROOT/Build/WSFirmwareQemu/DEBUG_${WS_TOOLCHAIN:-GCC}/FV"
+    # Boot only the DEBUG image produced for this toolchain, never stale output.
+    [ -s "$fv/OVMF_CODE.fd" ] || return 1
+    [ -s "$fv/OVMF_VARS.fd" ] || return 1
+    CODE_FD="$fv/OVMF_CODE.fd"
+    VARS_FD="$fv/OVMF_VARS.fd"
+    return 0
 }
 
 echo "========================================"
@@ -93,23 +90,28 @@ stages_ok() {
 check "POST ran all 13 stages" stages_ok
 
 no_fail() {
-    ! grep -qE "OVERALL[[:space:]]+\[FAIL\]" "$SERIAL_LOG" 2>/dev/null
+    # Missing or empty output is not evidence of a successful POST.
+    [ -s "$SERIAL_LOG" ] || return 1
+    grep -qE "POST SEQUENCE( SUMMARY)?" "$SERIAL_LOG" || return 1
+    ! grep -qE "OVERALL[[:space:]]+\[FAIL\]" "$SERIAL_LOG"
 }
 check "No POST stage reported an unexpected failure" no_fail
 
 find_boot_menu_app() {
-    local app
-    for app in "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi; do
-        [ -f "$app" ] && { echo "$app"; return 0; }
-    done
-    return 1
+    local app="$WS_ROOT/Build/WSFirmwareQemu/DEBUG_${WS_TOOLCHAIN:-GCC}/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi"
+    [ -s "$app" ] || return 1
+    printf '%s\n' "$app"
 }
 
 BOOT_MENU_APP="$(find_boot_menu_app)" || BOOT_MENU_APP=""
-check "Standalone boot menu survives missing Windows option and runs diagnostics in QEMU" \
-    python3 "$SCRIPT_DIR/test_boot_menu.py" \
-    --qemu "$(command -v qemu-system-x86_64)" \
-    --code "$CODE_FD" --vars "$VARS_FD" --app "$BOOT_MENU_APP"
+if [ -n "$BOOT_MENU_APP" ]; then
+    check "Standalone boot menu survives missing Windows option and runs diagnostics in QEMU" \
+        python3 "$SCRIPT_DIR/test_boot_menu.py" \
+        --qemu "$(command -v qemu-system-x86_64)" \
+        --code "$CODE_FD" --vars "$VARS_FD" --app "$BOOT_MENU_APP"
+else
+    check "Standalone boot menu artifact exists for QEMU diagnostics" false
+fi
 
 echo ""
 if [ -f "$SERIAL_LOG" ]; then
