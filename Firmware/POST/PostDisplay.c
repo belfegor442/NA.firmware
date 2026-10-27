@@ -2777,13 +2777,102 @@ PostDisplayDrawDashboard (
   INT32                   GpuLeft;
   INT32                   GpuRight;
 
-  RightBound = mScreenCols - 2;
-  RightWidth = RightBound - 67 + 1;
-  LeftWidth = RightWidth / 2;
   if (Context != NULL) {
     mDashboardOverallResult = Context->OverallResult;
     mDashboardResultKnown = TRUE;
   }
+
+  //
+  // The full dashboard is a fixed two-column composition with its right
+  // pane starting at column 67. Do not calculate negative pane widths or
+  // let that layout overlap on 80-column firmware consoles.
+  //
+  if (mScreenCols < 100 || mScreenRows < 30) {
+    UINTN  Index;
+    UINTN  VisibleStages;
+    CHAR16 Line[128];
+    CHAR16 Version[16];
+
+    Status = PostDisplayGetMemorySnapshot (&Snapshot);
+    if (EFI_ERROR (Status)) {
+      Snapshot.Status = Status;
+    }
+    CopyMem (&mDashboardMemorySnapshot, &Snapshot, sizeof (Snapshot));
+
+    UiRenderResetColor ();
+    (VOID)UiRenderClearScreen ();
+    PostDisplayGetVersion (Version, sizeof (Version));
+    PostDisplayWriteAt (0, 1, L"NA.FIRMWARE / POST", WS_COLOR_BRIGHT);
+    UnicodeSPrint (Line, sizeof (Line), L"Version %s | %s", Version, Final ? L"COMPLETE" : L"RUNNING");
+    PostDisplayWriteAt (1, 1, Line, Final ? WS_COLOR_PASS : WS_COLOR_ACCENT);
+
+    if (Context != NULL) {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"Result: %s | Stages: %u/%u",
+        PostDisplayDashboardResultLabel (Context->OverallResult),
+        Context->Stats.StagesExecuted,
+        Context->StageCount
+        );
+    } else {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"Result: %s",
+        mDashboardResultKnown
+          ? PostDisplayDashboardResultLabel (mDashboardOverallResult) : L"N/A"
+        );
+    }
+    PostDisplayWriteAt (3, 1, Line, WS_COLOR_BRIGHT);
+
+    if (!EFI_ERROR (Snapshot.Status)) {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"Memory: %lu MiB conventional",
+        Snapshot.ConventionalPages / 256
+        );
+      PostDisplayWriteAt (4, 1, Line, WS_COLOR_NORMAL);
+      UnicodeSPrint (
+        Line, sizeof (Line), L"Memory descriptors: %u",
+        Snapshot.DescriptorCount
+        );
+      PostDisplayWriteAt (5, 1, Line, WS_COLOR_NORMAL);
+    } else {
+      UnicodeSPrint (Line, sizeof (Line), L"Memory map: %r", Snapshot.Status);
+      PostDisplayWriteAt (4, 1, Line, WS_COLOR_WARN);
+    }
+
+    VisibleStages = (Context != NULL) ? Context->StageCount : 0;
+    if (VisibleStages > (UINTN)(mScreenRows > 9 ? mScreenRows - 9 : 0)) {
+      VisibleStages = (UINTN)(mScreenRows > 9 ? mScreenRows - 9 : 0);
+    }
+    PostDisplayWriteAt (7, 1, L"POST STAGES", WS_COLOR_ACCENT);
+    for (Index = 0; Index < VisibleStages; Index++) {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"%-12s %s",
+        PostGetStageName (Context->Stages[Index].Stage),
+        PostDisplayResultLabel (Context->Stages[Index].Result)
+        );
+      PostDisplayWriteAt (
+        8 + (INT32)Index, 1, Line,
+        PostDisplayResultColor (Context->Stages[Index].Result)
+        );
+    }
+
+    PostDisplayWriteAt (
+      mScreenRows - 1, 1,
+      L"F2: Diagnostics  F3: Details  Esc: Exit",
+      WS_COLOR_ACCENT
+      );
+    DEBUG ((
+      DEBUG_INFO,
+      "[NA] Compact POST dashboard rendered: %dx%d; memory-status=%r\n",
+      mScreenCols,
+      mScreenRows,
+      Snapshot.Status
+      ));
+    return;
+  }
+
+  RightBound = mScreenCols - 2;
+  RightWidth = RightBound - 67 + 1;
+  LeftWidth = RightWidth / 2;
   CpuLeft = 67;
   CpuRight = CpuLeft + LeftWidth - 1;
   GpuLeft = CpuRight + 2;
