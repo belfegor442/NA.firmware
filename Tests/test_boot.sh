@@ -31,16 +31,13 @@ check() {
 }
 
 find_image() {
-    local fv
-    for fv in "$WS_ROOT"/Build/WSFirmwareQemu/*/FV; do
-        [ -d "$fv" ] || continue
-        [ -f "$fv/OVMF_CODE.fd" ] || continue
-        [ -f "$fv/OVMF_VARS.fd" ] || continue
-        CODE_FD="$fv/OVMF_CODE.fd"
-        VARS_FD="$fv/OVMF_VARS.fd"
-        return 0
-    done
-    return 1
+    local fv="$WS_ROOT/Build/WSFirmwareQemu/DEBUG_${WS_TOOLCHAIN:-GCC}/FV"
+    # Boot only the DEBUG image produced for this toolchain, never stale output.
+    [ -s "$fv/OVMF_CODE.fd" ] || return 1
+    [ -s "$fv/OVMF_VARS.fd" ] || return 1
+    CODE_FD="$fv/OVMF_CODE.fd"
+    VARS_FD="$fv/OVMF_VARS.fd"
+    return 0
 }
 
 echo "========================================"
@@ -101,11 +98,9 @@ no_fail() {
 check "No POST stage reported an unexpected failure" no_fail
 
 find_boot_menu_app() {
-    local app
-    for app in "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi; do
-        [ -f "$app" ] && { echo "$app"; return 0; }
-    done
-    return 1
+    local app="$WS_ROOT/Build/WSFirmwareQemu/DEBUG_${WS_TOOLCHAIN:-GCC}/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi"
+    [ -s "$app" ] || return 1
+    printf '%s\n' "$app"
 }
 
 BOOT_MENU_APP="$(find_boot_menu_app)" || BOOT_MENU_APP=""
