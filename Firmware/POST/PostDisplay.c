@@ -4089,12 +4089,21 @@ PostDisplayInitialScreen (
   )
 {
   STATIC CONST CHAR16 Frames[] = L"|/-\\";
+  STATIC CONST CHAR16 *Phases[] = {
+    L"PREPARING POST INTERFACE",
+    L"INITIALIZING DIAGNOSTIC VIEW",
+    L"SETTING UP HARDWARE CHECKS",
+    L"READY TO START POST"
+  };
   UINTN                Frame;
+  UINTN                Phase;
   INT32                HelpRow;
   INT32                StatusRow;
   INT32                ProgressColumn;
   INT32                ProgressWidth;
-  CHAR16               Status[64];
+  INT32                SweepColumn;
+  INT32                SweepWidth;
+  CHAR16               Status[80];
 
   PostDisplayModeSelection (PostModeDiagnostic);
   HelpRow = mScreenRows - 3;
@@ -4109,22 +4118,31 @@ PostDisplayInitialScreen (
   } else {
     ProgressColumn = 0;
   }
+  SweepWidth = (ProgressWidth >= 12) ? 9 : 3;
   PostDisplayFillRow (HelpRow, mScreenCols - 20, mScreenCols - 1, WS_COLOR_NORMAL);
 
-  for (Frame = 0; Frame < 12; Frame++) {
+  //
+  // This is an interface-startup animation, not a measurement of hardware
+  // progress. The real POST result and stage counters replace it immediately
+  // when the diagnostic manager starts.
+  //
+  for (Frame = 0; Frame < 20; Frame++) {
+    Phase = Frame / 5;
     UnicodeSPrint (
       Status,
       sizeof (Status),
-      L"INITIALIZING %c  Preparing hardware diagnostics",
-      Frames[Frame % (ARRAY_SIZE (Frames) - 1)]
+      L"%c  %s",
+      Frames[Frame % (ARRAY_SIZE (Frames) - 1)],
+      Phases[Phase]
       );
     PostDisplayFillRow (StatusRow, 0, mScreenCols - 1, WS_COLOR_NORMAL);
     PostDisplayWriteAt (
       StatusRow,
       (mScreenCols - UiRenderStrLen (Status)) / 2,
       Status,
-      WS_COLOR_ACCENT
+      (Frame >= 19) ? WS_COLOR_BRIGHT : WS_COLOR_ACCENT
       );
+
     if (ProgressWidth >= 8) {
       PostDisplayFillRow (
         StatusRow + 1,
@@ -4136,17 +4154,31 @@ PostDisplayInitialScreen (
         StatusRow + 1,
         ProgressColumn,
         ProgressWidth,
-        (UINT8)(((Frame + 1) * 100) / 12)
+        (UINT8)(((Frame + 1) * 100) / 20)
+        );
+
+      PostDisplayFillRow (
+        StatusRow + 2,
+        ProgressColumn,
+        ProgressColumn + ProgressWidth - 1,
+        WS_COLOR_NORMAL
+        );
+      SweepColumn = ProgressColumn +
+                    (INT32)((Frame * (UINTN)(ProgressWidth - SweepWidth)) / 19);
+      PostDisplayWriteAt (
+        StatusRow + 2,
+        SweepColumn,
+        L"#########",
+        WS_COLOR_ACCENT
         );
     }
     if (gBS != NULL && gBS->Stall != NULL) {
-      gBS->Stall (100000);
+      gBS->Stall (80000);
     }
   }
 
   DEBUG ((DEBUG_INFO, "[NA] Initial Screen displayed before live POST\n"));
 }
-
 VOID
 PostDisplayDiagnosticHeader (
   IN CONST WS_POST_MANAGER_CONTEXT *Context
