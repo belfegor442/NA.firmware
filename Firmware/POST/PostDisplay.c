@@ -2873,7 +2873,7 @@ PostDisplayDrawDashboard (
     }
     if (ProgressWidth >= 8 && mScreenRows > 15) {
       ProgressColumn = (mScreenCols - ProgressWidth) / 2;
-      UiRendererDrawProgressBar (
+      UiRenderDrawProgressBar (
         3,
         ProgressColumn,
         ProgressWidth,
