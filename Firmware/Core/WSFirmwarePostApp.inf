@@ -49,6 +49,7 @@
   ../POST/Stages/PostStageBoot.c
   ../POST/Stages/PostStageComplete.c
   ../POST/PostDisplay.c
+  ../POST/PostNvmeTelemetry.c
   ../POST/PostDisplayFormat.c
   ../POST/PostDisplayEvents.c
   ../POST/PostDiagnostic.c

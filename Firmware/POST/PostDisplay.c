@@ -17,17 +17,16 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/BlockIo.h>
-#include <Protocol/NvmExpressPassthru.h>
 #include <Protocol/SimpleNetwork.h>
 #include <Protocol/UsbIo.h>
 #include <Protocol/Tcg2Protocol.h>
-#include <IndustryStandard/Nvme.h>
 #include <Guid/GlobalVariable.h>
 
 #include "WsPostManager.h"
 #include "PostDiagnosticTypes.h"
 #include "PostDisplayFormat.h"
 #include "PostDisplayEvents.h"
+#include "PostNvmeTelemetry.h"
 #include "../Core/WSFirmwareCore.h"
 #include "../UI/UiRenderer.h"
 #include "../UI/UiTheme.h"
@@ -125,12 +124,6 @@ STATIC UINTN                 mDashboardEventCount;
 STATIC UINT64                mDashboardEventTotal;
 STATIC UINT64                mDashboardStartUs;
 STATIC UINTN         mActivityFrame;
-STATIC EFI_STATUS    mNvmeTemperatureStatus = EFI_NOT_READY;
-STATIC INT16         mNvmeMinimumTemperatureC;
-STATIC INT16         mNvmeMaximumTemperatureC;
-STATIC UINTN         mNvmeControllersRead;
-STATIC UINTN         mNvmeControllersFailed;
-
 STATIC BOOLEAN  mPerfExtended;
 STATIC UINT64   mPerfLastTicks;
 STATIC UINT64   mPerfExtension;
@@ -2333,169 +2326,6 @@ PostDisplayRecordEvent (
   }
 }
 
-EFI_STATUS
-EFIAPI
-PostDisplayReadNvmeTemperature (
-  OUT INT16 *MinimumTemperatureC,
-  OUT INT16 *MaximumTemperatureC,
-  OUT UINTN *ControllersRead,
-  OUT UINTN *ControllersFailed
-  )
-{
-  EFI_STATUS                                  Status;
-  EFI_STATUS                                  ProbeStatus;
-  EFI_HANDLE                                  *Handles;
-  UINTN                                       HandleCount;
-  UINTN                                       Index;
-  EFI_NVM_EXPRESS_PASS_THRU_PROTOCOL          *PassThru;
-  EFI_NVM_EXPRESS_PASS_THRU_COMMAND_PACKET    Packet;
-  EFI_NVM_EXPRESS_COMMAND                     Command;
-  EFI_NVM_EXPRESS_COMPLETION                  Completion;
-  NVME_ADMIN_GET_LOG_PAGE                     GetLogPage;
-  NVME_SMART_HEALTH_INFO_LOG                  *SmartLog;
-  VOID                                        *Allocation;
-  VOID                                        *AlignedBuffer;
-  UINTN                                       Alignment;
-  UINTN                                       AllocationSize;
-  UINTN                                       AlignedAddress;
-  UINT16                                      TemperatureKelvin;
-  INT16                                       TemperatureC;
-  BOOLEAN                                     HasTemperature;
-
-  if (MinimumTemperatureC == NULL || MaximumTemperatureC == NULL ||
-      ControllersRead == NULL || ControllersFailed == NULL) {
-    return EFI_INVALID_PARAMETER;
-  }
-
-  *MinimumTemperatureC = 0;
-  *MaximumTemperatureC = 0;
-  *ControllersRead = 0;
-  *ControllersFailed = 0;
-  Handles = NULL;
-  HandleCount = 0;
-  HasTemperature = FALSE;
-
-  Status = gBS->LocateHandleBuffer (
-                  ByProtocol,
-                  &gEfiNvmExpressPassThruProtocolGuid,
-                  NULL,
-                  &HandleCount,
-                  &Handles
-                  );
-  if (EFI_ERROR (Status) || HandleCount == 0 || Handles == NULL) {
-    mNvmeTemperatureStatus = (Status == EFI_NOT_FOUND || HandleCount == 0)
-                               ? EFI_NOT_FOUND : Status;
-    mNvmeControllersRead = 0;
-    mNvmeControllersFailed = 0;
-    if (Handles != NULL) {
-      gBS->FreePool (Handles);
-    }
-    return mNvmeTemperatureStatus;
-  }
-
-  ProbeStatus = EFI_SUCCESS;
-  for (Index = 0; Index < HandleCount; Index++) {
-    PassThru = NULL;
-    Status = gBS->HandleProtocol (
-                    Handles[Index],
-                    &gEfiNvmExpressPassThruProtocolGuid,
-                    (VOID **)&PassThru
-                    );
-    if (EFI_ERROR (Status) || PassThru == NULL || PassThru->Mode == NULL ||
-        PassThru->PassThru == NULL) {
-      (*ControllersFailed)++;
-      ProbeStatus = EFI_DEVICE_ERROR;
-      continue;
-    }
-
-    Alignment = PassThru->Mode->IoAlign;
-    if (Alignment == 0) {
-      Alignment = 1;
-    }
-    if (((Alignment & (Alignment - 1)) != 0) ||
-        (Alignment - 1) > MAX_UINTN - sizeof (*SmartLog)) {
-      (*ControllersFailed)++;
-      ProbeStatus = EFI_UNSUPPORTED;
-      continue;
-    }
-
-    AllocationSize = sizeof (*SmartLog) + Alignment - 1;
-    Allocation = NULL;
-    Status = gBS->AllocatePool (
-                    EfiBootServicesData,
-                    AllocationSize,
-                    &Allocation
-                    );
-    if (EFI_ERROR (Status)) {
-      (*ControllersFailed)++;
-      ProbeStatus = Status;
-      continue;
-    }
-
-    AlignedAddress = ((UINTN)Allocation + Alignment - 1) & ~(Alignment - 1);
-    AlignedBuffer = (VOID *)AlignedAddress;
-    SmartLog = (NVME_SMART_HEALTH_INFO_LOG *)AlignedBuffer;
-    ZeroMem (SmartLog, sizeof (*SmartLog));
-    ZeroMem (&Packet, sizeof (Packet));
-    ZeroMem (&Command, sizeof (Command));
-    ZeroMem (&Completion, sizeof (Completion));
-    ZeroMem (&GetLogPage, sizeof (GetLogPage));
-
-    GetLogPage.Lid = LID_SMART_INFO;
-    GetLogPage.Numd = (sizeof (*SmartLog) / sizeof (UINT32)) - 1;
-    Command.Cdw0.Opcode = NVME_ADMIN_GET_LOG_PAGE_CMD;
-    Command.Nsid = 0;
-    Command.Flags = CDW10_VALID;
-    CopyMem (&Command.Cdw10, &GetLogPage, sizeof (GetLogPage));
-    Packet.TransferBuffer = SmartLog;
-    Packet.TransferLength = sizeof (*SmartLog);
-    Packet.CommandTimeout = EFI_TIMER_PERIOD_SECONDS (5);
-    Packet.QueueType = NVME_ADMIN_QUEUE;
-    Packet.NvmeCmd = &Command;
-    Packet.NvmeCompletion = &Completion;
-
-    Status = PassThru->PassThru (PassThru, 0, &Packet, NULL);
-    if (!EFI_ERROR (Status)) {
-      TemperatureKelvin = SmartLog->TemperatureSensor[0];
-    }
-    gBS->FreePool (Allocation);
-    if (EFI_ERROR (Status)) {
-      (*ControllersFailed)++;
-      ProbeStatus = Status;
-      continue;
-    }
-
-    if ((TemperatureKelvin == 0) || (TemperatureKelvin == MAX_UINT16)) {
-      (*ControllersFailed)++;
-      ProbeStatus = EFI_NOT_FOUND;
-      continue;
-    }
-
-    TemperatureC = (INT16)TemperatureKelvin - 273;
-    if (!HasTemperature) {
-      *MinimumTemperatureC = TemperatureC;
-      *MaximumTemperatureC = TemperatureC;
-      HasTemperature = TRUE;
-    } else {
-      if (TemperatureC < *MinimumTemperatureC) {
-        *MinimumTemperatureC = TemperatureC;
-      }
-      if (TemperatureC > *MaximumTemperatureC) {
-        *MaximumTemperatureC = TemperatureC;
-      }
-    }
-    (*ControllersRead)++;
-  }
-
-  gBS->FreePool (Handles);
-  mNvmeTemperatureStatus = HasTemperature ? EFI_SUCCESS : ProbeStatus;
-  mNvmeMinimumTemperatureC = *MinimumTemperatureC;
-  mNvmeMaximumTemperatureC = *MaximumTemperatureC;
-  mNvmeControllersRead = *ControllersRead;
-  mNvmeControllersFailed = *ControllersFailed;
-  return mNvmeTemperatureStatus;
-}
-
 STATIC
 VOID
 PostDisplayDrawDashboardFooter (
@@ -2553,8 +2383,13 @@ PostDisplayDrawDashboardInteractivePage (
   CHAR16                  SecureBoot[32];
   CHAR16                  SetupMode[32];
   CHAR16                  Tpm2[32];
+  INT16                   MinimumTemperatureC;
+  INT16                   MaximumTemperatureC;
+  UINTN                   TemperatureControllersRead;
+  UINTN                   TemperatureControllersFailed;
   WS_UI_DASHBOARD_EVENT   *Event;
   EFI_STATUS              Status;
+  EFI_STATUS              TemperatureStatus;
 
   if (!mDashboardMode) {
     return;
@@ -2631,22 +2466,28 @@ PostDisplayDrawDashboardInteractivePage (
         L"Temperature and voltage control are not exposed or modified by this generic UEFI application.",
         WS_COLOR_WARN
         );
-      if (!EFI_ERROR (mNvmeTemperatureStatus)) {
+      TemperatureStatus = PostNvmeTelemetryGetLastResult (
+                            &MinimumTemperatureC,
+                            &MaximumTemperatureC,
+                            &TemperatureControllersRead,
+                            &TemperatureControllersFailed
+                            );
+      if (!EFI_ERROR (TemperatureStatus)) {
         UnicodeSPrint (
           Line,
           sizeof (Line),
           L"NVMe composite temperature: %d-%d C (%u controllers; %u unavailable)",
-          mNvmeMinimumTemperatureC,
-          mNvmeMaximumTemperatureC,
-          mNvmeControllersRead,
-          mNvmeControllersFailed
+          MinimumTemperatureC,
+          MaximumTemperatureC,
+          TemperatureControllersRead,
+          TemperatureControllersFailed
           );
       } else {
         UnicodeSPrint (
           Line,
           sizeof (Line),
           L"NVMe composite temperature: N/A (%r)",
-          mNvmeTemperatureStatus
+          TemperatureStatus
           );
       }
       PostDisplayWriteField (22, 4, mScreenCols - 9, Line, WS_COLOR_NORMAL);
@@ -3146,11 +2987,7 @@ PostDisplayBanner (
   mDashboardResultKnown = FALSE;
   mDashboardOverallResult = PostResultNotPerformed;
   mDashboardStartUs = PostGetTimeUs ();
-  mNvmeTemperatureStatus = EFI_NOT_READY;
-  mNvmeMinimumTemperatureC = 0;
-  mNvmeMaximumTemperatureC = 0;
-  mNvmeControllersRead = 0;
-  mNvmeControllersFailed = 0;
+  PostNvmeTelemetryReset ();
   ZeroMem (mPciDeviceLines, sizeof (mPciDeviceLines));
   mPciDeviceCount = 0;
   mPciReadErrors = 0;

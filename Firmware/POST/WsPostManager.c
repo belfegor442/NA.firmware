@@ -736,7 +736,14 @@ WsPostManagerInitializeMode (
     WS_LOG_DEST_CONSOLE | WS_LOG_DEST_MEMORY
     );
 
-  PostDisplayRegisterEventHandler ();
+  Status = PostDisplayRegisterEventHandler ();
+  if (EFI_ERROR (Status)) {
+    DEBUG ((
+      DEBUG_WARN,
+      "[NA] POST display event bridge registration failed: %r\n",
+      Status
+      ));
+  }
 
   //
   // Load previous POST history. Failure is non-fatal.

@@ -50,6 +50,7 @@
   ../POST/Stages/PostStageBoot.c
   ../POST/Stages/PostStageComplete.c
   ../POST/PostDisplay.c
+  ../POST/PostNvmeTelemetry.c
   ../POST/PostDisplayFormat.c
   ../UI/UiRenderer.c
   ../UI/UiLayout.c

@@ -102,13 +102,11 @@ for (Run = 0; Run < RunCount; Run++) {
 
   Status = WsPostManagerInitializeMode (Mode);
   if (EFI_ERROR (Status)) {
-    Result->Aborted = TRUE;
     return Status;
   }
 
   Status = WsPostManagerGetContext (&Context);
   if (EFI_ERROR (Status)) {
-    Result->Aborted = TRUE;
     return Status;
   }
 

@@ -44,6 +44,7 @@ void __chkstk(void) { }
 #include "../../Firmware/POST/Stages/PostStageComplete.c"
 #include "../../Firmware/POST/PostDisplayFormat.c"
 #include "../../Firmware/POST/PostDisplay.c"
+#include "../../Firmware/POST/PostNvmeTelemetry.c"
 #include "../../Firmware/POST/PostBootPolicy.c"
 #include "../../Firmware/POST/PostHistory.c"
 #include "../../Firmware/POST/PostEvents.c"
@@ -821,8 +822,8 @@ TestEvent_TypeName (
   )
 {
   TEST_ASSERT (
-    StrCmp (PostEventTypeName (PostEventStarted), L"STARTED") == 0,
-    "Event: Started"
+    StrCmp (PostEventTypeName (PostEventStarted), L"POST_STARTED") == 0,
+    "Event: POST started"
     );
   TEST_ASSERT (
     StrCmp (PostEventTypeName (PostEventStageStarted), L"STAGE_STARTED") == 0,
