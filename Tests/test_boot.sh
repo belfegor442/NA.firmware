@@ -93,7 +93,10 @@ stages_ok() {
 check "POST ran all 13 stages" stages_ok
 
 no_fail() {
-    ! grep -qE "OVERALL[[:space:]]+\[FAIL\]" "$SERIAL_LOG" 2>/dev/null
+    # Missing or empty output is not evidence of a successful POST.
+    [ -s "$SERIAL_LOG" ] || return 1
+    grep -qE "POST SEQUENCE( SUMMARY)?" "$SERIAL_LOG" || return 1
+    ! grep -qE "OVERALL[[:space:]]+\[FAIL\]" "$SERIAL_LOG"
 }
 check "No POST stage reported an unexpected failure" no_fail
 
@@ -106,10 +109,14 @@ find_boot_menu_app() {
 }
 
 BOOT_MENU_APP="$(find_boot_menu_app)" || BOOT_MENU_APP=""
-check "Standalone boot menu survives missing Windows option and runs diagnostics in QEMU" \
-    python3 "$SCRIPT_DIR/test_boot_menu.py" \
-    --qemu "$(command -v qemu-system-x86_64)" \
-    --code "$CODE_FD" --vars "$VARS_FD" --app "$BOOT_MENU_APP"
+if [ -n "$BOOT_MENU_APP" ]; then
+    check "Standalone boot menu survives missing Windows option and runs diagnostics in QEMU" \
+        python3 "$SCRIPT_DIR/test_boot_menu.py" \
+        --qemu "$(command -v qemu-system-x86_64)" \
+        --code "$CODE_FD" --vars "$VARS_FD" --app "$BOOT_MENU_APP"
+else
+    check "Standalone boot menu artifact exists for QEMU diagnostics" false
+fi
 
 echo ""
 if [ -f "$SERIAL_LOG" ]; then
