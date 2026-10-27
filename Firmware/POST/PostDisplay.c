@@ -1703,6 +1703,7 @@ PostDisplayDrawDashboardStage (
   INT32          TextColumn;
   INT32          ColumnWidth;
   CHAR16         Line[96];
+  STATIC CONST CHAR16 ActivityFrames[] = L"|/-\\";
 
   if (StageIndex >= PostStageCount) {
     return;
@@ -1738,6 +1739,25 @@ PostDisplayDrawDashboardStage (
             );
     TextColumn += 3;
   }
+  if (mPostLive && mCurrentStage == (INT32)StageIndex &&
+      !mStageCompleted[StageIndex]) {
+    UnicodeSPrint (
+      Line,
+      sizeof (Line),
+      L"%c %-12s CHECKING",
+      ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+      PostGetStageName ((WS_POST_STAGE)StageIndex)
+      );
+    PostDisplayWriteField (
+      Row,
+      Column,
+      ColumnWidth - 2,
+      Line,
+      WS_COLOR_ACCENT
+      );
+    return;
+  }
+
   if (DurationUs != 0 && DurationUs < 1000) {
     UnicodeSPrint (
       Line,
