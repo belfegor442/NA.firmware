@@ -38,3 +38,8 @@ jobs:
           test -f Firmware/POST/Stages/PostStagesCommon.c
           test -f Firmware/POST/Stages/PostStageBoot.c
           test -f Firmware/POST/Stages/PostStageComplete.c
+          grep -Fq '#include "PostStage.h"' Firmware/POST/PostStages.h
+          if grep -Eq 'typedef enum|#define WS_POST_CODE_' Firmware/POST/PostStages.h; then
+            echo "PostStages.h must remain a compatibility wrapper; keep canonical definitions in PostStage.h."
+            exit 1
+          fi
