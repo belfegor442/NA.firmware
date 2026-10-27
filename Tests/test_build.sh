@@ -104,6 +104,8 @@ check "POST startup has multiple named animation phases" grep -Fq 'L"READY TO ST
 check "POST startup animation has bounded frame count" grep -Fq 'Frame < 20' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 check "POST startup sweep uses bounded-width character rendering" grep -Fq "UiRenderRepeatChar (L'#', SweepWidth)" "$WS_ROOT/Firmware/POST/PostDisplay.c"
 check "POST startup labels animation as interface-only progress" grep -Fq 'not a measurement of hardware' "$WS_ROOT/Firmware/POST/PostDisplay.c"
+check "Dashboard animates the active POST stage" grep -Fq 'L"%c %-12s CHECKING"' "$WS_ROOT/Firmware/POST/PostDisplay.c"
+check "Dashboard active-stage animation uses live state" grep -Fq 'mPostLive && mCurrentStage == (INT32)StageIndex' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 check "POST display reports visible stage count in debug output" grep -Fq 'visible-stages=%u' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 check "Boot menu INF declares UEFI application module type" grep -Fq 'MODULE_TYPE                    = UEFI_APPLICATION' "$WS_ROOT/Firmware/Core/WSFirmwareBootMenuApp.inf"
 check "Boot menu INF includes NVMe telemetry source" grep -Fq '../POST/PostNvmeTelemetry.c' "$WS_ROOT/Firmware/Core/WSFirmwareBootMenuApp.inf"
