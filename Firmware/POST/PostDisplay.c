@@ -3289,6 +3289,67 @@ PostDisplaySetupPage (
   PostDisplayGetVersion (Version, sizeof (Version));
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  //
+  // Keep setup usable on low-resolution GOP modes. The full split-pane
+  // layout assumes at least 64 columns and 22 rows; smaller modes get a
+  // clipped, single-column page instead of drawing panels off-screen.
+  //
+  if (mScreenCols < 64 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"NA.FIRMWARE SETUP", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (2, 1, Pages[Page], WS_COLOR_ACCENT);
+
+    switch (Page) {
+      case 0:
+        PostDisplayWriteAt (4, 1, L"CPU:", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (4, 7, CpuDetail, WS_COLOR_BRIGHT);
+        PostDisplayWriteAt (5, 1, L"Memory:", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (5, 9, MemoryDetail, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"Version: %s", Version);
+        PostDisplayWriteAt (6, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      case 1:
+        UnicodeSPrint (Line, sizeof (Line), L"POST mode: %s", PostModes[DefaultMode]);
+        PostDisplayWriteAt (4, 1, Line, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"Continue delay: %u sec", ContinueSeconds);
+        PostDisplayWriteAt (5, 1, Line, WS_COLOR_BRIGHT);
+        PostDisplayWriteAt (7, 1, L"Diagnostics are read-only.", WS_COLOR_NORMAL);
+        break;
+
+      case 2:
+        PostDisplayReadSecurityState (
+          SecureBoot, sizeof (SecureBoot),
+          SetupMode, sizeof (SetupMode),
+          Tpm2, sizeof (Tpm2)
+          );
+        UnicodeSPrint (Line, sizeof (Line), L"Secure Boot: %s", SecureBoot);
+        PostDisplayWriteAt (4, 1, Line, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"Setup Mode: %s", SetupMode);
+        PostDisplayWriteAt (5, 1, Line, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"TPM 2.0: %s", Tpm2);
+        PostDisplayWriteAt (6, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      case 3:
+        PostDisplayWriteAt (4, 1, L"Boot options:", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (5, 1, BootDetail, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"POST mode: %s", PostModes[DefaultMode]);
+        PostDisplayWriteAt (7, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      default:
+        PostDisplayWriteAt (4, 1, L"Settings are read-only.", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (5, 1, L"No firmware variables will be changed.", WS_COLOR_NORMAL);
+        break;
+    }
+
+    PostDisplayWriteAt (
+      mScreenRows - 1, 1, L"Left/Right: page  Esc: return", WS_COLOR_ACCENT
+      );
+    return;
+  }
+
   PostDisplayWriteAt (1, 2, L"UEFI", WS_COLOR_BRIGHT);
   PostDisplayDrawFrame (1, 4, mScreenCols - 2, mScreenRows - 2, WS_COLOR_DIM);
 
@@ -3490,6 +3551,74 @@ PostDisplayBiosSetupPage (
   PostDisplayInitPage ();
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  //
+  // The BIOS-style page uses fixed tab and split-pane coordinates. Use a
+  // compact single-column view when the active GOP grid cannot fit them.
+  //
+  if (mScreenCols < 64 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"NA.FIRMWARE BIOS", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (2, 1, Pages[SelectedPage], WS_COLOR_ACCENT);
+
+    switch (SelectedPage) {
+      case 0:
+        PostDisplayWriteAt (4, 1, L"System Information", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (5, 1, CpuDetail, WS_COLOR_BRIGHT);
+        PostDisplayWriteAt (6, 1, MemoryDetail, WS_COLOR_BRIGHT);
+        PostDisplayGetVersion (Version, sizeof (Version));
+        UnicodeSPrint (Line, sizeof (Line), L"Version: %s", Version);
+        PostDisplayWriteAt (7, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      case 1:
+        PostDisplayWriteAt (4, 1, L"POST Stage Results", WS_COLOR_NORMAL);
+        VisibleStages = (Context != NULL) ? Context->StageCount : 0;
+        if (VisibleStages > 5) {
+          VisibleStages = 5;
+        }
+        for (Index = 0; Index < VisibleStages && Index + 5 < (UINTN)mScreenRows - 1; Index++) {
+          UnicodeSPrint (
+            Line, sizeof (Line), L"%-10s %s",
+            PostGetStageName (Context->Stages[Index].Stage),
+            PostDisplayResultLabel (Context->Stages[Index].Result)
+            );
+          PostDisplayWriteAt (5 + (INT32)Index, 1, Line, WS_COLOR_NORMAL);
+        }
+        break;
+
+      case 2:
+        PostDisplayWriteAt (4, 1, L"Boot Configuration", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (5, 1, BootDetail, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"POST mode: %s", PostModes[DefaultMode]);
+        PostDisplayWriteAt (7, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      case 3:
+        PostDisplayReadSecurityState (
+          SecureBoot, sizeof (SecureBoot),
+          SetupMode, sizeof (SetupMode),
+          Tpm2, sizeof (Tpm2)
+          );
+        UnicodeSPrint (Line, sizeof (Line), L"Secure Boot: %s", SecureBoot);
+        PostDisplayWriteAt (4, 1, Line, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"Setup Mode: %s", SetupMode);
+        PostDisplayWriteAt (5, 1, Line, WS_COLOR_BRIGHT);
+        UnicodeSPrint (Line, sizeof (Line), L"TPM 2.0: %s", Tpm2);
+        PostDisplayWriteAt (6, 1, Line, WS_COLOR_BRIGHT);
+        break;
+
+      default:
+        PostDisplayWriteAt (4, 1, L"Read-only setup; no changes pending.", WS_COLOR_NORMAL);
+        PostDisplayWriteAt (6, 1, L"Esc: return to POST summary", WS_COLOR_NORMAL);
+        break;
+    }
+
+    PostDisplayWriteAt (
+      mScreenRows - 1, 1, L"Left/Right: page  Esc: return", WS_COLOR_ACCENT
+      );
+    return;
+  }
+
   PostDisplayDrawFrame (1, 4, mScreenCols - 2, mScreenRows - 2, WS_COLOR_DIM);
   PostDisplayWriteAt (1, 2, L"BIOS", WS_COLOR_BRIGHT);
 
