@@ -4165,12 +4165,11 @@ PostDisplayInitialScreen (
         );
       SweepColumn = ProgressColumn +
                     (INT32)((Frame * (UINTN)(ProgressWidth - SweepWidth)) / 19);
-      PostDisplayWriteAt (
-        StatusRow + 2,
-        SweepColumn,
-        L"#########",
-        WS_COLOR_ACCENT
-        );
+      if (UiRenderSetCursor (SweepColumn, StatusRow + 2)) {
+        UiRenderColor (WS_COLOR_ACCENT);
+        UiRenderRepeatChar (L'#', SweepWidth);
+        UiRenderResetColor ();
+      }
     }
     if (gBS != NULL && gBS->Stall != NULL) {
       gBS->Stall (80000);
