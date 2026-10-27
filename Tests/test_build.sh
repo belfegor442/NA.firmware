@@ -61,7 +61,7 @@ check "Standalone build worker count is validated" grep -Fq 'WS_BUILD_JOBS must 
 check "Build script uses strict error handling" grep -Fq 'set -euo pipefail' "$WS_ROOT/Scripts/build.sh"
 check "Standalone build uses strict error handling" grep -Fq 'set -euo pipefail' "$WS_ROOT/Scripts/build-app.sh"
 check "Standalone build validates DOS header" grep -Fq 'b"MZ"' "$WS_ROOT/Scripts/build-app.sh"
-check "Standalone build validates PE signature" grep -Fq 'b"PE\\0\\0"' "$WS_ROOT/Scripts/build-app.sh"
+check "Standalone build validates PE signature" grep -Fq 'b"PE\0\0"' "$WS_ROOT/Scripts/build-app.sh"
 check "Standalone build validates x64 machine" grep -Fq 'machine != 0x8664' "$WS_ROOT/Scripts/build-app.sh"
 check "Standalone build validates PE32+" grep -Fq 'magic != 0x20B' "$WS_ROOT/Scripts/build-app.sh"
 check "Standalone build validates EFI application subsystem" grep -Fq 'subsystem != 10' "$WS_ROOT/Scripts/build-app.sh"
