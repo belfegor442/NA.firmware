@@ -3102,6 +3102,68 @@ PostDisplayRefreshDashboard (
   VOID
   )
 {
+  UINTN  Index;
+  UINTN  CompletedStages;
+  UINTN  ProgressPercent;
+  INT32  ProgressWidth;
+  INT32  ProgressColumn;
+  CHAR16 Line[128];
+  STATIC CONST CHAR16 ActivityFrames[] = L"|/-\\";
+
+  //
+  // Compact mode uses a different row map; update its live status in place
+  // instead of drawing the wide dashboard header over the compact layout.
+  //
+  if (mScreenCols < 100 || mScreenRows < 30) {
+    CompletedStages = 0;
+    for (Index = 0; Index < PostStageCount; Index++) {
+      if (mStageCompleted[Index]) {
+        CompletedStages++;
+      }
+    }
+    ProgressPercent = (PostStageCount == 0) ? 0 :
+                      ((CompletedStages >= PostStageCount)
+                        ? 100 : (CompletedStages * 100) / PostStageCount);
+    ProgressWidth = mScreenCols - 8;
+    if (ProgressWidth > 68) {
+      ProgressWidth = 68;
+    }
+    if (ProgressWidth >= 8 && mScreenRows > 15) {
+      ProgressColumn = (mScreenCols - ProgressWidth) / 2;
+      PostDisplayFillRow (3, ProgressColumn, ProgressColumn + ProgressWidth - 1, WS_COLOR_NORMAL);
+      UiRenderDrawProgressBar (
+        3,
+        ProgressColumn,
+        ProgressWidth,
+        (UINT8)ProgressPercent
+        );
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"%c  POST PROGRESS  %u%%",
+        ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+        ProgressPercent
+        );
+      PostDisplayWriteAt (
+        3,
+        ProgressColumn + ((ProgressWidth - (INT32)UiRenderStrLen (Line)) / 2),
+        Line,
+        WS_COLOR_ACCENT
+        );
+    }
+    if (mCurrentStage >= 0 && mCurrentStage < PostStageCount && mScreenRows > 14) {
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"ACTIVE CHECK  %c  %s",
+        ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+        PostGetStageName ((WS_POST_STAGE)mCurrentStage)
+        );
+      PostDisplayWriteAt (mScreenRows - 3, 1, Line, WS_COLOR_ACCENT);
+    }
+    return;
+  }
+
   PostDisplayDrawDashboardHeader (FALSE, NULL);
   if (mCurrentStage >= 0 && mCurrentStage < PostStageCount) {
     PostDisplayDrawDashboardStage ((UINTN)mCurrentStage, NULL);
