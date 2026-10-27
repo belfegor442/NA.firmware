@@ -127,7 +127,7 @@ def fail(message):
 if len(data) < 0x40 or data[:2] != b"MZ":
     fail("missing DOS MZ header")
 pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
-if pe_offset > len(data) - 24 or data[pe_offset:pe_offset + 4] != b"PE\\0\\0":
+if pe_offset > len(data) - 24 or data[pe_offset:pe_offset + 4] != b"PE\0\0":
     fail("missing or out-of-range PE signature")
 machine = struct.unpack_from("<H", data, pe_offset + 4)[0]
 optional_size = struct.unpack_from("<H", data, pe_offset + 20)[0]
