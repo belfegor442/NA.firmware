@@ -3995,6 +3995,29 @@ PostDisplayDiagnosticHeader (
   PostDisplayInitPage ();
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  if (mScreenCols < 64 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"NA.FIRMWARE DIAGNOSTICS", WS_COLOR_BRIGHT);
+    if (Context != NULL) {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"POST STATUS: %s",
+        PostGetResultName (Context->OverallResult)
+        );
+      PostDisplayWriteAt (2, 1, Line, PostDisplayResultColor (Context->OverallResult));
+      UnicodeSPrint (
+        Line, sizeof (Line), L"CHECKS COMPLETED: %u",
+        Context->Stats.StagesExecuted
+        );
+      PostDisplayWriteAt (4, 1, Line, WS_COLOR_NORMAL);
+    } else {
+      PostDisplayWriteAt (2, 1, L"POST results unavailable", WS_COLOR_WARN);
+    }
+    PostDisplayWriteAt (
+      mScreenRows - 1, 1, L"Esc: return", WS_COLOR_ACCENT
+      );
+    return;
+  }
+
   PostDisplayDrawFrame (1, 2, mScreenCols - 2, mScreenRows - 2, WS_COLOR_ACCENT);
   PostDisplayWriteAt (3, 3, L"UEFI SETUP UTILITY", WS_COLOR_BRIGHT);
   {
@@ -4035,6 +4058,19 @@ PostDisplayBurnInHeader (
   PostDisplayInitPage ();
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  if (mScreenCols < 64 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"NA.FIRMWARE / BURN-IN", WS_COLOR_BRIGHT);
+    UnicodeSPrint (Line, sizeof (Line), L"RUN %02u / %02u", CurrentRun, TotalRuns);
+    PostDisplayWriteAt (2, 1, Line, WS_COLOR_NORMAL);
+    UnicodeSPrint (
+      Line, sizeof (Line), L"STAGE: %s",
+      StageName != NULL ? StageName : L"INITIALIZING"
+      );
+    PostDisplayWriteAt (4, 1, Line, WS_COLOR_ACCENT);
+    return;
+  }
+
   PostDisplayDrawFrame (1, 2, mScreenCols - 2, mScreenRows - 2, WS_COLOR_ACCENT);
   PostDisplayWriteAt (3, 3, L"NA.FIRMWARE / BURN-IN", WS_COLOR_BRIGHT);
   UnicodeSPrint (Line, sizeof (Line), L"RUN %02u / %02u", CurrentRun, TotalRuns);
@@ -4118,6 +4154,22 @@ PostDisplayErrorScreen (
   PostDisplayInitPage ();
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  if (mScreenCols < 64 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"POST FAILURE", WS_COLOR_ERROR);
+    UnicodeSPrint (Line, sizeof (Line), L"POST CODE: %02X", PostCode);
+    PostDisplayWriteAt (2, 1, Line, WS_COLOR_NORMAL);
+    PostDisplayWriteAt (
+      4, 1, DeviceName != NULL ? DeviceName : L"Unknown device",
+      WS_COLOR_BRIGHT
+      );
+    PostDisplayWriteAt (
+      6, 1, Message != NULL ? Message : PostDisplayResultLabel (Result),
+      WS_COLOR_NORMAL
+      );
+    return;
+  }
+
   PostDisplayDrawFrame (1, 2, mScreenCols - 2, mScreenRows - 2, WS_COLOR_ERROR);
   PostDisplayWriteAt (4, 4, L"POST FAILURE", WS_COLOR_ERROR);
   UnicodeSPrint (Line, sizeof (Line), L"POST CODE: %02X", PostCode);
