@@ -2835,7 +2835,14 @@ PostDisplayDrawDashboard (
           ? PostDisplayDashboardResultLabel (mDashboardOverallResult) : L"N/A"
         );
     }
-    PostDisplayWriteAt (4, 1, Line, Final ? WS_COLOR_PASS : WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (
+      4, 1, Line,
+      (Context != NULL)
+        ? PostDisplayResultColor (Context->OverallResult)
+        : (mDashboardResultKnown
+            ? PostDisplayResultColor (mDashboardOverallResult)
+            : (Final ? WS_COLOR_WARN : WS_COLOR_BRIGHT))
+      );
 
     UnicodeSPrint (
       Line, sizeof (Line), L"PLATFORM  %s",
