@@ -3827,6 +3827,27 @@ PostDisplayModeSelection (
   PostDisplayInitPage ();
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
+
+  //
+  // The branded splash uses a wide logo/metadata composition. On compact
+  // GOP modes that composition would be clipped, so retain the identity,
+  // build information and diagnostic hint in a legible single-column view.
+  //
+  if (mScreenCols < 64 || mScreenRows < 22) {
+    PostDisplayWriteAt (0, 1, L"NORTH ASSEMBLY", WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (2, 1, L"NA.FIRMWARE", WS_COLOR_ACCENT);
+    PostDisplayGetVersion (Version, sizeof (Version));
+    UnicodeSPrint (VersionLine, sizeof (VersionLine), L"Version: %s", Version);
+    PostDisplayWriteAt (4, 1, VersionLine, WS_COLOR_NORMAL);
+    PostDisplayGetBuildDate (BuildDate, sizeof (BuildDate));
+    PostDisplayWriteAt (5, 1, L"Build:", WS_COLOR_NORMAL);
+    PostDisplayWriteAt (5, 8, BuildDate, WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (
+      mScreenRows - 2, 1, L"F2: Diagnostics", WS_COLOR_ACCENT
+      );
+    return;
+  }
+
   PostDisplayDrawFrame (0, 0, mScreenCols - 1, mScreenRows - 2, WS_COLOR_ACCENT);
 
   PostDisplayWriteAt (1, 2, L"> Initial Screen", WS_COLOR_BRIGHT);
