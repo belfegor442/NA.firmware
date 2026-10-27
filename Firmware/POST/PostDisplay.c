@@ -2615,6 +2615,9 @@ PostDisplayDrawDashboardInteractivePage (
         WS_COLOR_MUTED
         );
       Count = mDashboardEventCount;
+      if (Count > WS_UI_EVENT_CAPACITY) {
+        Count = WS_UI_EVENT_CAPACITY;
+      }
       Start = (mDashboardEventHead + WS_UI_EVENT_CAPACITY - Count) %
               WS_UI_EVENT_CAPACITY;
       Rendered = 0;
