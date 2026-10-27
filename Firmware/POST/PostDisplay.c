@@ -2979,16 +2979,29 @@ PostDisplayDrawDashboard (
     }
 
     for (Index = 0; Index < VisibleStages; Index++) {
-      UnicodeSPrint (
-        Line, sizeof (Line), L"  %02u  %-18s  %s",
-        Index + 1,
-        PostGetStageName (Context->Stages[Index].Stage),
-        PostDisplayResultLabel (Context->Stages[Index].Result)
-        );
-      PostDisplayWriteAt (
-        13 + (INT32)Index, 1, Line,
-        PostDisplayResultColor (Context->Stages[Index].Result)
-        );
+      if (mPostLive &&
+          mCurrentStage == (INT32)Context->Stages[Index].Stage) {
+        UnicodeSPrint (
+          Line, sizeof (Line), L"  %02u  %c %-18s  CHECKING",
+          Index + 1,
+          ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+          PostGetStageName (Context->Stages[Index].Stage)
+          );
+        PostDisplayWriteAt (
+          13 + (INT32)Index, 1, Line, WS_COLOR_ACCENT
+          );
+      } else {
+        UnicodeSPrint (
+          Line, sizeof (Line), L"  %02u    %-18s  %s",
+          Index + 1,
+          PostGetStageName (Context->Stages[Index].Stage),
+          PostDisplayResultLabel (Context->Stages[Index].Result)
+          );
+        PostDisplayWriteAt (
+          13 + (INT32)Index, 1, Line,
+          PostDisplayResultColor (Context->Stages[Index].Result)
+          );
+      }
     }
 
     if (Context != NULL && VisibleStages < Context->StageCount &&
