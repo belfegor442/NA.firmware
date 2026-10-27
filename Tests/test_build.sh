@@ -110,6 +110,8 @@ check "Compact dashboard renders a progress bar" grep -Fq 'UiRenderDrawProgressB
 check "Compact dashboard progress is based on completed stages" grep -Fq 'CompletedStages = Context->Stats.StagesExecuted' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 check "Compact dashboard progress percentage is bounded" grep -Fq '(CompletedStages >= TotalStages)' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 check "Compact dashboard progress animation uses activity frame" grep -Fq 'L"%c  POST PROGRESS  %u%%"' "$WS_ROOT/Firmware/POST/PostDisplay.c"
+check "Compact dashboard animates the active stage" grep -Fq 'L"  %02u  %c %-18s  CHECKING"' "$WS_ROOT/Firmware/POST/PostDisplay.c"
+check "Compact stage animation checks the live stage identity" grep -Fq 'mCurrentStage == (INT32)Context->Stages[Index].Stage' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 check "POST display reports visible stage count in debug output" grep -Fq 'visible-stages=%u' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 check "Boot menu INF declares UEFI application module type" grep -Fq 'MODULE_TYPE                    = UEFI_APPLICATION' "$WS_ROOT/Firmware/Core/WSFirmwareBootMenuApp.inf"
 check "Boot menu INF includes NVMe telemetry source" grep -Fq '../POST/PostNvmeTelemetry.c' "$WS_ROOT/Firmware/Core/WSFirmwareBootMenuApp.inf"
