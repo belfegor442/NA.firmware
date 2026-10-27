@@ -2882,16 +2882,37 @@ PostDisplayDrawDashboard (
       UnicodeSPrint (
         Line,
         sizeof (Line),
-        L"%c  POST PROGRESS  %u%%",
+        L"%c  POST PROGRESS  %u%%  |  %u/%u STAGES",
         ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
-        ProgressPercent
+        ProgressPercent,
+        CompletedStages,
+        TotalStages
         );
+      PostDisplayFillRow (4, 0, mScreenCols - 1, WS_COLOR_NORMAL);
       PostDisplayWriteAt (
-        3,
-        ProgressColumn + ((ProgressWidth - (INT32)UiRenderStrLen (Line)) / 2),
+        4,
+        (mScreenCols - (INT32)UiRenderStrLen (Line)) / 2,
         Line,
         Final ? WS_COLOR_BRIGHT : WS_COLOR_ACCENT
         );
+      if (ProgressWidth >= 12 && mScreenRows > 6) {
+        INT32 SweepWidth;
+        INT32 SweepOffset;
+
+        SweepWidth = (ProgressWidth >= 18) ? 9 : 3;
+        SweepOffset = (INT32)(
+          (mActivityFrame % (UINTN)(ProgressWidth - SweepWidth + 1))
+          );
+        PostDisplayFillRow (
+          5, ProgressColumn, ProgressColumn + ProgressWidth - 1,
+          WS_COLOR_NORMAL
+          );
+        if (UiRenderSetCursor (ProgressColumn + SweepOffset, 5)) {
+          UiRenderColor (WS_COLOR_ACCENT);
+          UiRenderRepeatChar (L'=', SweepWidth);
+          UiRenderResetColor ();
+        }
+      }
     }
 
     if (Context != NULL) {
@@ -3141,16 +3162,37 @@ PostDisplayRefreshDashboard (
       UnicodeSPrint (
         Line,
         sizeof (Line),
-        L"%c  POST PROGRESS  %u%%",
+        L"%c  POST PROGRESS  %u%%  |  %u/%u STAGES",
         ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
-        ProgressPercent
+        ProgressPercent,
+        CompletedStages,
+        PostStageCount
         );
+      PostDisplayFillRow (4, 0, mScreenCols - 1, WS_COLOR_NORMAL);
       PostDisplayWriteAt (
-        3,
-        ProgressColumn + ((ProgressWidth - (INT32)UiRenderStrLen (Line)) / 2),
+        4,
+        (mScreenCols - (INT32)UiRenderStrLen (Line)) / 2,
         Line,
         WS_COLOR_ACCENT
         );
+      if (ProgressWidth >= 12 && mScreenRows > 6) {
+        INT32 SweepWidth;
+        INT32 SweepOffset;
+
+        SweepWidth = (ProgressWidth >= 18) ? 9 : 3;
+        SweepOffset = (INT32)(
+          (mActivityFrame % (UINTN)(ProgressWidth - SweepWidth + 1))
+          );
+        PostDisplayFillRow (
+          5, ProgressColumn, ProgressColumn + ProgressWidth - 1,
+          WS_COLOR_NORMAL
+          );
+        if (UiRenderSetCursor (ProgressColumn + SweepOffset, 5)) {
+          UiRenderColor (WS_COLOR_ACCENT);
+          UiRenderRepeatChar (L'=', SweepWidth);
+          UiRenderResetColor ();
+        }
+      }
     }
     if (mCurrentStage >= 0 && mCurrentStage < PostStageCount && mScreenRows > 14) {
       UnicodeSPrint (
