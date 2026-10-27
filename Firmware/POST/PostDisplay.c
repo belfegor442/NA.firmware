@@ -2796,6 +2796,13 @@ PostDisplayDrawDashboard (
   INT32                   CpuRight;
   INT32                   GpuLeft;
   INT32                   GpuRight;
+  UINTN                   CompletedStages;
+  UINTN                   TotalStages;
+  UINTN                   ProgressPercent;
+  INT32                   ProgressWidth;
+  INT32                   ProgressColumn;
+  UINTN                   ProgressIndex;
+  STATIC CONST CHAR16     ActivityFrames[] = L"|/-\\";
 
   if (Context != NULL) {
     mDashboardOverallResult = Context->OverallResult;
@@ -2838,6 +2845,54 @@ PostDisplayDrawDashboard (
       L"============================================================================",
       WS_COLOR_DIM
       );
+
+    //
+    // Compact animated progress strip. Percentages are derived from recorded
+    // stage completion, never from animation frames or estimated time.
+    //
+    CompletedStages = 0;
+    TotalStages = (Context != NULL && Context->StageCount != 0)
+                    ? Context->StageCount : PostStageCount;
+    for (ProgressIndex = 0; ProgressIndex < PostStageCount; ProgressIndex++) {
+      if (mStageCompleted[ProgressIndex]) {
+        CompletedStages++;
+      }
+    }
+    if (Context != NULL) {
+      CompletedStages = Context->Stats.StagesExecuted;
+    }
+    if (TotalStages == 0) {
+      ProgressPercent = 0;
+    } else {
+      ProgressPercent = (CompletedStages >= TotalStages)
+                          ? 100 : (CompletedStages * 100) / TotalStages;
+    }
+    ProgressWidth = mScreenCols - 8;
+    if (ProgressWidth > 68) {
+      ProgressWidth = 68;
+    }
+    if (ProgressWidth >= 8 && mScreenRows > 15) {
+      ProgressColumn = (mScreenCols - ProgressWidth) / 2;
+      UiRendererDrawProgressBar (
+        3,
+        ProgressColumn,
+        ProgressWidth,
+        (UINT8)ProgressPercent
+        );
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"%c  POST PROGRESS  %u%%",
+        ActivityFrames[mActivityFrame % (ARRAY_SIZE (ActivityFrames) - 1)],
+        ProgressPercent
+        );
+      PostDisplayWriteAt (
+        3,
+        ProgressColumn + ((ProgressWidth - (INT32)UiRenderStrLen (Line)) / 2),
+        Line,
+        Final ? WS_COLOR_BRIGHT : WS_COLOR_ACCENT
+        );
+    }
 
     if (Context != NULL) {
       UnicodeSPrint (
