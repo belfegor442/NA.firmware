@@ -129,6 +129,8 @@ check "POST stages compatibility header has include guard" grep -Fq 'WS_POST_STA
 check "POST event log clamps corrupted ring-buffer count" grep -Fq 'if (Count > WS_UI_EVENT_CAPACITY)' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 check "POST event log prevents dropped-counter underflow" grep -Fq '(mDashboardEventTotal >= Count)' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 check "POST event log bounds count before ring-buffer indexing" grep -Fq 'Count = WS_UI_EVENT_CAPACITY;' "$WS_ROOT/Firmware/POST/PostDisplay.c"
+check "Interactive POST log clamps count before filtering" grep -Fq 'if (Count > WS_UI_EVENT_CAPACITY)' "$WS_ROOT/Firmware/POST/PostDisplay.c"
+check "Interactive POST log keeps ring iteration bounded" grep -Fq 'Count = WS_UI_EVENT_CAPACITY;' "$WS_ROOT/Firmware/POST/PostDisplay.c"
 
 build_firmware() {
     mkdir -p "$WS_ROOT/Build"
