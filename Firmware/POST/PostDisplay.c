@@ -2970,9 +2970,10 @@ PostDisplayDrawDashboard (
     PostDisplayWriteAt (12, 1, L"POST SEQUENCE  /  STAGE RESULTS", WS_COLOR_ACCENT);
 
     VisibleStages = (Context != NULL) ? Context->StageCount : 0;
-    if (mScreenRows > 15) {
-      if (VisibleStages > (UINTN)(mScreenRows - 15)) {
-        VisibleStages = (UINTN)(mScreenRows - 15);
+    // Reserve the third-last row for the animated active-check indicator.
+    if (mScreenRows > 16) {
+      if (VisibleStages > (UINTN)(mScreenRows - 16)) {
+        VisibleStages = (UINTN)(mScreenRows - 16);
       }
     } else {
       VisibleStages = 0;
