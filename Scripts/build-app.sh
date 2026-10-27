@@ -27,12 +27,24 @@ esac
 
 TOOLCHAIN="${WS_TOOLCHAIN:-GCC}"
 JOBS="${WS_BUILD_JOBS:-$(nproc 2>/dev/null || echo 4)}"
+if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: WS_BUILD_JOBS must be a positive integer (got '$JOBS')." >&2
+    exit 2
+fi
+if ! [[ "$TOOLCHAIN" =~ ^[A-Za-z0-9_+-]+$ ]]; then
+    echo "ERROR: invalid WS_TOOLCHAIN value." >&2
+    exit 2
+fi
 DSC_PATH="$WS_ROOT/Platform/QEMU/WSFirmwareQemu.dsc"
 MODULE_PATH="Firmware/Core/WSFirmwareBootMenuApp.inf"
 APP_PATH="$WS_ROOT/Build/WSFirmwareQemu/${BUILD_TARGET}_${TOOLCHAIN}/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi"
 
 if [ -z "$EDK2_ROOT" ]; then
     echo "ERROR: EDK II not found. Run ./Scripts/setup.sh first or set EDK2_ROOT." >&2
+    exit 1
+fi
+if [ ! -f "$EDK2_ROOT/BaseTools/Source/Python/build/build.py" ]; then
+    echo "ERROR: EDK2_ROOT does not contain BaseTools/Source/Python/build/build.py: $EDK2_ROOT" >&2
     exit 1
 fi
 if [ ! -f "$DSC_PATH" ] || [ ! -f "$WS_ROOT/$MODULE_PATH" ] || [ ! -f "$WS_ROOT/Conf/target.txt" ]; then
