@@ -2802,70 +2802,123 @@ PostDisplayDrawDashboard (
     UiRenderResetColor ();
     (VOID)UiRenderClearScreen ();
     PostDisplayGetVersion (Version, sizeof (Version));
-    PostDisplayWriteAt (0, 1, L"NA.FIRMWARE / POST", WS_COLOR_BRIGHT);
-    UnicodeSPrint (Line, sizeof (Line), L"Version %s | %s", Version, Final ? L"COMPLETE" : L"RUNNING");
-    PostDisplayWriteAt (1, 1, Line, Final ? WS_COLOR_PASS : WS_COLOR_ACCENT);
+
+    //
+    // Compact, information-dense console layout. Keep the footer reserved
+    // and never let the stage list overwrite platform telemetry or controls.
+    //
+    PostDisplayWriteAt (0, 1, L"NORTH ASSEMBLY  /  NA.FIRMWARE", WS_COLOR_BRIGHT);
+    UnicodeSPrint (
+      Line, sizeof (Line), L"POST DIAGNOSTIC SYSTEM  |  BUILD %s",
+      Version
+      );
+    PostDisplayWriteAt (1, 1, Line, WS_COLOR_ACCENT);
+    PostDisplayWriteAt (
+      2, 1,
+      L"============================================================================",
+      WS_COLOR_DIM
+      );
 
     if (Context != NULL) {
       UnicodeSPrint (
-        Line, sizeof (Line), L"Result: %s | Stages: %u/%u",
+        Line, sizeof (Line), L"STATE: %-10s  RESULT: %-8s  STAGES: %u/%u",
+        Final ? L"COMPLETE" : L"RUNNING",
         PostDisplayDashboardResultLabel (Context->OverallResult),
         Context->Stats.StagesExecuted,
         Context->StageCount
         );
     } else {
       UnicodeSPrint (
-        Line, sizeof (Line), L"Result: %s",
+        Line, sizeof (Line), L"STATE: %-10s  RESULT: %-8s",
+        Final ? L"COMPLETE" : L"RUNNING",
         mDashboardResultKnown
           ? PostDisplayDashboardResultLabel (mDashboardOverallResult) : L"N/A"
         );
     }
-    PostDisplayWriteAt (3, 1, Line, WS_COLOR_BRIGHT);
+    PostDisplayWriteAt (4, 1, Line, Final ? WS_COLOR_PASS : WS_COLOR_BRIGHT);
+
+    UnicodeSPrint (
+      Line, sizeof (Line), L"PLATFORM  %s",
+      (mPlatformName[0] != L'\\0') ? mPlatformName : L"Platform information unavailable"
+      );
+    PostDisplayWriteAt (5, 1, Line, WS_COLOR_NORMAL);
+
+    UnicodeSPrint (
+      Line, sizeof (Line), L"CPU       %s",
+      (mCpuBrand[0] != L'\\0') ? mCpuBrand : L"Not reported"
+      );
+    PostDisplayWriteAt (6, 1, Line, WS_COLOR_NORMAL);
+
+    UnicodeSPrint (
+      Line, sizeof (Line), L"GPU PCI   %s",
+      (mGpuPciIdentity[0] != L'\\0') ? mGpuPciIdentity : L"Not reported"
+      );
+    PostDisplayWriteAt (7, 1, Line, WS_COLOR_NORMAL);
 
     if (!EFI_ERROR (Snapshot.Status)) {
       UnicodeSPrint (
-        Line, sizeof (Line), L"Memory: %lu MiB conventional",
-        Snapshot.ConventionalPages / 256
-        );
-      PostDisplayWriteAt (4, 1, Line, WS_COLOR_NORMAL);
-      UnicodeSPrint (
-        Line, sizeof (Line), L"Memory descriptors: %u",
+        Line, sizeof (Line), L"MEMORY    %Lu MiB conventional  |  %u descriptors",
+        Snapshot.ConventionalPages / 256,
         Snapshot.DescriptorCount
         );
-      PostDisplayWriteAt (5, 1, Line, WS_COLOR_NORMAL);
+      PostDisplayWriteAt (9, 1, Line, WS_COLOR_NORMAL);
     } else {
-      UnicodeSPrint (Line, sizeof (Line), L"Memory map: %r", Snapshot.Status);
-      PostDisplayWriteAt (4, 1, Line, WS_COLOR_WARN);
+      UnicodeSPrint (Line, sizeof (Line), L"MEMORY MAP  %r", Snapshot.Status);
+      PostDisplayWriteAt (9, 1, Line, WS_COLOR_WARN);
     }
 
+    PostDisplayWriteAt (
+      11, 1,
+      L"----------------------------------------------------------------------------",
+      WS_COLOR_DIM
+      );
+    PostDisplayWriteAt (12, 1, L"POST SEQUENCE  /  STAGE RESULTS", WS_COLOR_ACCENT);
+
     VisibleStages = (Context != NULL) ? Context->StageCount : 0;
-    if (VisibleStages > (UINTN)(mScreenRows > 9 ? mScreenRows - 9 : 0)) {
-      VisibleStages = (UINTN)(mScreenRows > 9 ? mScreenRows - 9 : 0);
+    if (mScreenRows > 15) {
+      if (VisibleStages > (UINTN)(mScreenRows - 15)) {
+        VisibleStages = (UINTN)(mScreenRows - 15);
+      }
+    } else {
+      VisibleStages = 0;
     }
-    PostDisplayWriteAt (7, 1, L"POST STAGES", WS_COLOR_ACCENT);
+
     for (Index = 0; Index < VisibleStages; Index++) {
       UnicodeSPrint (
-        Line, sizeof (Line), L"%-12s %s",
+        Line, sizeof (Line), L"  %02u  %-18s  %s",
+        Index + 1,
         PostGetStageName (Context->Stages[Index].Stage),
         PostDisplayResultLabel (Context->Stages[Index].Result)
         );
       PostDisplayWriteAt (
-        8 + (INT32)Index, 1, Line,
+        13 + (INT32)Index, 1, Line,
         PostDisplayResultColor (Context->Stages[Index].Result)
+        );
+    }
+
+    if (Context != NULL && VisibleStages < Context->StageCount &&
+        mScreenRows >= 18) {
+      UnicodeSPrint (
+        Line, sizeof (Line), L"  ... %u additional stages omitted",
+        Context->StageCount - VisibleStages
+        );
+      PostDisplayWriteAt (
+        mScreenRows - 2, 1, Line, WS_COLOR_DIM
         );
     }
 
     PostDisplayWriteAt (
       mScreenRows - 1, 1,
-      L"F2: Diagnostics  F3: Details  Esc: Exit",
+      L"F2 DIAGNOSTICS   F3 DETAILS   ESC EXIT",
       WS_COLOR_ACCENT
       );
     DEBUG ((
       DEBUG_INFO,
-      "[NA] Compact POST dashboard rendered: %dx%d; memory-status=%r\n",
+      "[NA] Compact POST dashboard rendered: %dx%d; memory-status=%r; visible-stages=%u\n",
       mScreenCols,
       mScreenRows,
-      Snapshot.Status
+      Snapshot.Status,
+      VisibleStages
       ));
     return;
   }
