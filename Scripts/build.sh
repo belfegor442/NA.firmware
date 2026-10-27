@@ -92,26 +92,59 @@ python3 "$EDK2_ROOT/BaseTools/Source/Python/build/build.py" \
 
 OUTPUT_DIR="$WS_ROOT/Build/WSFirmwareQemu/${BUILD_TARGET}_${TOOLCHAIN}"
 APP_FILE="$OUTPUT_DIR/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi"
-FD_FILE=""
-if [ -d "$OUTPUT_DIR/FV" ]; then
-    if [ -f "$OUTPUT_DIR/FV/OVMF_CODE.fd" ]; then
-        FD_FILE="$OUTPUT_DIR/FV/OVMF_CODE.fd"
-    else
-        FD_FILE="$(find "$OUTPUT_DIR/FV" -maxdepth 1 -name '*.fd' -type f 2>/dev/null | head -1 || true)"
-    fi
-fi
-
-if [ -z "$FD_FILE" ]; then
-    echo ""
-    echo "ERROR: Build completed without producing a firmware image."
-    [ -d "$OUTPUT_DIR" ] && find "$OUTPUT_DIR" -name '*.fd' -type f -print
+CODE_FD="$OUTPUT_DIR/FV/OVMF_CODE.fd"
+VARS_FD="$OUTPUT_DIR/FV/OVMF_VARS.fd"
+if [ ! -s "$CODE_FD" ] || [ ! -s "$VARS_FD" ]; then
+    echo "" >&2
+    echo "ERROR: Build completed without both split-pflash firmware images." >&2
+    echo "Expected:" >&2
+    echo "  $CODE_FD" >&2
+    echo "  $VARS_FD" >&2
+    find "$OUTPUT_DIR" -name '*.fd' -type f -print 2>/dev/null || true
     exit 1
 fi
 
 if [ ! -s "$APP_FILE" ]; then
-    echo ""
-    echo "ERROR: Build completed without the standalone UEFI boot-menu application:"
-    echo "  $APP_FILE"
+    echo "" >&2
+    echo "ERROR: Build completed without the standalone UEFI boot-menu application:" >&2
+    echo "  $APP_FILE" >&2
+    exit 1
+fi
+
+# Reject stale, truncated, wrong-architecture, or non-UEFI application files.
+if ! python3 - "$APP_FILE" <<'PY'
+import struct
+import sys
+
+path = sys.argv[1]
+with open(path, "rb") as image:
+    data = image.read()
+
+def fail(message):
+    print(f"ERROR: invalid UEFI application: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+if len(data) < 0x40 or data[:2] != b"MZ":
+    fail("missing DOS MZ header")
+pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
+if pe_offset > len(data) - 24 or data[pe_offset:pe_offset + 4] != b"PE\\0\\0":
+    fail("missing or out-of-range PE signature")
+machine = struct.unpack_from("<H", data, pe_offset + 4)[0]
+optional_size = struct.unpack_from("<H", data, pe_offset + 20)[0]
+optional_offset = pe_offset + 24
+if machine != 0x8664:
+    fail(f"expected x86-64 machine 0x8664, got 0x{machine:04x}")
+if optional_size < 70 or optional_offset + optional_size > len(data):
+    fail("truncated PE32+ optional header")
+magic = struct.unpack_from("<H", data, optional_offset)[0]
+subsystem = struct.unpack_from("<H", data, optional_offset + 68)[0]
+if magic != 0x20B:
+    fail(f"expected PE32+ optional header 0x20b, got 0x{magic:04x}")
+if subsystem != 10:
+    fail(f"expected EFI_APPLICATION subsystem 10, got {subsystem}")
+print("PE/COFF validation: x86-64, PE32+, EFI_APPLICATION")
+PY
+then
     exit 1
 fi
 
