@@ -1934,14 +1934,25 @@ PostDisplayDrawDashboardLogs (
   CHAR16                  Line[192];
   CHAR16                  Title[64];
 
+  //
+  // Keep the ring-buffer view safe even if state is corrupted or partially
+  // initialized. The event total is monotonic, but never trust subtraction
+  // when displaying diagnostics.
+  //
   Count = mDashboardEventCount;
+  if (Count > WS_UI_EVENT_CAPACITY) {
+    Count = WS_UI_EVENT_CAPACITY;
+  }
+
   UnicodeSPrint (
     Title,
     sizeof (Title),
     L"POST EVENT LOG (%u/%u, DROPPED %Lu)",
     Count,
     WS_UI_EVENT_CAPACITY,
-    mDashboardEventTotal - Count
+    (mDashboardEventTotal >= Count)
+      ? (mDashboardEventTotal - Count)
+      : 0
     );
   PostDisplayDrawDashboardPanel (
     67,
