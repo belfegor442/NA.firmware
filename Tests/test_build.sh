@@ -72,6 +72,8 @@ check "Full build requires nonempty OVMF_VARS" grep -Fq '[ ! -s "$VARS_FD" ]' "$
 check "Full build validates UEFI application architecture" grep -Fq 'machine != 0x8664' "$WS_ROOT/Scripts/build.sh"
 check "Full build validates PE32+ application format" grep -Fq 'magic != 0x20B' "$WS_ROOT/Scripts/build.sh"
 check "Full build validates EFI application subsystem" grep -Fq 'subsystem != 10' "$WS_ROOT/Scripts/build.sh"
+check "Build summary reports the actual CODE firmware path" grep -Fq 'echo "Firmware code image: $CODE_FD"' "$WS_ROOT/Scripts/build.sh"
+check "Build summary reports the actual VARS firmware path" grep -Fq 'echo "Firmware variable image: $VARS_FD"' "$WS_ROOT/Scripts/build.sh"
 check "Build tests select exact DEBUG firmware output" grep -Fq 'Build/WSFirmwareQemu/DEBUG_${TOOLCHAIN}/FV' "$WS_ROOT/Tests/test_build.sh"
 check "Boot tests select exact DEBUG firmware output" grep -Fq 'Build/WSFirmwareQemu/DEBUG_${WS_TOOLCHAIN:-GCC}/FV' "$WS_ROOT/Tests/test_boot.sh"
 check "Boot tests require a nonempty serial log" grep -Fq '[ -s "$SERIAL_LOG" ]' "$WS_ROOT/Tests/test_boot.sh"
