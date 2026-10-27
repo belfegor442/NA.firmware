@@ -3384,7 +3384,7 @@ PostDisplaySetupPage (
   // layout assumes at least 64 columns and 22 rows; smaller modes get a
   // clipped, single-column page instead of drawing panels off-screen.
   //
-  if (mScreenCols < 80 || mScreenRows < 22) {
+  if (mScreenCols < 100 || mScreenRows < 22) {
     PostDisplayWriteAt (0, 1, L"NA.FIRMWARE SETUP", WS_COLOR_BRIGHT);
     PostDisplayWriteAt (2, 1, Pages[Page], WS_COLOR_ACCENT);
 
@@ -3645,7 +3645,7 @@ PostDisplayBiosSetupPage (
   // The BIOS-style page uses fixed tab and split-pane coordinates. Use a
   // compact single-column view when the active GOP grid cannot fit them.
   //
-  if (mScreenCols < 80 || mScreenRows < 22) {
+  if (mScreenCols < 100 || mScreenRows < 22) {
     PostDisplayWriteAt (0, 1, L"NA.FIRMWARE BIOS", WS_COLOR_BRIGHT);
     PostDisplayWriteAt (2, 1, Pages[SelectedPage], WS_COLOR_ACCENT);
 
@@ -3922,7 +3922,7 @@ PostDisplayModeSelection (
   // GOP modes that composition would be clipped, so retain the identity,
   // build information and diagnostic hint in a legible single-column view.
   //
-  if (mScreenCols < 80 || mScreenRows < 22) {
+  if (mScreenCols < 100 || mScreenRows < 22) {
     PostDisplayWriteAt (0, 1, L"NORTH ASSEMBLY", WS_COLOR_BRIGHT);
     PostDisplayWriteAt (2, 1, L"NA.FIRMWARE", WS_COLOR_ACCENT);
     PostDisplayGetVersion (Version, sizeof (Version));
@@ -4085,7 +4085,7 @@ PostDisplayDiagnosticHeader (
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
 
-  if (mScreenCols < 80 || mScreenRows < 22) {
+  if (mScreenCols < 100 || mScreenRows < 22) {
     PostDisplayWriteAt (0, 1, L"NA.FIRMWARE DIAGNOSTICS", WS_COLOR_BRIGHT);
     if (Context != NULL) {
       UnicodeSPrint (
@@ -4148,7 +4148,7 @@ PostDisplayBurnInHeader (
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
 
-  if (mScreenCols < 80 || mScreenRows < 22) {
+  if (mScreenCols < 100 || mScreenRows < 22) {
     PostDisplayWriteAt (0, 1, L"NA.FIRMWARE / BURN-IN", WS_COLOR_BRIGHT);
     UnicodeSPrint (Line, sizeof (Line), L"RUN %02u / %02u", CurrentRun, TotalRuns);
     PostDisplayWriteAt (2, 1, Line, WS_COLOR_NORMAL);
@@ -4244,7 +4244,7 @@ PostDisplayErrorScreen (
   UiRenderResetColor ();
   (VOID)UiRenderClearScreen ();
 
-  if (mScreenCols < 80 || mScreenRows < 22) {
+  if (mScreenCols < 100 || mScreenRows < 22) {
     PostDisplayWriteAt (0, 1, L"POST FAILURE", WS_COLOR_ERROR);
     UnicodeSPrint (Line, sizeof (Line), L"POST CODE: %02X", PostCode);
     PostDisplayWriteAt (2, 1, Line, WS_COLOR_NORMAL);
