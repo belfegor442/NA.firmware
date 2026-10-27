@@ -120,40 +120,25 @@ else
 fi
 
 find_image() {
-    local fv
-    for fv in "$WS_ROOT"/Build/WSFirmwareQemu/*/FV; do
-        [ -d "$fv" ] || continue
-        # The QEMU boot tests use split pflash and require both files.
-        # A lone .fd file is not a bootable artifact for this test suite.
-        if [ -f "$fv/OVMF_CODE.fd" ] && [ -f "$fv/OVMF_VARS.fd" ]; then
-            return 0
-        fi
-    done
-    return 1
+    local fv="$WS_ROOT/Build/WSFirmwareQemu/DEBUG_${TOOLCHAIN}/FV"
+    # Only accept artifacts from the exact DEBUG build this test just ran;
+    # stale RELEASE/NOOPT output must never make a failed build look healthy.
+    [ -s "$fv/OVMF_CODE.fd" ] && [ -s "$fv/OVMF_VARS.fd" ]
 }
 
 find_test_app() {
-    local app
-    for app in "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/Firmware/Core/WsPostTestApp/OUTPUT/WsPostTestApp.efi; do
-        [ -f "$app" ] && return 0
-    done
-    return 1
+    local app="$WS_ROOT/Build/WSFirmwareQemu/DEBUG_${TOOLCHAIN}/X64/Firmware/Core/WsPostTestApp/OUTPUT/WsPostTestApp.efi"
+    [ -s "$app" ]
 }
 
 find_post_app() {
-    local app
-    for app in "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/Firmware/Core/WSFirmwarePostApp/OUTPUT/WSFirmwarePostApp.efi; do
-        [ -f "$app" ] && return 0
-    done
-    return 1
+    local app="$WS_ROOT/Build/WSFirmwareQemu/DEBUG_${TOOLCHAIN}/X64/Firmware/Core/WSFirmwarePostApp/OUTPUT/WSFirmwarePostApp.efi"
+    [ -s "$app" ]
 }
 
 find_boot_menu_app() {
-    local app
-    for app in "$WS_ROOT"/Build/WSFirmwareQemu/*/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi; do
-        [ -f "$app" ] && return 0
-    done
-    return 1
+    local app="$WS_ROOT/Build/WSFirmwareQemu/DEBUG_${TOOLCHAIN}/X64/Firmware/Core/WSFirmwareBootMenuApp/OUTPUT/WSFirmwareBootMenuApp.efi"
+    [ -s "$app" ]
 }
 
 check "Firmware image (.fd) is generated" find_image
