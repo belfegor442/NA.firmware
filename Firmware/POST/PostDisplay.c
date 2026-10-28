@@ -3778,18 +3778,13 @@ PostDisplayInitialScreen (
 {
   STATIC CONST CHAR16 Spinner[] = L"|/-\\\\";
   STATIC CONST CHAR16 Glyphs[]  = L"0123456789ABCDEF#$%&*+=<>[]{}";
-  STATIC CONST CHAR16 *LogoParts[] = {
-    L"N",
-    L"NA",
-    L"NA.",
-    L"NA.FI",
-    L"NA.FIRM",
-    L"NA.FIRMWARE"
-  };
+  STATIC CONST CHAR16 Logo[] = L"NA.FIRMWARE";
   UINTN  Frame;
   UINTN  Index;
   UINTN  GlyphIndex;
-  UINTN  LogoIndex;
+  UINTN  LogoLength;
+  UINTN  SettledCharacters;
+  CHAR16 LogoBuffer[24];
   INT32  HelpRow;
   INT32  StatusRow;
   INT32  ProgressColumn;
@@ -3827,8 +3822,6 @@ PostDisplayInitialScreen (
   // measurements. The actual POST starts after this screen returns.
   //
   for (Frame = 0; Frame < 24; Frame++) {
-    LogoIndex = (Frame < 12) ? (Frame / 2) : ARRAY_SIZE (LogoParts) - 1;
-
     PostDisplayFillRow (StatusRow - 4, 0, mScreenCols - 1, WS_COLOR_NORMAL);
     PostDisplayFillRow (StatusRow - 3, 0, mScreenCols - 1, WS_COLOR_NORMAL);
     PostDisplayFillRow (StatusRow - 2, 0, mScreenCols - 1, WS_COLOR_NORMAL);
@@ -3843,25 +3836,29 @@ PostDisplayInitialScreen (
         );
     }
 
-    if (LogoIndex >= ARRAY_SIZE (LogoParts)) {
-      LogoIndex = ARRAY_SIZE (LogoParts) - 1;
+    //
+    // Resolve the logo one character at a time. Unresolved positions cycle
+    // through a deterministic glyph alphabet; settled positions remain
+    // stable so the word visibly assembles instead of merely blinking.
+    //
+    LogoLength = ARRAY_SIZE (Logo) - 1;
+    SettledCharacters = (Frame < LogoLength) ? Frame : LogoLength;
+    for (Index = 0; Index < LogoLength; Index++) {
+      if (Index < SettledCharacters) {
+        LogoBuffer[Index] = Logo[Index];
+      } else {
+        GlyphIndex = (Frame * 13 + Index * 7 + (Frame ^ Index)) %
+                     (ARRAY_SIZE (Glyphs) - 1);
+        LogoBuffer[Index] = Glyphs[GlyphIndex];
+      }
     }
-    if (Frame < 12) {
-      UnicodeSPrint (
-        Status,
-        sizeof (Status),
-        L"%s%c",
-        LogoParts[LogoIndex],
-        Spinner[Frame % (ARRAY_SIZE (Spinner) - 1)]
-        );
+    if (Frame < LogoLength) {
+      LogoBuffer[LogoLength] = Spinner[Frame % (ARRAY_SIZE (Spinner) - 1)];
+      LogoBuffer[LogoLength + 1] = L'\0';
     } else {
-      UnicodeSPrint (
-        Status,
-        sizeof (Status),
-        L"%s",
-        LogoParts[LogoIndex]
-        );
+      LogoBuffer[LogoLength] = L'\0';
     }
+    UnicodeSPrint (Status, sizeof (Status), L"%s", LogoBuffer);
     PostDisplayWriteAt (
       StatusRow - 2,
       (mScreenCols - UiRenderStrLen (Status)) / 2,
