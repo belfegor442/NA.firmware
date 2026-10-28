@@ -3776,15 +3776,33 @@ PostDisplayInitialScreen (
   VOID
   )
 {
-  STATIC CONST CHAR16 Frames[] = L"|/-\\";
-  UINTN                Frame;
-  INT32                HelpRow;
-  INT32                StatusRow;
-  INT32                ProgressColumn;
-  INT32                ProgressWidth;
-  CHAR16               Status[64];
+  STATIC CONST CHAR16 Spinner[] = L"|/-\\\\";
+  STATIC CONST CHAR16 Glyphs[]  = L"0123456789ABCDEF#$%&*+=<>[]{}";
+  STATIC CONST CHAR16 *LogoParts[] = {
+    L"N",
+    L"NA",
+    L"NA.",
+    L"NA.FI",
+    L"NA.FIRM",
+    L"NA.FIRMWARE"
+  };
+  UINTN  Frame;
+  UINTN  Index;
+  UINTN  GlyphIndex;
+  UINTN  LogoIndex;
+  INT32  HelpRow;
+  INT32  StatusRow;
+  INT32  ProgressColumn;
+  INT32  ProgressWidth;
+  INT32  ScanColumn;
+  INT32  StreamColumn;
+  INT32  StreamWidth;
+  CHAR16 Status[80];
+  CHAR16 Stream[80];
+  CHAR16 FrameLine[48];
 
   PostDisplayModeSelection (PostModeDiagnostic);
+
   HelpRow = mScreenRows - 3;
   StatusRow = (mScreenRows >= 36) ? mScreenRows - 9 :
               ((mScreenRows >= 25) ? mScreenRows - 8 : mScreenRows - 5);
@@ -3792,47 +3810,148 @@ PostDisplayInitialScreen (
   if (ProgressWidth > 60) {
     ProgressWidth = 60;
   }
-  if (ProgressWidth > 0) {
-    ProgressColumn = (mScreenCols - ProgressWidth) / 2;
-  } else {
-    ProgressColumn = 0;
+  ProgressColumn = (ProgressWidth > 0) ? (mScreenCols - ProgressWidth) / 2 : 0;
+  StreamWidth = mScreenCols - 8;
+  if (StreamWidth > 64) {
+    StreamWidth = 64;
   }
-  PostDisplayFillRow (HelpRow, mScreenCols - 20, mScreenCols - 1, WS_COLOR_NORMAL);
+  if (StreamWidth < 8) {
+    StreamWidth = 0;
+  }
+  StreamColumn = (mScreenCols - StreamWidth) / 2;
+  PostDisplayFillRow (HelpRow, 0, mScreenCols - 1, WS_COLOR_NORMAL);
 
-  for (Frame = 0; Frame < 12; Frame++) {
+  //
+  // Short, presentation-only boot animation. The changing hexadecimal
+  // characters below describe UI frames, not physical memory or hardware
+  // measurements. The actual POST starts after this screen returns.
+  //
+  for (Frame = 0; Frame < 24; Frame++) {
+    LogoIndex = (Frame < 12) ? (Frame / 2) : ARRAY_SIZE (LogoParts) - 1;
+
+    PostDisplayFillRow (StatusRow - 4, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+    PostDisplayFillRow (StatusRow - 3, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+    PostDisplayFillRow (StatusRow - 2, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+    PostDisplayFillRow (StatusRow - 1, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+
+    if (mScreenRows >= 22) {
+      PostDisplayWriteAt (
+        StatusRow - 4,
+        (mScreenCols - UiRenderStrLen (L"NORTH ASSEMBLY / SYSTEM FIRMWARE")) / 2,
+        L"NORTH ASSEMBLY / SYSTEM FIRMWARE",
+        WS_COLOR_MUTED
+        );
+    }
+
+    if (LogoIndex >= ARRAY_SIZE (LogoParts)) {
+      LogoIndex = ARRAY_SIZE (LogoParts) - 1;
+    }
+    if (Frame < 12) {
+      UnicodeSPrint (
+        Status,
+        sizeof (Status),
+        L"%s%c",
+        LogoParts[LogoIndex],
+        Spinner[Frame % (ARRAY_SIZE (Spinner) - 1)]
+        );
+    } else {
+      UnicodeSPrint (
+        Status,
+        sizeof (Status),
+        L"%s",
+        LogoParts[LogoIndex]
+        );
+    }
+    PostDisplayWriteAt (
+      StatusRow - 2,
+      (mScreenCols - UiRenderStrLen (Status)) / 2,
+      Status,
+      WS_COLOR_BRIGHT
+      );
+
     UnicodeSPrint (
       Status,
       sizeof (Status),
-      L"INITIALIZING %c  Preparing hardware diagnostics",
-      Frames[Frame % (ARRAY_SIZE (Frames) - 1)]
+      L"CHARACTER MATRIX  /  FRAME %02u OF 24",
+      Frame + 1
       );
-    PostDisplayFillRow (StatusRow, 0, mScreenCols - 1, WS_COLOR_NORMAL);
     PostDisplayWriteAt (
-      StatusRow,
+      StatusRow - 1,
       (mScreenCols - UiRenderStrLen (Status)) / 2,
       Status,
       WS_COLOR_ACCENT
       );
-    if (ProgressWidth >= 8) {
-      PostDisplayFillRow (
-        StatusRow + 1,
-        ProgressColumn,
-        ProgressColumn + ProgressWidth - 1,
-        WS_COLOR_NORMAL
+
+    //
+    // A moving scan marker and deterministic glyph stream add visible
+    // character motion without claiming to show live hardware telemetry.
+    //
+    if (StreamWidth > 0) {
+      for (Index = 0; Index < StreamWidth; Index++) {
+        GlyphIndex = (Frame * 7 + Index * 11 + (Index ^ Frame)) %
+                     (ARRAY_SIZE (Glyphs) - 1);
+        Stream[Index] = Glyphs[GlyphIndex];
+      }
+      Stream[StreamWidth] = L'\\0';
+      PostDisplayWriteAt (
+        StatusRow,
+        StreamColumn,
+        Stream,
+        WS_COLOR_MUTED
         );
-      UiRenderDrawProgressBar (
-        StatusRow + 1,
-        ProgressColumn,
-        ProgressWidth,
-        (UINT8)(((Frame + 1) * 100) / 12)
+
+      ScanColumn = StreamColumn + (INT32)((Frame * 3) % StreamWidth);
+      PostDisplayWriteAt (
+        StatusRow,
+        ScanColumn,
+        L"█",
+        WS_COLOR_BRIGHT
         );
     }
+
+    UnicodeSPrint (
+      FrameLine,
+      sizeof (FrameLine),
+      L"UI FRAME 0x%02X  %c  NA.FIRMWARE",
+      Frame,
+      Spinner[Frame % (ARRAY_SIZE (Spinner) - 1)]
+      );
+    PostDisplayFillRow (StatusRow + 1, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+    PostDisplayWriteAt (
+      StatusRow + 1,
+      (mScreenCols - UiRenderStrLen (FrameLine)) / 2,
+      FrameLine,
+      WS_COLOR_NORMAL
+      );
+
+    //
+    // This is a visual sequence, not a fake POST percentage. Keep it short
+    // so it does not materially delay hardware checks.
+    //
     if (gBS != NULL && gBS->Stall != NULL) {
-      gBS->Stall (100000);
+      gBS->Stall (25000);
     }
   }
 
-  DEBUG ((DEBUG_INFO, "[NA] Initial Screen displayed before live POST\n"));
+  //
+  // Clear transient glyph noise and leave a stable hand-off message.
+  //
+  PostDisplayFillRow (StatusRow, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+  PostDisplayFillRow (StatusRow + 1, 0, mScreenCols - 1, WS_COLOR_NORMAL);
+  PostDisplayWriteAt (
+    StatusRow,
+    (mScreenCols - UiRenderStrLen (L"DISPLAY READY  /  STARTING HARDWARE POST")) / 2,
+    L"DISPLAY READY  /  STARTING HARDWARE POST",
+    WS_COLOR_ACCENT
+    );
+  PostDisplayWriteAt (
+    StatusRow + 1,
+    (mScreenCols - UiRenderStrLen (L"Diagnostics will report observed results only.")) / 2,
+    L"Diagnostics will report observed results only.",
+    WS_COLOR_MUTED
+    );
+
+  DEBUG ((DEBUG_INFO, "[NA] Initial screen character animation completed\n"));
 }
 
 VOID
