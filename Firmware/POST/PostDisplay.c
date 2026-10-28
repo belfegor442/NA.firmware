@@ -3904,7 +3904,7 @@ PostDisplayInitialScreen (
       PostDisplayWriteAt (
         StatusRow,
         ScanColumn,
-        L"█",
+        L"#",
         WS_COLOR_BRIGHT
         );
     }
