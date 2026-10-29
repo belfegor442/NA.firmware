@@ -21,6 +21,7 @@
   DebugLib
   MemoryAllocationLib
   PrintLib
+  SerialPortLib
   TimerLib
   UefiApplicationEntryPoint
   UefiBootServicesTableLib

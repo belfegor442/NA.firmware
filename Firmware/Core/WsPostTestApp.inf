@@ -27,6 +27,7 @@
   BaseLib
   BaseMemoryLib
   TimerLib
+  SerialPortLib
 
 [Packages]
   MdePkg/MdePkg.dec

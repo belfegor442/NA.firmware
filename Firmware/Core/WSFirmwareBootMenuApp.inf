@@ -23,6 +23,7 @@
   DevicePathLib
   MemoryAllocationLib
   PrintLib
+  SerialPortLib
   TimerLib
   UefiApplicationEntryPoint
   UefiBootManagerLib

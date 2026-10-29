@@ -2,7 +2,7 @@
  *  POST Logger for WS.firmware
  *
  *  Provides leveled logging for the POST sequence.
- *  Supports console, debug, and memory buffer destinations.
+ *  Supports console, serial, debug, and memory buffer destinations.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
  *

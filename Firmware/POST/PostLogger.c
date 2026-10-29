@@ -1,7 +1,7 @@
 /** @file
  *  POST Logger Implementation
  *
- *  Provides leveled logging with console, debug, and memory buffer
+ *  Provides leveled logging with console, serial, debug, and memory buffer
  *  destinations.
  *
  *  Copyright (c) 2024, WS.firmware contributors. All rights reserved.
@@ -15,6 +15,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/SerialPortLib.h>
 
 #include "PostDisplay.h"
 #include "PostLogger.h"
@@ -28,6 +29,63 @@ STATIC UINT8              mDestFlags = WS_LOG_DEST_CONSOLE;
 STATIC WS_POST_LOG_ENTRY  mLogBuffer[WS_POST_LOG_MAX_ENTRIES];
 STATIC UINTN              mLogHead = 0;
 STATIC UINTN              mLogCount = 0;
+
+STATIC
+VOID
+PostLoggerWriteSerial (
+  IN WS_POST_LOG_LEVEL Level,
+  IN UINT8             PostCode,
+  IN CONST CHAR16      *Message
+  )
+{
+  STATIC CONST CHAR8 *LevelNames[PostLogLevelCount] = {
+    "QUIET", "INFO", "VERBOSE", "DEBUG", "TRACE"
+  };
+  CHAR8  Buffer[WS_POST_LOG_MESSAGE_MAX + 32];
+  UINTN  Index;
+  UINTN  Length;
+  UINTN  Written;
+  CHAR16 Character;
+
+  if (PostCode != 0) {
+    Length = (UINTN)AsciiSPrint (
+                      Buffer,
+                      sizeof (Buffer),
+                      "[POST %02X %a] ",
+                      PostCode,
+                      LevelNames[Level]
+                      );
+  } else {
+    Length = (UINTN)AsciiSPrint (
+                      Buffer,
+                      sizeof (Buffer),
+                      "[POST %a] ",
+                      LevelNames[Level]
+                      );
+  }
+  if (Length >= sizeof (Buffer)) {
+    Length = sizeof (Buffer) - 1;
+  }
+
+  for (Index = 0;
+       Message[Index] != L'\0' && Length < sizeof (Buffer) - 3;
+       Index++) {
+    Character = Message[Index];
+    Buffer[Length++] = (Character <= 0x7F) ? (CHAR8)Character : '?';
+  }
+  Buffer[Length++] = '\r';
+  Buffer[Length++] = '\n';
+
+  Written = SerialPortWrite ((UINT8 *)Buffer, Length);
+  if (Written != Length) {
+    DEBUG ((
+      DEBUG_WARN,
+      "[POST] Serial log write incomplete: wrote %u of %u bytes\n",
+      Written,
+      Length
+      ));
+  }
+}
 
 /**
   Normalize a log level supplied by a caller.
@@ -71,6 +129,19 @@ PostLoggerInit (
   mLogCount = 0;
 
   ZeroMem (mLogBuffer, sizeof (mLogBuffer));
+
+  if ((mDestFlags & WS_LOG_DEST_SERIAL) != 0) {
+    RETURN_STATUS SerialStatus;
+
+    SerialStatus = SerialPortInitialize ();
+    if (RETURN_ERROR (SerialStatus)) {
+      DEBUG ((
+        DEBUG_WARN,
+        "[POST] Serial logger initialization failed: %r\n",
+        SerialStatus
+        ));
+    }
+  }
 }
 
 /**
@@ -197,10 +268,9 @@ PostLoggerLog (
     }
   }
 
-  //
-  // WS_LOG_DEST_SERIAL is retained in the destination mask. Serial output
-  // must be implemented by the platform-specific serial backend.
-  //
+  if ((mDestFlags & WS_LOG_DEST_SERIAL) != 0) {
+    PostLoggerWriteSerial (Level, PostCode, LocalEntry.Message);
+  }
 }
 
 /**

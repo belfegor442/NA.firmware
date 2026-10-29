@@ -121,6 +121,8 @@ WSFirmwarePostAppRun (
   UINT64                   ElapsedUs;
   UINT64                   Remaining100Ns;
   UINT64                   Timeout100Ns;
+  UINT32                   RemainingSeconds;
+  UINT32                   AnimationFrame;
 
   (VOID)ImageHandle;
   if (SystemTable == NULL ||
@@ -182,6 +184,7 @@ WSFirmwarePostAppRun (
                    ? 0
                    : (UINT64)Settings.ContinueSeconds * 10000000ULL;
   WaitStartUs = PostGetTimeUs ();
+  AnimationFrame = 0;
   for (;;) {
     Remaining100Ns = Timeout100Ns;
     if (Timeout100Ns != 0) {
@@ -190,11 +193,25 @@ WSFirmwarePostAppRun (
         break;
       }
       Remaining100Ns = Timeout100Ns - (ElapsedUs * 10);
+      RemainingSeconds = (UINT32)(
+                           (Remaining100Ns + 9999999ULL) / 10000000ULL
+                           );
+    } else {
+      RemainingSeconds = 0;
+    }
+
+    PostDisplayHandoffCountdown (
+      RemainingSeconds,
+      Settings.ContinueSeconds,
+      AnimationFrame++
+      );
+    if (Remaining100Ns > 1000000ULL) {
+      Remaining100Ns = 1000000ULL;
     }
 
     Status = UiInputWaitKeyTimeout (&Key, Remaining100Ns);
     if (Status == EFI_TIMEOUT) {
-      break;
+      continue;
     }
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_WARN, "[NA] POST dashboard input failed: %r\n", Status));

@@ -26,9 +26,10 @@
   UefiLib
   DebugLib
   PrintLib
+  SerialPortLib
   BaseLib
   BaseMemoryLib
-  StackCheckLibNull
+  StackCheckLib
   TimerLib
 
 [Packages]
@@ -37,9 +38,12 @@
 
 [Sources]
   test_post_manager.c
+  ../../Firmware/POST/PostPersistence.c
+  ../../Firmware/UI/UiRenderer.c
 
 [Protocols]
   gEfiPciRootBridgeIoProtocolGuid
+  gEfiPciIoProtocolGuid
   gEfiBlockIoProtocolGuid
   gEfiGraphicsOutputProtocolGuid
   gEfiSimplePointerProtocolGuid
@@ -47,10 +51,18 @@
   gEfiUsbIoProtocolGuid
   gEfiUsb2HcProtocolGuid
   gEfiSimpleNetworkProtocolGuid
+  gEfiTcg2ProtocolGuid
+  gEfiNvmExpressPassThruProtocolGuid
+  gEfiMpServiceProtocolGuid
 
 [Guids]
   gEfiSmbiosTableGuid
+  gEfiSmbios3TableGuid
   gEfiAcpiTableGuid
+
+[BuildOptions]
+  GCC:*_*_X64_CC_FLAGS = -I$(WORKSPACE)/../Firmware/POST
+  MSFT:*_*_X64_CC_FLAGS = /I"$(WORKSPACE)\..\Firmware\POST"
 
 [Depex]
   TRUE

@@ -54,6 +54,13 @@ PostDisplaySummary (
   );
 
 VOID
+PostDisplayHandoffCountdown (
+  IN UINT32 SecondsRemaining,
+  IN UINT32 TotalSeconds,
+  IN UINT32 AnimationFrame
+  );
+
+VOID
 PostDisplayCompactSummary (
   IN WS_POST_MANAGER_CONTEXT *Context
   );

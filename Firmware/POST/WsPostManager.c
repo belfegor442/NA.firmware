@@ -732,8 +732,8 @@ WsPostManagerInitializeMode (
   // Initialize logger and register the display event handler.
   //
   PostLoggerInit (
-    PostLogLevelNormal,
-    WS_LOG_DEST_CONSOLE | WS_LOG_DEST_MEMORY
+    PostLogLevelTrace,
+    WS_LOG_DEST_DEBUG | WS_LOG_DEST_MEMORY | WS_LOG_DEST_SERIAL
     );
 
   Status = PostDisplayRegisterEventHandler ();

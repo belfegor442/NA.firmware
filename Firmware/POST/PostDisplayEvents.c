@@ -12,6 +12,7 @@
 #include "PostEvents.h"
 #include "PostDisplay.h"
 #include "PostDisplayEvents.h"
+#include "PostLogger.h"
 
 /**
   Return a display-safe detail string for an event.
@@ -52,6 +53,9 @@ PostDisplayEventHandler (
   )
 {
   CONST CHAR16 *Detail;
+  CONST CHAR16 *StageName;
+  CONST CHAR16 *ResultName;
+  WS_POST_LOG_LEVEL Level;
 
   if (Event == NULL) {
     return;
@@ -60,6 +64,29 @@ PostDisplayEventHandler (
   PostDisplayRecordEvent (Event);
 
   Detail = PostDisplayEventGetDetail (Event);
+  StageName = PostGetStageName (Event->Stage);
+  ResultName = PostGetResultName (Event->Result);
+  Level = PostLogLevelVerbose;
+  if ((Event->Type == PostEventWarning) ||
+      (Event->Type == PostEventError) ||
+      (Event->Type == PostEventCompleted)) {
+    Level = PostLogLevelNormal;
+  } else if ((Event->Type == PostEventStarted) ||
+             (Event->Type == PostEventStageStarted) ||
+             (Event->Type == PostEventStageCompleted)) {
+    Level = PostLogLevelDebug;
+  }
+
+  PostLoggerLog (
+    Level,
+    Event->PostCode,
+    L"t=%Lu us event=%s stage=%s result=%s detail=%s",
+    Event->TimestampUs,
+    PostEventTypeName (Event->Type),
+    StageName,
+    ResultName,
+    Detail
+    );
 
   switch (Event->Type) {
     case PostEventStageDetail:

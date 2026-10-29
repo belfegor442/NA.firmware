@@ -32,10 +32,10 @@ STATIC INT32 mCurRow          = 0;
 STATIC UINTN mTextAttribute   = WS_COLOR_NORMAL;
 
 STATIC CONST UINT32 mEgaPalette[16] = {
-  0x000000, 0x0000AA, 0x00AA00, 0x00AAAA,
-  0xAA0000, 0xAA00AA, 0xAA5500, 0xAAAAAA,
-  0x555555, 0x24C8FF, 0x55FF55, 0x55FFFF,
-  0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF
+  0x050812, 0x08182B, 0x00AA00, 0x00AAAA,
+  0xAA0000, 0xD12B9B, 0xAA5500, 0xA7B0C0,
+  0x555B69, 0x24D8FF, 0x55FF55, 0x8AF7FF,
+  0xFF5555, 0xFF4FD8, 0xFFFF55, 0xF4F7FF
 };
 
 STATIC
@@ -849,9 +849,9 @@ UiRenderClearScreen (
     return EFI_NOT_READY;
   }
 
-  Pixel.Blue     = 0;
-  Pixel.Green    = 0;
-  Pixel.Red      = 0;
+  Pixel.Blue     = (UINT8)mEgaPalette[0];
+  Pixel.Green    = (UINT8)(mEgaPalette[0] >> 8);
+  Pixel.Red      = (UINT8)(mEgaPalette[0] >> 16);
   Pixel.Reserved = 0;
 
   Status = Gop->Blt (

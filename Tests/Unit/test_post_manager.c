@@ -11,6 +11,7 @@
  */
 
 #include <Uefi.h>
+#include <Library/DebugLib.h>
 #include <Library/UefiLib.h>
 #include <Library/BaseMemoryLib.h>
 
@@ -59,9 +60,11 @@ STATIC UINTN  mTestFail = 0;
     if (Expression) { \
       mTestPass++; \
       Print (L"  [PASS] %a\n", TestName); \
+      DEBUG ((DEBUG_INFO, "[UNIT][PASS] %a\n", TestName)); \
     } else { \
       mTestFail++; \
       Print (L"  [FAIL] %a\n", TestName); \
+      DEBUG ((DEBUG_ERROR, "[UNIT][FAIL] %a\n", TestName)); \
     } \
   } while (0)
 
@@ -890,6 +893,211 @@ TestLogger_InitAndLog (
 
 //
 // ============================================================
+//  PHYSICAL MAP AND EVENT TESTS
+// ============================================================
+//
+
+STATIC
+VOID
+TestMemoryMap_Categories (
+  VOID
+  )
+{
+  TEST_ASSERT (
+    PostDisplayGetMemoryMapCategory (EfiConventionalMemory) ==
+      WS_UI_MAP_CONVENTIONAL,
+    "Memory map: conventional memory has its own lane"
+    );
+  TEST_ASSERT (
+    PostDisplayGetMemoryMapCategory (EfiMemoryMappedIO) == WS_UI_MAP_MMIO,
+    "Memory map: MMIO has a separate lane"
+    );
+  TEST_ASSERT (
+    PostDisplayGetMemoryMapCategory (EfiPersistentMemory) ==
+      WS_UI_MAP_PERSISTENT,
+    "Memory map: persistent memory has its own lane"
+    );
+  TEST_ASSERT (
+    PostDisplayGetMemoryMapCategory ((EFI_MEMORY_TYPE)0x80000000) ==
+      WS_UI_MAP_OTHER,
+    "Memory map: high OEM memory types are not truncated"
+    );
+  TEST_ASSERT (
+    StrCmp (
+      PostDisplayGetMemoryTypeName ((EFI_MEMORY_TYPE)0x80000000),
+      L"Other / reserved"
+      ) == 0,
+    "Memory map: unknown memory type remains identifiable"
+    );
+  TEST_ASSERT (
+    StrCmp (
+      PostDisplayGetMemoryTypeName (EfiUnacceptedMemoryType),
+      L"Unaccepted memory"
+      ) == 0,
+    "Memory map: unaccepted memory is named explicitly"
+    );
+}
+
+STATIC
+VOID
+TestMemoryMap_CellMapping (
+  VOID
+  )
+{
+  EFI_STATUS Status;
+  UINTN      FirstCell;
+  UINTN      LastCell;
+  UINT64     HighEnd;
+
+  Status = PostDisplayMapRangeToCells (
+             0,
+             100,
+             4800,
+             &FirstCell,
+             &LastCell
+             );
+  TEST_ASSERT (
+    !EFI_ERROR (Status) && FirstCell == 0 && LastCell == 0,
+    "Memory map: first physical range maps to the first cell"
+    );
+
+  Status = PostDisplayMapRangeToCells (
+             4700,
+             4800,
+             4800,
+             &FirstCell,
+             &LastCell
+             );
+  TEST_ASSERT (
+    !EFI_ERROR (Status) && FirstCell == 47 && LastCell == 47,
+    "Memory map: final physical range reaches the final cell"
+    );
+
+  HighEnd = WS_UI_MEMORY_MAP_LOW_END + (16 * 100);
+  Status = PostDisplayMapRangeToCells (
+             WS_UI_MEMORY_MAP_LOW_END - 1,
+             WS_UI_MEMORY_MAP_LOW_END + 1,
+             HighEnd,
+             &FirstCell,
+             &LastCell
+             );
+  TEST_ASSERT (
+    !EFI_ERROR (Status) && FirstCell == 31 && LastCell == 32,
+    "Memory map: range crossing the 4 GiB window marks both sides"
+    );
+
+  Status = PostDisplayMapRangeToCells (
+             WS_UI_MEMORY_MAP_LOW_END,
+             WS_UI_MEMORY_MAP_LOW_END + 100,
+             HighEnd,
+             &FirstCell,
+             &LastCell
+             );
+  TEST_ASSERT (
+    !EFI_ERROR (Status) && FirstCell == 32 && LastCell == 32,
+    "Memory map: high address window starts at cell 32"
+    );
+
+  Status = PostDisplayMapRangeToCells (
+             HighEnd - 100,
+             HighEnd,
+             HighEnd,
+             &FirstCell,
+             &LastCell
+             );
+  TEST_ASSERT (
+    !EFI_ERROR (Status) && FirstCell == 47 && LastCell == 47,
+    "Memory map: high address window ends at cell 47"
+    );
+
+  Status = PostDisplayMapRangeToCells (
+             99,
+             101,
+             4800,
+             &FirstCell,
+             &LastCell
+             );
+  TEST_ASSERT (
+    !EFI_ERROR (Status) && FirstCell == 0 && LastCell == 1,
+    "Memory map: a range crossing a cell boundary marks both cells"
+    );
+
+  Status = PostDisplayMapRangeToCells (
+             100,
+             101,
+             101,
+             &FirstCell,
+             &LastCell
+             );
+  TEST_ASSERT (
+    !EFI_ERROR (Status) && FirstCell == 47 && LastCell == 47,
+    "Memory map: uneven address ranges still use the final cell"
+    );
+
+  Status = PostDisplayMapRangeToCells (
+             MAX_UINT64 - 1,
+             MAX_UINT64,
+             MAX_UINT64,
+             &FirstCell,
+             &LastCell
+             );
+  TEST_ASSERT (
+    !EFI_ERROR (Status) && FirstCell == 47 && LastCell == 47,
+    "Memory map: address scaling does not overflow at the UINT64 limit"
+    );
+
+  Status = PostDisplayMapRangeToCells (
+             10,
+             9,
+             20,
+             &FirstCell,
+             &LastCell
+             );
+  TEST_ASSERT (
+    Status == EFI_INVALID_PARAMETER,
+    "Memory map: reversed address range is rejected"
+    );
+
+  TEST_ASSERT (
+    PostDisplayGetMemoryMapCellBytes (4800, 48) == 100 &&
+      PostDisplayGetMemoryMapCellBytes (4801, 48) == 101 &&
+      PostDisplayGetMemoryMapCellBytes (0, 48) == 0 &&
+      PostDisplayGetMemoryMapCellBytes (
+        WS_UI_MEMORY_MAP_LOW_END,
+        WS_UI_MEMORY_MAP_LOW_CELLS
+        ) == (128ULL * 1024 * 1024),
+    "Memory map: displayed cell scale matches its address window"
+    );
+}
+
+STATIC
+VOID
+TestDisplayEvent_LogsStageAndResult (
+  VOID
+  )
+{
+  EFI_STATUS       Status;
+  WS_POST_EVENT    Event;
+  WS_POST_LOG_ENTRY Entry;
+
+  ZeroMem (&Event, sizeof (Event));
+  Event.Type = PostEventStarted;
+  Event.Stage = PostStageEntry;
+  Event.Result = PostResultNotPerformed;
+  StrCpyS (Event.Detail, ARRAY_SIZE (Event.Detail), L"POST sequence started");
+  PostLoggerInit (PostLogLevelTrace, WS_LOG_DEST_MEMORY);
+  PostDisplayEventHandler (&Event);
+
+  Status = PostLoggerGetEntry (0, &Entry);
+  TEST_ASSERT (
+    !EFI_ERROR (Status) &&
+      StrStr (Entry.Message, L"stage=POST ENTRY result=NOT PERFORMED") != NULL,
+    "POST event log: start event includes its stage and result"
+    );
+}
+
+//
+// ============================================================
 //  STATISTICS TESTS
 // ============================================================
 //
@@ -917,6 +1125,7 @@ TestStatistics_Captured (
   @param[in] SystemTable  A pointer to the EFI System Table.
 
   @retval EFI_SUCCESS  All tests passed.
+  @retval EFI_ABORTED  One or more tests failed.
 **/
 EFI_STATUS
 EFIAPI
@@ -965,10 +1174,18 @@ PostManagerTestMain (
   TestEvent_TypeName ();
 
   TestLogger_InitAndLog ();
+  TestMemoryMap_Categories ();
+  TestMemoryMap_CellMapping ();
+  TestDisplayEvent_LogsStageAndResult ();
 
   TestStatistics_Captured ();
 
   Print (L"\n=== Results: %d passed, %d failed ===\n\n", mTestPass, mTestFail);
+  if (mTestFail == 0) {
+    DEBUG ((DEBUG_INFO, "[UNIT] Results: %u passed, 0 failed\n", mTestPass));
+  } else {
+    DEBUG ((DEBUG_ERROR, "[UNIT] Results: %u passed, %u failed\n", mTestPass, mTestFail));
+  }
 
-  return EFI_SUCCESS;
+  return (mTestFail == 0) ? EFI_SUCCESS : EFI_ABORTED;
 }

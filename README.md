@@ -25,7 +25,7 @@ The firmware builds as an EDK II DXE driver targeting QEMU x86_64. It executes a
 - Platform configuration for QEMU x86_64 (VS2022 on Windows, GCC on Linux)
 - Firmware Core DXE driver with POST Manager
 - 13-stage POST tracking (ENTRY → FIRMWARE → CPU → MEMORY → PLATFORM → PCI → STORAGE → DISPLAY → INPUT → USB → NETWORK → BOOT → COMPLETE)
-- GOP-adaptive POST dashboard with a live POST checklist, UEFI memory-map descriptors, and protocol inventory
+- GOP-adaptive POST dashboard with a live POST checklist, a physical-address-scaled UEFI memory map, and protocol inventory
 - Read-only NVMe composite temperature telemetry through the standard UEFI NVMe pass-through protocol; CPU/GPU sensors not exposed by standard UEFI are explicitly shown as unavailable
 - Persisted setup controls for the default POST mode and POST handoff delay in
   firmware-volume/QEMU mode; filesystem-launched POST runs do not persist them
@@ -43,6 +43,11 @@ Microsoft loader path and reports an error if the option is absent or returns.
 The application preserves the firmware-selected GOP resolution and adapts its
 text and icons to common display sizes. Windows chainloading and physical
 display behavior have not yet been validated on MSI hardware.
+After POST, the summary shows system readiness and a live countdown to the
+boot-manager handoff, with an animated UEFI signal sweep while it waits; the
+compact page also visualizes the countdown with a progress bar.
+Press Esc to continue immediately, or set the handoff delay to zero to wait
+for Esc.
 
 In extended and diagnostic POST modes, the memory stage tests 64 MiB of allocated
 boot-services RAM with eight data patterns and releases the memory afterward.
@@ -122,7 +127,7 @@ Shared services:
 
 The stage registry in `WsPostManager.c` is the single source of truth for stage order, POST codes, required/optional status, category, and executor function. Stage implementations must report real observations; unavailable hardware is not represented as a fabricated PASS.
 
-On displays with at least 140 text columns and 42 rows, POST uses the expanded dashboard. Its up-to-66 memory tiles represent the first descriptors from the live UEFI memory map, with totals by memory type across the full map; F3 inspects up to 96 individual descriptor ranges. The tile and detail limits are reported explicitly. The device panel includes live PCI location/vendor/device/class records and device counts from installed UEFI protocols. POST lifecycle events are displayed from a bounded 32-entry circular buffer with monotonic elapsed firmware time and an overwrite count. After POST, F2 opens sensor-source availability, F3 opens address/page/attribute details for real memory descriptors (up/down selects a descriptor), F4 cycles the event-log filter, and F5 reports the Secure Boot and Setup Mode variables plus TCG2 protocol availability without changing them. Escape returns control to BDS. When a UEFI NVMe pass-through controller is available, POST reads the standard NVMe SMART composite temperature (read-only); CPU/GPU temperature and utilization remain `N/A` unless a platform-specific sensor protocol is provided. Generic UEFI exposes no standard CPU/GPU telemetry or storage throughput. Smaller GOP modes retain the compact POST page.
+On displays with at least 140 text columns and 42 rows, POST uses the expanded dashboard. Its memory panel maps every live UEFI descriptor across 48 physical-address cells and eight separate lanes: conventional, boot services, loader, runtime, ACPI, MMIO, persistent memory, and other. Maps up to 4 GiB use a linear scale; larger maps reserve 32 cells for the first 4 GiB and 16 for higher addresses, preventing large reserved/MMIO ranges from hiding lower RAM. The active scale and occupied cells are reported explicitly. F3 inspects the first 96 descriptors without truncating their UEFI memory types. The device panel includes live PCI location/vendor/device/class records and device counts from installed UEFI protocols. POST lifecycle events are displayed from a bounded 32-entry circular buffer with monotonic elapsed firmware time and an overwrite count. Events, stage/result metadata, and details are also emitted to debug and serial output. After POST, F2 opens sensor-source availability, F3 opens address/page/attribute details for real memory descriptors (up/down selects a descriptor), F4 cycles the event-log filter, and F5 reports the Secure Boot and Setup Mode variables plus TCG2 protocol availability without changing them. Escape returns control to BDS. When a UEFI NVMe pass-through controller is available, POST reads the standard NVMe SMART composite temperature (read-only); CPU/GPU temperature and utilization remain `N/A` unless a platform-specific sensor protocol is provided. Generic UEFI exposes no standard CPU/GPU telemetry or storage throughput. Smaller GOP modes retain the compact POST page.
 ## Requirements
 
 - Windows or Linux

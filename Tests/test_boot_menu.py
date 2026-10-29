@@ -206,6 +206,29 @@ def run_test(args):
             ):
                 raise RuntimeError("Initial Screen, live POST, and Windows handoff order was incorrect")
             startup_log = post_log[post_log.rindex("[NA] Automatic NA startup sequence started") :]
+            serial_output = read_text(serial_log)
+            if "[POST" not in serial_output or "event=POST_STARTED" not in serial_output:
+                raise RuntimeError("POST events were not written to the serial log")
+            if not re.search(
+                r"\[POST [0-9A-Fa-f]{2} [A-Z]+\] "
+                r"t=\d+ us event=POST_STARTED stage=POST ENTRY "
+                r"result=NOT PERFORMED detail=POST sequence started",
+                serial_output,
+            ):
+                raise RuntimeError(
+                    "POST serial log omitted structured start-event fields"
+                )
+            if not re.search(
+                r"\[POST [0-9A-Fa-f]{2} [A-Z]+\] "
+                r"t=\d+ us event=POST_COMPLETED stage=POST COMPLETE "
+                r"result=(?!-)[A-Z ]+ detail=POST sequence completed",
+                serial_output,
+            ):
+                raise RuntimeError(
+                    "POST serial log omitted structured completion-event fields"
+                )
+            if "detail=" not in post_log:
+                raise RuntimeError("POST debug event log omitted event details")
             event_times = [
                 int(value)
                 for value in re.findall(
@@ -214,8 +237,43 @@ def run_test(args):
             ]
             if len(event_times) < 2 or event_times != sorted(event_times):
                 raise RuntimeError("POST event log timestamps were missing or not monotonic")
-            if "[NA] POST memory map MiB:" not in post_log:
+            if "[NA] POST memory map MiB:" not in startup_log:
                 raise RuntimeError("POST memory map type totals were not logged")
+            map_match = re.search(
+                r"\[NA\] POST physical map: address=0x([0-9A-Fa-f]{16})-"
+                r"0x([0-9A-Fa-f]{16}) descriptors=(\d+) plotted-cells=(\d+) "
+                r"scale=([a-z0-9-]+)",
+                startup_log,
+            )
+            if not map_match:
+                raise RuntimeError("POST physical address map range was not logged")
+            map_start, map_end, descriptor_count, plotted_cells = (
+                int(value, 16) if index < 2 else int(value)
+                for index, value in enumerate(map_match.groups()[:4])
+            )
+            map_scale = map_match.group(5)
+            if (
+                map_end < map_start
+                or descriptor_count == 0
+                or not 4 <= plotted_cells <= 48
+                or map_scale != "segmented-32-16"
+            ):
+                raise RuntimeError(
+                    "POST physical address map was compressed or scaled incorrectly"
+                )
+            lane_match = re.search(
+                r"\[NA\] POST physical map lanes: conventional=(\d+) boot=(\d+) "
+                r"loader=(\d+) runtime=(\d+) acpi=(\d+) mmio=(\d+) "
+                r"persistent=(\d+) other=(\d+)",
+                startup_log,
+            )
+            if not lane_match:
+                raise RuntimeError("POST physical map lane occupancy was not reported")
+            lane_cells = tuple(int(value) for value in lane_match.groups())
+            if lane_cells[0] == 0 or lane_cells[5] == 0:
+                raise RuntimeError(
+                    "POST physical map did not plot conventional memory and MMIO separately"
+                )
             if diagnostic_log.stat().st_size > 4096:
                 raise RuntimeError("Boot diagnostic log exceeded its 4 KiB limit")
             if not wait_for_any_text(
