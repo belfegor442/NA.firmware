@@ -15,6 +15,12 @@ PostDisplayBanner (
   );
 
 VOID
+PostDisplaySetPreviousResults (
+  IN CONST WS_POST_STAGE_RECORD *Stages OPTIONAL,
+  IN UINTN                       StageCount
+  );
+
+VOID
 PostDisplayStageHeader (
   IN UINT8          StageNumber,
   IN CONST CHAR16   *Name,
@@ -85,6 +91,11 @@ PostDisplayBiosSetupPage (
 
 UINT64
 PostGetTimeUs (
+  VOID
+  );
+
+UINT64
+PostDisplayGetAnimationDelayUs (
   VOID
   );
 

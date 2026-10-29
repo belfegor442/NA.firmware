@@ -698,8 +698,13 @@ WsPostManagerInitializeMode (
   UINTN                        Index;
   CONST WS_POST_STAGE_DESCRIPTOR  *Desc;
   WS_POST_STAGE_RECORD         Record;
+  WS_POST_HISTORY_LOG          PreviousLog;
+  WS_POST_HISTORY_ENTRY        PreviousEntry;
   UINT64                       PostStartUs;
   UINT64                       PostEndUs;
+  UINT64                       AnimationStartUs;
+  UINT64                       AnimationEndUs;
+  UINT64                       AnimationDelayUs;
 
   if (mPostContext.Initialized) {
     return EFI_ALREADY_STARTED;
@@ -746,13 +751,32 @@ WsPostManagerInitializeMode (
   }
 
   //
-  // Load previous POST history. Failure is non-fatal.
+  // Load the most recent validated run for per-stage comparison.
   //
-  {
-    WS_POST_HISTORY_LOG  PreviousLog;
-
-    ZeroMem (&PreviousLog, sizeof (PreviousLog));
-    PostHistoryLoad (&PreviousLog);
+  PostDisplaySetPreviousResults (NULL, 0);
+  ZeroMem (&PreviousLog, sizeof (PreviousLog));
+  Status = PostHistoryLoad (&PreviousLog);
+  if (!EFI_ERROR (Status) && (PreviousLog.Count != 0)) {
+    Status = PostHistoryGetEntry (0, &PreviousEntry);
+    if (!EFI_ERROR (Status) &&
+        (PreviousEntry.StageCount <= WS_POST_MAX_STAGES)) {
+      PostDisplaySetPreviousResults (
+        PreviousEntry.Stages,
+        PreviousEntry.StageCount
+        );
+    } else {
+      DEBUG ((
+        DEBUG_WARN,
+        "[NA] Previous POST comparison unavailable: history entry invalid (%r)\n",
+        EFI_ERROR (Status) ? Status : EFI_COMPROMISED_DATA
+        ));
+    }
+  } else if ((Status != EFI_NOT_FOUND) && EFI_ERROR (Status)) {
+    DEBUG ((
+      DEBUG_WARN,
+      "[NA] Previous POST comparison unavailable: history load failed (%r)\n",
+      Status
+      ));
   }
 
   PostDisplayBanner ();
@@ -830,7 +854,15 @@ WsPostManagerInitializeMode (
 
       Status = EFI_SUCCESS;
     } else {
+      AnimationStartUs = PostDisplayGetAnimationDelayUs ();
       Status = Desc->Execute (&Record);
+      AnimationEndUs = PostDisplayGetAnimationDelayUs ();
+      if ((AnimationEndUs >= AnimationStartUs) && (Record.DurationUs != 0)) {
+        AnimationDelayUs = AnimationEndUs - AnimationStartUs;
+        Record.DurationUs = (AnimationDelayUs < Record.DurationUs)
+                              ? Record.DurationUs - AnimationDelayUs
+                              : 0;
+      }
 
       if (EFI_ERROR (Status)) {
         Record.Stage      = Desc->Stage;
@@ -853,23 +885,6 @@ WsPostManagerInitializeMode (
     //
     Record.Detail[ARRAY_SIZE (Record.Detail) - 1] = L'\0';
 
-    PostDisplayStageResult (
-      (UINT8)Index,
-      Record.PostCode,
-      Desc->Name,
-      Record.Result,
-      Record.DurationUs
-      );
-
-    DEBUG ((
-      DEBUG_INFO,
-      "[NA] POST stage done: %s result %u required %u (%Lu us)\n",
-      Desc->Name,
-      Record.Result,
-      Desc->Required,
-      Record.DurationUs
-      ));
-
     Status = PostRecordStage (&Record);
     if (EFI_ERROR (Status)) {
       mPostManagerExecuting = FALSE;
@@ -878,32 +893,14 @@ WsPostManagerInitializeMode (
     }
 
     PostUpdateStatistics (&Record, Desc);
-
-    PostManagerEmitEvent (
-      PostEventStageCompleted,
-      Record.Stage,
+    DEBUG ((
+      DEBUG_INFO,
+      "[NA] POST stage done: %s result %u required %u (%Lu us)\n",
+      Desc->Name,
       Record.Result,
-      Record.PostCode,
-      Record.Detail
-      );
-
-    if (Record.Result == PostResultWarning) {
-      PostManagerEmitEvent (
-        PostEventWarning,
-        Record.Stage,
-        Record.Result,
-        Record.PostCode,
-        Record.Detail
-        );
-    } else if (Record.Result == PostResultError) {
-      PostManagerEmitEvent (
-        PostEventError,
-        Record.Stage,
-        Record.Result,
-        Record.PostCode,
-        Record.Detail
-        );
-    }
+      Desc->Required,
+      Record.DurationUs
+      ));
 
     if (Desc->Required && (Record.Result == PostResultError)) {
       mPostContext.RequiredStageFailed = TRUE;
@@ -933,6 +930,44 @@ WsPostManagerInitializeMode (
                                      mPostContext.OverallResult,
                                      Record.Result
                                      );
+    }
+
+    //
+    // Publish only after the stage record and aggregate statistics have
+    // accepted the result.
+    //
+    PostDisplayStageResult (
+      (UINT8)Index,
+      Record.PostCode,
+      Desc->Name,
+      Record.Result,
+      Record.DurationUs
+      );
+
+    PostManagerEmitEvent (
+      PostEventStageCompleted,
+      Record.Stage,
+      Record.Result,
+      Record.PostCode,
+      Record.Detail
+      );
+
+    if (Record.Result == PostResultWarning) {
+      PostManagerEmitEvent (
+        PostEventWarning,
+        Record.Stage,
+        Record.Result,
+        Record.PostCode,
+        Record.Detail
+        );
+    } else if (Record.Result == PostResultError) {
+      PostManagerEmitEvent (
+        PostEventError,
+        Record.Stage,
+        Record.Result,
+        Record.PostCode,
+        Record.Detail
+        );
     }
   }
 

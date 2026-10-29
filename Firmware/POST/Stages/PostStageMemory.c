@@ -102,7 +102,7 @@ PostMemoryTestScratchPages (
     UnicodeSPrint (
       Progress,
       sizeof (Progress),
-      L"Pattern %lu/%lu",
+      L"Pattern %lu/%lu: WRITE",
       Pass + 1,
       PassCount
       );
@@ -111,6 +111,15 @@ PostMemoryTestScratchPages (
     for (Index = 0; Index < WordCount; Index++) {
       Words[Index] = PostMemoryTestPattern (Index, Pass);
     }
+
+    UnicodeSPrint (
+      Progress,
+      sizeof (Progress),
+      L"Pattern %lu/%lu: VERIFY",
+      Pass + 1,
+      PassCount
+      );
+    PostDisplayDetail (L"Memory stress", Progress);
 
     for (Index = 0; Index < WordCount; Index++) {
       if (Words[Index] != PostMemoryTestPattern (Index, Pass)) {
@@ -177,6 +186,7 @@ PostExecMemory (
   UINTN                   ScratchPasses;
   UINTN                   ScratchMegabytes;
   WS_POST_MODE             Mode;
+  CHAR16                Progress[80];
 
   StartUs = PostGetTimeUs ();
 
@@ -311,6 +321,17 @@ PostExecMemory (
         Status = EFI_COMPROMISED_DATA;
         break;
       }
+
+      UnicodeSPrint (
+        Progress,
+        sizeof (Progress),
+        L"Descriptor %03lu/%03lu | type %02u | base 0x%016lx",
+        Index + 1,
+        MapSize / DescriptorSize,
+        Desc->Type,
+        Desc->PhysicalStart
+        );
+      PostDisplayDetail (L"Memory map scan", Progress);
 
       DescriptorCount++;
 
