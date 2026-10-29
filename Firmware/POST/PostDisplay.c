@@ -4560,7 +4560,7 @@ PostDisplayInitialScreen (
                      (ARRAY_SIZE (Glyphs) - 1);
         Stream[Index] = Glyphs[GlyphIndex];
       }
-      Stream[StreamWidth] = L'\\0';
+      Stream[StreamWidth] = L'\0';
       PostDisplayWriteAt (
         StatusRow,
         StreamColumn,

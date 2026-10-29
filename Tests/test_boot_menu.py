@@ -170,7 +170,9 @@ def run_test(args):
                 raise RuntimeError("Automatic NA startup did not start from virtual FAT media")
             if not wait_for_text(diagnostic_log, "NA_DIAG: APP_ENTRY", 5):
                 raise RuntimeError("NA did not write its start marker beside the EFI image")
-            if not wait_for_text(debug_log, "[NA] Initial Screen displayed before live POST", 10):
+            if not wait_for_text(
+                debug_log, "[NA] Initial screen character animation completed", 10
+            ):
                 raise RuntimeError("NA did not show the Initial Screen before POST")
             if not wait_for_text(debug_log, "[NA] POST dashboard rendered", 10):
                 raise RuntimeError("Live POST dashboard was not rendered")
@@ -187,7 +189,9 @@ def run_test(args):
             ):
                 raise RuntimeError("Automatic POST did not attempt the Windows handoff")
             post_log = read_text(debug_log)
-            screen_position = post_log.index("[NA] Initial Screen displayed before live POST")
+            screen_position = post_log.index(
+                "[NA] Initial screen character animation completed"
+            )
             dashboard_position = post_log.index("[NA] POST dashboard rendered", screen_position)
             memory_start_position = post_log.index(
                 "[NA] RAM scratch test starting: 64 MiB, 8 patterns", dashboard_position
