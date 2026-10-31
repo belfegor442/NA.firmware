@@ -27,6 +27,7 @@ jobs:
         run: |
           python3 -m compileall -q Scripts tools
           python3 -m py_compile Tests/test_boot_menu.py
+          python3 Tests/test_uefi_image_validation.py
 
       - name: Check repository consistency
         shell: bash
