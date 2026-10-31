@@ -122,10 +122,11 @@ for (Run = 0; Run < RunCount; Run++) {
     Result->MaxDurationUs = Context.TotalDurationUs;
   }
 
-  if (Context.OverallResult == PostResultError) {
+  if (Context.OverallResult != PostResultPass) {
     Result->FailedRuns++;
 
-    if (Result->FirstFailureRun == 0) {
+    if ((Context.OverallResult == PostResultError) &&
+        (Result->FirstFailureRun == 0)) {
       Result->FirstFailureRun = Run + 1;
 
       for (StageIndex = 0; StageIndex < Context.StageCount; StageIndex++) {
@@ -142,7 +143,7 @@ for (Run = 0; Run < RunCount; Run++) {
     PostDisplayBurnInRunResult (
       (UINT8)(Run + 1),
       (UINT8)RunCount,
-      PostResultError,
+      Context.OverallResult,
       Context.TotalDurationUs
       );
   } else {
