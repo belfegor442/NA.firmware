@@ -166,7 +166,8 @@ PostDisplayReadNvmeTemperature (
     GetLogPage.Lid = LID_SMART_INFO;
     GetLogPage.Numd = (sizeof (*SmartLog) / sizeof (UINT32)) - 1;
     Command.Cdw0.Opcode = NVME_ADMIN_GET_LOG_PAGE_CMD;
-    Command.Nsid = 0;
+    // SMART / Health Information is controller-wide, not namespace-scoped.
+    Command.Nsid = 0xFFFFFFFF;
     Command.Flags = CDW10_VALID;
     CopyMem (&Command.Cdw10, &GetLogPage, sizeof (GetLogPage));
     Packet.TransferBuffer = SmartLog;
@@ -178,7 +179,7 @@ PostDisplayReadNvmeTemperature (
 
     Status = PassThru->PassThru (PassThru, 0, &Packet, NULL);
     if (!EFI_ERROR (Status)) {
-      TemperatureKelvin = SmartLog->TemperatureSensor[0];
+      TemperatureKelvin = SmartLog->CompositeTemp;
     }
     gBS->FreePool (Allocation);
     if (EFI_ERROR (Status)) {
