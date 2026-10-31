@@ -3,7 +3,7 @@
 * POST diagnostic execution helpers.
 *
 * Public interface for detailed burn-in execution and aggregate
-* pass/fail reporting.
+* strict PASS/non-PASS reporting.
 *
 * SPDX-License-Identifier: BSD-2-Clause-Patent
   */
@@ -42,7 +42,7 @@ Execute repeated POST runs and return the pass/fail totals.
 @param[in]  Mode       POST execution mode.
 @param[in]  RunCount   Number of requested runs.
 @param[out] PassedRuns Number of runs that passed.
-@param[out] FailedRuns Number of runs that failed.
+@param[out] FailedRuns Number of completed runs whose result was not PASS.
 
 @retval EFI_SUCCESS           All requested runs completed.
 @retval EFI_ABORTED           Execution was cancelled by the operator.
