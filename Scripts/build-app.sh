@@ -65,47 +65,7 @@ if [ ! -s "$APP_PATH" ]; then
 fi
 
 # Validate the actual PE/COFF header before advertising the artifact as bootable.
-# x86-64 UEFI applications must be PE32+ images with EFI_APPLICATION subsystem.
-if ! python3 - "$APP_PATH" <<'PY'
-import struct
-import sys
-
-path = sys.argv[1]
-with open(path, "rb") as image:
-    data = image.read()
-
-def fail(message):
-    print(f"ERROR: invalid UEFI application: {message}", file=sys.stderr)
-    raise SystemExit(1)
-
-if len(data) < 0x40 or data[:2] != b"MZ":
-    fail("missing DOS MZ header")
-
-pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
-if pe_offset > len(data) - 24 or data[pe_offset:pe_offset + 4] != b"PE\\0\\0":
-    fail("missing or out-of-range PE signature")
-
-machine = struct.unpack_from("<H", data, pe_offset + 4)[0]
-optional_size = struct.unpack_from("<H", data, pe_offset + 20)[0]
-optional_offset = pe_offset + 24
-if machine != 0x8664:
-    fail(f"expected x86-64 machine 0x8664, got 0x{machine:04x}")
-if optional_size < 70 or optional_offset + optional_size > len(data):
-    fail("truncated PE32+ optional header")
-
-magic = struct.unpack_from("<H", data, optional_offset)[0]
-subsystem = struct.unpack_from("<H", data, optional_offset + 68)[0]
-if magic != 0x20B:
-    fail(f"expected PE32+ optional header 0x20b, got 0x{magic:04x}")
-if subsystem != 10:
-    fail(f"expected EFI_APPLICATION subsystem 10, got {subsystem}")
-
-print("PE/COFF validation: x86-64, PE32+, EFI_APPLICATION")
-PY
-then
-    exit 1
-fi
-
+python3 "$SCRIPT_DIR/validate-uefi-image.py" "$APP_PATH"
 APP_BYTES="$(wc -c < "$APP_PATH" | tr -d '[:space:]')"
 APP_MIB="$(awk -v bytes="$APP_BYTES" 'BEGIN { printf "%.2f", bytes / 1048576 }')"
 echo "UEFI application: $APP_PATH"
