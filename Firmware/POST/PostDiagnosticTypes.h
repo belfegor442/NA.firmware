@@ -18,15 +18,16 @@
 /**
 Aggregated results from a POST burn-in execution.
 
-Duration values are expressed in microseconds. FirstFailureRun is
-one-based; zero indicates that no failed run was recorded. The stage
-and POST code fields are meaningful when a failing stage was identified.
+Duration values are expressed in microseconds. PassedRuns counts only
+PostResultPass outcomes; FailedRuns counts every completed non-PASS outcome,
+including warnings, skipped checks, unavailable checks, and checks not performed.
+FirstFailureRun is one-based and records the first run with an actual error.
 **/
 typedef struct {
 UINTN   RequestedRuns;
 UINTN   CompletedRuns;
 UINTN   PassedRuns;
-UINTN   FailedRuns;
+UINTN   FailedRuns;  // Completed runs whose overall result was not PASS.
 
 BOOLEAN Aborted;
 
