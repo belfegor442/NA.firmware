@@ -49,7 +49,7 @@ typedef enum {
 ///
 /// Maximum formatted message length, including the terminating NUL.
 ///
-#define WS_POST_LOG_MESSAGE_MAX  128
+#define WS_POST_LOG_MESSAGE_MAX  192
 
 ///
 /// Single log entry stored in memory buffer.

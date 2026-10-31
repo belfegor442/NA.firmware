@@ -26,6 +26,8 @@
 #include "PostDiagnosticTypes.h"
 #include "PostDisplayFormat.h"
 #include "PostDisplayEvents.h"
+#include "PostDisplay.h"
+#include "PostLogger.h"
 #include "PostNvmeTelemetry.h"
 #include "../Core/WSFirmwareCore.h"
 #include "../UI/UiRenderer.h"
@@ -35,10 +37,19 @@
 
 #define WS_UI_PAGE_COLUMNS       80
 #define WS_UI_PAGE_ROWS          25
+#define WS_UI_DASHBOARD_MIN_COLUMNS 140
+#define WS_UI_DASHBOARD_MIN_ROWS  50
 #define WS_UI_POST_GROUP_COUNT   8
 #define WS_UI_MAX_TEXT           96
-#define WS_UI_EVENT_CAPACITY     32
-#define WS_UI_EVENT_TEXT_MAX     80
+#define WS_UI_SCANLINE_CHAR_DELAY_US  3000
+#define WS_UI_NUMERIC_FRAME_DELAY_US  40000
+#define WS_UI_NUMERIC_MAX_FRAMES      12
+#define WS_UI_MEMORY_STRESS_FRAME_DELAY_US  1000
+#define WS_UI_MEMORY_STRESS_BAR_CELLS       20
+#define WS_UI_MEMORY_TOTAL_BAR_CELLS        32
+#define WS_UI_STAGE_BAR_FRAME_DELAY_US      1000
+#define WS_UI_EVENT_CAPACITY     512
+#define WS_UI_EVENT_TEXT_MAX     WS_POST_EVENT_DETAIL_MAX
 #define WS_UI_MEMORY_MAX_VISIBLE_DESCRIPTORS 66
 #define WS_UI_MEMORY_MAP_WIDTH  48
 #define WS_UI_MEMORY_MAP_LOW_END (4ULL * 1024 * 1024 * 1024)
@@ -87,6 +98,8 @@ STATIC INT32          mStageFirstRow;
 STATIC INT32          mCurrentStage = -1;
 STATIC BOOLEAN        mPostLive;
 STATIC BOOLEAN        mDashboardMode;
+STATIC BOOLEAN        mStageHeaderAnimationActive;
+STATIC UINTN          mDashboardTimingAnimationStage;
 STATIC WS_POST_RESULT mStageResults[PostStageCount];
 STATIC BOOLEAN       mStageKnown[PostStageCount];
 STATIC BOOLEAN       mStageCompleted[PostStageCount];
@@ -134,19 +147,33 @@ typedef struct {
   UINT64 TimestampUs;
   UINT8  PostCode;
   UINT8  Type;
+  UINT8  Stage;
+  UINT8  Result;
   CHAR16 Detail[WS_UI_EVENT_TEXT_MAX];
 } WS_UI_DASHBOARD_EVENT;
 STATIC WS_UI_DASHBOARD_EVENT mDashboardEvents[WS_UI_EVENT_CAPACITY];
 STATIC UINTN                 mDashboardEventHead;
 STATIC UINTN                 mDashboardEventCount;
 STATIC UINT64                mDashboardEventTotal;
+STATIC UINTN                 mDashboardLogOffset;
 STATIC UINT64                mDashboardStartUs;
+STATIC UINTN                 mDashboardMemoryMapExpected;
+STATIC BOOLEAN               mDashboardMemoryMapAvailable;
+STATIC BOOLEAN               mDashboardMemoryMapScanning;
+STATIC BOOLEAN               mDashboardMemoryMapSuccessful;
 STATIC UINTN         mActivityFrame;
 STATIC BOOLEAN  mPerfExtended;
 STATIC UINT64   mPerfLastTicks;
 STATIC UINT64   mPerfExtension;
 STATIC UINT64   mPerfCounterRange;
 STATIC UINT64   mPostAnimationDelayUs;
+STATIC BOOLEAN  mPostNumericAnimationActive;
+STATIC BOOLEAN  mMemoryStressProgressInitialized;
+STATIC UINTN    mMemoryStressPattern;
+STATIC BOOLEAN  mMemoryStressVerify;
+STATIC UINTN    mMemoryStressPhaseFill;
+STATIC UINTN    mMemoryStressOverallFill;
+STATIC UINT64   mMemoryStressAnimationDelayStartUs;
 
 STATIC
 VOID
@@ -165,6 +192,53 @@ STATIC
 VOID
 PostDisplayRefreshDashboard (
   VOID
+  );
+
+STATIC
+VOID
+PostDisplayRecordDetailEvent (
+  IN CONST CHAR16  *Label,
+  IN CONST CHAR16  *Value
+  );
+
+STATIC
+VOID
+PostDisplayDrawDashboardInteractivePage (
+  VOID
+  );
+
+STATIC
+VOID
+PostDisplayDrawAnimatedDashboardDetail (
+  IN CONST CHAR16  *Label,
+  IN CONST CHAR16  *Value
+  );
+
+STATIC
+VOID
+PostDisplayCopyText (
+  OUT CHAR16        *Destination,
+  IN UINTN          DestinationSize,
+  IN CONST CHAR16   *Source
+  );
+
+STATIC
+VOID
+PostDisplayWriteField (
+  IN INT32         Row,
+  IN INT32         Column,
+  IN INT32         Width,
+  IN CONST CHAR16  *Text,
+  IN UINTN         Attribute
+  );
+
+STATIC
+VOID
+PostDisplayFillRow (
+  IN INT32  Row,
+  IN INT32  StartColumn,
+  IN INT32  EndColumn,
+  IN UINTN  Attribute
   );
 
 STATIC
@@ -278,6 +352,22 @@ PostDisplayReadSecurityState (
 }
 
 /**
+  Return whether the full diagnostic dashboard fits without overlapping panels.
+**/
+STATIC
+BOOLEAN
+PostDisplaySupportsDashboard (
+  IN INT32  Columns,
+  IN INT32  Rows
+  )
+{
+  return (BOOLEAN)(
+           (Columns >= WS_UI_DASHBOARD_MIN_COLUMNS) &&
+           (Rows >= WS_UI_DASHBOARD_MIN_ROWS)
+           );
+}
+
+/**
   Select a centered firmware-sized viewport and cache its bounds.
 **/
 STATIC
@@ -309,7 +399,7 @@ PostDisplayInitPage (
   UiRendererSetSize ((INT32)Columns, (INT32)Rows);
   mScreenCols = UiRendererColumns ();
   mScreenRows = UiRendererRows ();
-  mDashboardMode = (mScreenCols >= 140 && mScreenRows >= 42);
+  mDashboardMode = PostDisplaySupportsDashboard (mScreenCols, mScreenRows);
 
   mFrameLeft     = (mScreenCols >= 64) ? 1 : 0;
   mFrameRight    = mScreenCols - 2;
@@ -386,9 +476,417 @@ PostDisplayWriteScanline (
   IN UINTN         Attribute
   )
 {
-  PostDisplayWriteAt (Row, Column, Text, Attribute);
-  if (Text != NULL) {
-    PostDisplayDelay (8000);
+  UINTN  Index;
+  CHAR16 Character[2];
+
+  if (Text == NULL || Row < 0 || Row >= mScreenRows ||
+      Column < 0 || Column >= mScreenCols) {
+    return;
+  }
+
+  Character[1] = L'\0';
+  UiRenderColor (Attribute);
+  for (Index = 0;
+       Text[Index] != L'\0' && Column + (INT32)Index < mScreenCols;
+       Index++) {
+    Character[0] = Text[Index];
+    if (UiRenderSetCursor (Column + (INT32)Index, Row)) {
+      UiRenderWriteString (Character);
+      PostDisplayDelay (WS_UI_SCANLINE_CHAR_DELAY_US);
+    }
+  }
+  UiRenderResetColor ();
+}
+
+STATIC
+VOID
+PostDisplayAnimateProgressBar (
+  IN INT32   Row,
+  IN INT32   Column,
+  IN UINTN   CellCount,
+  IN UINTN   PreviousFill,
+  IN UINTN   TargetFill,
+  IN UINTN   Attribute,
+  IN BOOLEAN Initialize
+  )
+{
+  UINTN  Cell;
+  CHAR16 Track[WS_UI_MEMORY_TOTAL_BAR_CELLS + 3];
+  CHAR16 Glyph[2];
+
+  if ((CellCount == 0) ||
+      (CellCount > WS_UI_MEMORY_TOTAL_BAR_CELLS) ||
+      (TargetFill > CellCount) || (Row < 0) || (Row >= mScreenRows)) {
+    return;
+  }
+
+  if (Initialize) {
+    Track[0] = L'[';
+    for (Cell = 0; Cell < CellCount; Cell++) {
+      Track[Cell + 1] = L'.';
+    }
+
+    Track[CellCount + 1] = L']';
+    Track[CellCount + 2] = L'\0';
+    PostDisplayWriteField (
+      Row,
+      Column,
+      (INT32)CellCount + 2,
+      Track,
+      WS_COLOR_DIM
+      );
+    PreviousFill = 0;
+  }
+
+  Glyph[1] = L'\0';
+  if (TargetFill < PreviousFill) {
+    Glyph[0] = L'.';
+    for (Cell = PreviousFill; Cell > TargetFill; Cell--) {
+      PostDisplayWriteAt (
+        Row,
+        Column + (INT32)Cell,
+        Glyph,
+        WS_COLOR_DIM
+        );
+      PostDisplayDelay (WS_UI_MEMORY_STRESS_FRAME_DELAY_US);
+    }
+  } else {
+    Glyph[0] = L'#';
+    for (Cell = PreviousFill; Cell < TargetFill; Cell++) {
+      PostDisplayWriteAt (
+        Row,
+        Column + (INT32)Cell + 1,
+        Glyph,
+        Attribute
+        );
+      PostDisplayDelay (WS_UI_MEMORY_STRESS_FRAME_DELAY_US);
+    }
+  }
+}
+
+STATIC
+VOID
+PostDisplayDrawMemoryStressProgress (
+  IN CONST CHAR16  *Value
+  )
+{
+  CONST CHAR16  *PatternText;
+  CONST CHAR16  *PassSeparator;
+  CONST CHAR16  *PercentText;
+  CONST CHAR16  *PercentDigits;
+  UINTN         Pattern;
+  UINTN         PassCount;
+  UINTN         Percent;
+  UINTN         OverallPercent;
+  UINTN         PhaseFill;
+  UINTN         OverallFill;
+  BOOLEAN       Verify;
+  BOOLEAN       NewPhase;
+  BOOLEAN       ResetOverall;
+  CHAR16        Line[64];
+
+  if ((Value == NULL) || (mScreenRows <= 39)) {
+    return;
+  }
+
+  PatternText = StrStr (Value, L"Pattern ");
+  PassSeparator = (PatternText != NULL)
+                    ? StrStr (PatternText, L"/")
+                    : NULL;
+  PercentText = StrStr (Value, L"%");
+  if ((PatternText == NULL) || (PassSeparator == NULL) ||
+      (PercentText == NULL)) {
+    return;
+  }
+
+  PercentDigits = PercentText;
+  while ((PercentDigits > Value) &&
+         (PercentDigits[-1] >= L'0') &&
+         (PercentDigits[-1] <= L'9')) {
+    PercentDigits--;
+  }
+
+  if (PercentDigits == PercentText) {
+    return;
+  }
+
+  Pattern = StrDecimalToUintn (PatternText + StrLen (L"Pattern "));
+  PassCount = StrDecimalToUintn (PassSeparator + 1);
+  Percent = StrDecimalToUintn (PercentDigits);
+  Verify = (BOOLEAN)(StrStr (Value, L"VERIFY") != NULL);
+  if ((Pattern == 0) || (PassCount == 0) || (Pattern > PassCount) ||
+      (Percent > 100) || (PassCount > MAX_UINTN / 200)) {
+    return;
+  }
+
+  NewPhase = (BOOLEAN)(
+               !mMemoryStressProgressInitialized ||
+               (Pattern != mMemoryStressPattern) ||
+               (Verify != mMemoryStressVerify)
+               );
+  ResetOverall = (BOOLEAN)(
+                   (Pattern == 1) && !Verify && (Percent == 0) &&
+                   mMemoryStressProgressInitialized
+                   );
+  PhaseFill = (WS_UI_MEMORY_STRESS_BAR_CELLS * Percent) / 100;
+  OverallPercent = (
+                     (((Pattern - 1) * 2 + (Verify ? 1 : 0)) * 100) +
+                     Percent
+                     ) / (PassCount * 2);
+  OverallFill = (WS_UI_MEMORY_TOTAL_BAR_CELLS * OverallPercent) / 100;
+  if (!mMemoryStressProgressInitialized) {
+    mMemoryStressAnimationDelayStartUs = mPostAnimationDelayUs;
+  }
+
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"PASS %u/%u %s %03u%%",
+    Pattern,
+    PassCount,
+    Verify ? L"VERIFY" : L"WRITE",
+    Percent
+    );
+  PostDisplayWriteField (38, 3, 27, Line, WS_COLOR_ACCENT);
+  UnicodeSPrint (Line, sizeof (Line), L"TOTAL TEST %03u%%", OverallPercent);
+  PostDisplayWriteField (39, 3, 27, Line, WS_COLOR_CYAN);
+
+  if (NewPhase) {
+    PostDisplayAnimateProgressBar (
+      38,
+      32,
+      WS_UI_MEMORY_STRESS_BAR_CELLS,
+      mMemoryStressPhaseFill,
+      PhaseFill,
+      WS_COLOR_ACCENT,
+      (BOOLEAN)!mMemoryStressProgressInitialized
+      );
+  } else if (PhaseFill != mMemoryStressPhaseFill) {
+    PostDisplayAnimateProgressBar (
+      38,
+      32,
+      WS_UI_MEMORY_STRESS_BAR_CELLS,
+      mMemoryStressPhaseFill,
+      PhaseFill,
+      WS_COLOR_ACCENT,
+      FALSE
+      );
+  }
+
+  if (ResetOverall) {
+    PostDisplayAnimateProgressBar (
+      39,
+      32,
+      WS_UI_MEMORY_TOTAL_BAR_CELLS,
+      mMemoryStressOverallFill,
+      OverallFill,
+      WS_COLOR_CYAN,
+      FALSE
+      );
+  } else if (!mMemoryStressProgressInitialized) {
+    PostDisplayAnimateProgressBar (
+      39,
+      32,
+      WS_UI_MEMORY_TOTAL_BAR_CELLS,
+      0,
+      OverallFill,
+      WS_COLOR_CYAN,
+      TRUE
+      );
+  } else if (OverallFill != mMemoryStressOverallFill) {
+    PostDisplayAnimateProgressBar (
+      39,
+      32,
+      WS_UI_MEMORY_TOTAL_BAR_CELLS,
+      mMemoryStressOverallFill,
+      OverallFill,
+      WS_COLOR_CYAN,
+      FALSE
+      );
+  }
+
+  if ((Pattern == PassCount) && Verify && (Percent == 100)) {
+    DEBUG ((
+      DEBUG_INFO,
+      "[NA] POST RAM progress animation completed: phases=%u delay=%Lu us\n",
+      PassCount * 2,
+      mPostAnimationDelayUs - mMemoryStressAnimationDelayStartUs
+      ));
+  }
+
+  mMemoryStressProgressInitialized = TRUE;
+  mMemoryStressPattern = Pattern;
+  mMemoryStressVerify = Verify;
+  mMemoryStressPhaseFill = PhaseFill;
+  mMemoryStressOverallFill = OverallFill;
+}
+
+STATIC
+VOID
+PostDisplayDrawAnimatedDashboardDetail (
+  IN CONST CHAR16  *Label,
+  IN CONST CHAR16  *Value
+  )
+{
+  INT32   Column;
+  INT32   Width;
+  INT32   Row;
+  CHAR16  Line[96];
+  UINTN   Attribute;
+  BOOLEAN  NumericFrame;
+  BOOLEAN  Scanline;
+
+  if (!mDashboardMode || Label == NULL || Value == NULL) {
+    return;
+  }
+
+  NumericFrame = mPostNumericAnimationActive;
+  Scanline = (BOOLEAN)!NumericFrame;
+  Column = 69;
+  Width = 42;
+  Row = -1;
+  Attribute = WS_COLOR_NORMAL;
+  Line[0] = L'\0';
+
+  if (mCurrentStage == PostStageCpu) {
+    if (StrCmp (Label, L"Brand") == 0) {
+      Row = 5;
+      PostDisplayCopyText (Line, sizeof (Line), Value);
+    } else if (StrCmp (Label, L"Family") == 0 ||
+               StrCmp (Label, L"Model") == 0 ||
+               StrCmp (Label, L"Stepping") == 0) {
+      Row = 6;
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"Family %s  Model %s  Stepping %s",
+        mCpuFamily[0] != L'\0' ? mCpuFamily : L"--",
+        mCpuModel[0] != L'\0' ? mCpuModel : L"--",
+        mCpuStepping[0] != L'\0' ? mCpuStepping : L"--"
+        );
+    } else if (StrCmp (Label, L"Logical CPUs") == 0) {
+      Row = 7;
+      UnicodeSPrint (Line, sizeof (Line), L"Logical processors: %s", Value);
+      PostDisplayFillRow (Row, Column, Column + Width - 1, WS_COLOR_NORMAL);
+      if (NumericFrame) {
+        PostDisplayWriteField (Row, Column, Width, Line, WS_COLOR_NORMAL);
+      } else {
+        PostDisplayWriteScanline (Row, Column, Line, WS_COLOR_NORMAL);
+      }
+      UnicodeSPrint (Line, sizeof (Line), L"CPU: %s logical", Value);
+      Column = 5;
+      Width = (mScreenCols - 4) / 5 - 3;
+      PostDisplayFillRow (2, Column, Column + Width - 1, WS_COLOR_NORMAL);
+      if (NumericFrame) {
+        PostDisplayWriteField (2, Column, Width, Line, WS_COLOR_ACCENT);
+      } else {
+        PostDisplayWriteScanline (2, Column, Line, WS_COLOR_ACCENT);
+      }
+      Column = 69;
+      Width = 42;
+      Row = -1;
+    } else if (StrCmp (Label, L"AVX2") == 0) {
+      Row = 10;
+      Column = 72;
+      Width = 39;
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"%s | CPU load / temperature: N/A",
+        Value
+        );
+      Attribute = WS_COLOR_MUTED;
+    }
+  } else if (mCurrentStage == PostStagePlatform) {
+    if (StrCmp (Label, L"CPU Cores") == 0) {
+      Row = 8;
+      PostDisplayCopyText (Line, sizeof (Line), Value);
+      Attribute = WS_COLOR_MUTED;
+    } else if (StrCmp (Label, L"CPU Speed (MHz)") == 0) {
+      Row = 9;
+      UnicodeSPrint (Line, sizeof (Line), L"SMBIOS speed: %s MHz", Value);
+    } else if (StrCmp (Label, L"SMBIOS Memory") == 0) {
+      Row = 30;
+      Column = 3;
+      Width = 58;
+      UnicodeSPrint (Line, sizeof (Line), L"SMBIOS installed: %s", Value);
+    }
+  } else if (mCurrentStage == PostStageDisplay &&
+             (StrCmp (Label, L"Resolution") == 0 ||
+              StrCmp (Label, L"Graphics Output") == 0)) {
+    Row = 5;
+    UnicodeSPrint (Line, sizeof (Line), L"Framebuffer: %s", Value);
+    Attribute = WS_COLOR_ACCENT;
+  } else if (mCurrentStage == PostStageMemory) {
+    if (StrCmp (Label, L"Memory stress") == 0) {
+      Row = 37;
+      Column = 3;
+      Width = 58;
+      UnicodeSPrint (Line, sizeof (Line), L"RAM SCRATCH TEST: RUNNING | %s", Value);
+      Attribute = WS_COLOR_ACCENT;
+      Scanline = FALSE;
+    } else if (StrCmp (Label, L"Addressable RAM (MB)") == 0) {
+      Column = 5;
+      Width = (mScreenCols - 4) / 5 - 3;
+      UnicodeSPrint (Line, sizeof (Line), L"RAM: %s MiB", Value);
+      PostDisplayFillRow (2, Column, Column + Width - 1, WS_COLOR_NORMAL);
+      PostDisplayWriteField (2, Column, Width, Line, WS_COLOR_NORMAL);
+      Row = -1;
+    } else if (StrCmp (Label, L"Conventional RAM (MB)") == 0) {
+      Row = 22;
+      Column = 3;
+      Width = 58;
+      UnicodeSPrint (Line, sizeof (Line), L"Conventional: %s MiB", Value);
+      Attribute = WS_COLOR_BRIGHT;
+    } else if (StrCmp (Label, L"Reserved / MMIO (MB)") == 0) {
+      Row = 29;
+      Column = 3;
+      Width = 58;
+      UnicodeSPrint (Line, sizeof (Line), L"Reserved / other: %s MiB", Value);
+    } else if (StrCmp (Label, L"ACPI Reclaim (MB)") == 0) {
+      Row = 26;
+      Column = 3;
+      Width = 58;
+      UnicodeSPrint (Line, sizeof (Line), L"ACPI: %s MiB", Value);
+    } else if (StrCmp (Label, L"ACPI NVS (MB)") == 0) {
+      Row = 26;
+      Column = 3;
+      Width = 58;
+      UnicodeSPrint (Line, sizeof (Line), L"ACPI: %s MiB", Value);
+    } else if (StrCmp (Label, L"Runtime (MB)") == 0) {
+      Row = 25;
+      Column = 3;
+      Width = 58;
+      UnicodeSPrint (Line, sizeof (Line), L"Runtime services: %s MiB", Value);
+    } else if (StrCmp (Label, L"Loader (MB)") == 0) {
+      Row = 23;
+      Column = 3;
+      Width = 58;
+      UnicodeSPrint (Line, sizeof (Line), L"Loader: %s MiB", Value);
+    } else if (StrCmp (Label, L"Boot Services (MB)") == 0) {
+      Row = 24;
+      Column = 3;
+      Width = 58;
+      UnicodeSPrint (Line, sizeof (Line), L"Boot services: %s MiB", Value);
+    }
+  }
+
+  if (Row < 0 || Line[0] == L'\0') {
+    return;
+  }
+
+  if (StrLen (Line) > (UINTN)Width) {
+    Line[Width] = L'\0';
+  }
+  PostDisplayFillRow (Row, Column, Column + Width - 1, WS_COLOR_NORMAL);
+  if (Scanline) {
+    PostDisplayWriteScanline (Row, Column, Line, Attribute);
+  } else {
+    PostDisplayWriteField (Row, Column, Width, Line, Attribute);
+  }
+  if ((mCurrentStage == PostStageMemory) &&
+      (StrCmp (Label, L"Memory stress") == 0)) {
+    PostDisplayDrawMemoryStressProgress (Value);
   }
 }
 
@@ -1657,9 +2155,10 @@ PostDisplayDrawDashboardHeader (
       mCurrentDetailLabel,
       mCurrentDetailValue
       );
-    PostDisplayWriteScanline (
+    PostDisplayWriteField (
       1,
       81,
+      mScreenCols - 85,
       Line,
       mStageCompleted[mCurrentStage] ? WS_COLOR_NORMAL : WS_COLOR_ACCENT
       );
@@ -1900,12 +2399,14 @@ PostDisplayDrawDashboardMemory (
     return;
   }
 
-  DEBUG ((
-    DEBUG_INFO,
-    "[NA] POST dashboard memory tiles: visible=%u total=%u\n",
-    Snapshot->ShownCount,
-    Snapshot->DescriptorCount
-    ));
+  if (Snapshot->ShownCount > 0) {
+    DEBUG ((
+      DEBUG_INFO,
+      "[NA] POST dashboard memory tiles: visible=%u total=%u\n",
+      Snapshot->ShownCount,
+      Snapshot->DescriptorCount
+      ));
+  }
 
   UnicodeSPrint (
     Line,
@@ -1915,6 +2416,35 @@ PostDisplayDrawDashboardMemory (
     Snapshot->MaxPhysicalAddress - 1
     );
   PostDisplayWriteField (6, 3, 58, Line, WS_COLOR_NORMAL);
+  if (mDashboardMemoryMapAvailable) {
+    if (mDashboardMemoryMapScanning && (mCurrentDetailValue[0] != L'\0')) {
+      PostDisplayWriteField (
+        7,
+        3,
+        58,
+        mCurrentDetailValue,
+        WS_COLOR_ACCENT
+        );
+    } else if (mDashboardMemoryMapSuccessful) {
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"MAP CAPTURE COMPLETE | %u/%u descriptors",
+        Snapshot->DescriptorCount,
+        mDashboardMemoryMapExpected
+        );
+      PostDisplayWriteField (7, 3, 58, Line, WS_COLOR_PASS);
+    } else {
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"MAP SCAN ABORTED | %u/%u descriptors",
+        Snapshot->DescriptorCount,
+        mDashboardMemoryMapExpected
+        );
+      PostDisplayWriteField (7, 3, 58, Line, WS_COLOR_ERROR);
+    }
+  }
 
   Track[0] = L'[';
   for (Index = 0; Index < WS_UI_MEMORY_MAP_WIDTH; Index++) {
@@ -2044,24 +2574,75 @@ PostDisplayDrawDashboardMemory (
   UnicodeSPrint (
     Line,
     sizeof (Line),
-    L"Conventional: %lu MiB (%lu pages)",
+    (mDashboardMemoryMapAvailable && !mDashboardMemoryMapSuccessful)
+      ? L"Conventional so far: %lu MiB (%lu pages)"
+      : L"Conventional: %lu MiB (%lu pages)",
     ConventionalMb,
     Snapshot->ConventionalPages
     );
   PostDisplayWriteField (22, 3, 58, Line, WS_COLOR_BRIGHT);
-  UnicodeSPrint (Line, sizeof (Line), L"Loader: %lu MiB", Snapshot->LoaderPages / 256);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    (mDashboardMemoryMapAvailable && !mDashboardMemoryMapSuccessful)
+      ? L"Loader so far: %lu MiB"
+      : L"Loader: %lu MiB",
+    Snapshot->LoaderPages / 256
+    );
   PostDisplayWriteField (23, 3, 58, Line, WS_COLOR_NORMAL);
-  UnicodeSPrint (Line, sizeof (Line), L"Boot services: %lu MiB", Snapshot->BootServicesPages / 256);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    (mDashboardMemoryMapAvailable && !mDashboardMemoryMapSuccessful)
+      ? L"Boot services so far: %lu MiB"
+      : L"Boot services: %lu MiB",
+    Snapshot->BootServicesPages / 256
+    );
   PostDisplayWriteField (24, 3, 58, Line, WS_COLOR_NORMAL);
-  UnicodeSPrint (Line, sizeof (Line), L"Runtime services: %lu MiB", Snapshot->RuntimeServicesPages / 256);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    (mDashboardMemoryMapAvailable && !mDashboardMemoryMapSuccessful)
+      ? L"Runtime so far: %lu MiB"
+      : L"Runtime services: %lu MiB",
+    Snapshot->RuntimeServicesPages / 256
+    );
   PostDisplayWriteField (25, 3, 58, Line, WS_COLOR_NORMAL);
-  UnicodeSPrint (Line, sizeof (Line), L"ACPI: %lu MiB", Snapshot->AcpiPages / 256);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    (mDashboardMemoryMapAvailable && !mDashboardMemoryMapSuccessful)
+      ? L"ACPI so far: %lu MiB"
+      : L"ACPI: %lu MiB",
+    Snapshot->AcpiPages / 256
+    );
   PostDisplayWriteField (26, 3, 58, Line, WS_COLOR_NORMAL);
-  UnicodeSPrint (Line, sizeof (Line), L"MMIO: %lu MiB", Snapshot->MmioPages / 256);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    (mDashboardMemoryMapAvailable && !mDashboardMemoryMapSuccessful)
+      ? L"MMIO so far: %lu MiB"
+      : L"MMIO: %lu MiB",
+    Snapshot->MmioPages / 256
+    );
   PostDisplayWriteField (27, 3, 58, Line, WS_COLOR_NORMAL);
-  UnicodeSPrint (Line, sizeof (Line), L"Persistent: %lu MiB", Snapshot->PersistentPages / 256);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    (mDashboardMemoryMapAvailable && !mDashboardMemoryMapSuccessful)
+      ? L"Persistent so far: %lu MiB"
+      : L"Persistent: %lu MiB",
+    Snapshot->PersistentPages / 256
+    );
   PostDisplayWriteField (28, 3, 58, Line, WS_COLOR_NORMAL);
-  UnicodeSPrint (Line, sizeof (Line), L"Reserved / other: %lu MiB", Snapshot->ReservedPages / 256);
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    (mDashboardMemoryMapAvailable && !mDashboardMemoryMapSuccessful)
+      ? L"Reserved / other so far: %lu MiB"
+      : L"Reserved / other: %lu MiB",
+    Snapshot->ReservedPages / 256
+    );
   PostDisplayWriteField (29, 3, 58, Line, WS_COLOR_NORMAL);
   if (mMemorySmbios[0] != L'\0') {
     UnicodeSPrint (Line, sizeof (Line), L"SMBIOS installed: %s", mMemorySmbios);
@@ -2117,6 +2698,363 @@ PostDisplayDrawDashboardMemory (
     );
   PostDisplayWriteField (35, 3, 58, Line, WS_COLOR_NORMAL);
   PostDisplayWriteField (36, 3, 58, L"F3, then UP/DOWN to inspect descriptors.", WS_COLOR_MUTED);
+}
+
+STATIC
+VOID
+PostDisplayDrawDashboardMemoryProgress (
+  IN UINTN  DescriptorIndex,
+  IN UINTN  FirstCell,
+  IN UINTN  LastCell,
+  IN EFI_MEMORY_TYPE Type
+  )
+{
+  STATIC CONST UINT8 LaneMasks[] = {
+    WS_UI_MAP_CONVENTIONAL, WS_UI_MAP_BOOT_SERVICES,
+    WS_UI_MAP_LOADER, WS_UI_MAP_RUNTIME, WS_UI_MAP_ACPI,
+    WS_UI_MAP_MMIO, WS_UI_MAP_PERSISTENT, WS_UI_MAP_OTHER
+  };
+  STATIC CONST UINTN LaneColors[] = {
+    WS_COLOR_PASS, WS_COLOR_ACCENT, WS_COLOR_MAGENTA,
+    WS_COLOR_WARN, WS_COLOR_CYAN, WS_COLOR_ERROR,
+    WS_COLOR_BRIGHT, WS_COLOR_MUTED
+  };
+  UINTN  Cell;
+  UINTN  Lane;
+  INT32  Row;
+  INT32  Column;
+  UINT64 RegionBytes;
+  CHAR16 Line[96];
+  CHAR16 Glyph[2];
+
+  Glyph[0] = L'#';
+  Glyph[1] = L'\0';
+  for (Cell = FirstCell; Cell <= LastCell; Cell++) {
+    for (Lane = 0; Lane < ARRAY_SIZE (LaneMasks); Lane++) {
+      if ((mDashboardMemorySnapshot.MapTypeMasks[Cell] & LaneMasks[Lane]) == 0) {
+        continue;
+      }
+
+      Row = 8 + (INT32)Lane;
+      Column = 14 + (INT32)Cell;
+      PostDisplayWriteAt (Row, Column, Glyph, LaneColors[Lane]);
+    }
+  }
+
+  UnicodeSPrint (
+    Line,
+    sizeof (Line),
+    L"%u descriptors scanned | F3 inspects first %u",
+    mDashboardMemorySnapshot.DescriptorCount,
+    mDashboardMemorySnapshot.ShownCount
+    );
+  PostDisplayWriteField (18, 3, 58, Line, WS_COLOR_NORMAL);
+
+  switch (Type) {
+    case EfiConventionalMemory:
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"Conventional so far: %lu MiB (%lu pages)",
+        mDashboardMemorySnapshot.ConventionalPages / 256,
+        mDashboardMemorySnapshot.ConventionalPages
+        );
+      PostDisplayWriteField (22, 3, 58, Line, WS_COLOR_BRIGHT);
+      break;
+
+    case EfiLoaderCode:
+    case EfiLoaderData:
+      UnicodeSPrint (Line, sizeof (Line), L"Loader so far: %lu MiB",
+                     mDashboardMemorySnapshot.LoaderPages / 256);
+      PostDisplayWriteField (23, 3, 58, Line, WS_COLOR_NORMAL);
+      break;
+
+    case EfiBootServicesCode:
+    case EfiBootServicesData:
+      UnicodeSPrint (Line, sizeof (Line), L"Boot services so far: %lu MiB",
+                     mDashboardMemorySnapshot.BootServicesPages / 256);
+      PostDisplayWriteField (24, 3, 58, Line, WS_COLOR_NORMAL);
+      break;
+
+    case EfiRuntimeServicesCode:
+    case EfiRuntimeServicesData:
+      UnicodeSPrint (Line, sizeof (Line), L"Runtime so far: %lu MiB",
+                     mDashboardMemorySnapshot.RuntimeServicesPages / 256);
+      PostDisplayWriteField (25, 3, 58, Line, WS_COLOR_NORMAL);
+      break;
+
+    case EfiACPIReclaimMemory:
+    case EfiACPIMemoryNVS:
+      UnicodeSPrint (Line, sizeof (Line), L"ACPI so far: %lu MiB",
+                     mDashboardMemorySnapshot.AcpiPages / 256);
+      PostDisplayWriteField (26, 3, 58, Line, WS_COLOR_NORMAL);
+      break;
+
+    case EfiMemoryMappedIO:
+    case EfiMemoryMappedIOPortSpace:
+      UnicodeSPrint (Line, sizeof (Line), L"MMIO so far: %lu MiB",
+                     mDashboardMemorySnapshot.MmioPages / 256);
+      PostDisplayWriteField (27, 3, 58, Line, WS_COLOR_NORMAL);
+      break;
+
+    case EfiPersistentMemory:
+      UnicodeSPrint (Line, sizeof (Line), L"Persistent so far: %lu MiB",
+                     mDashboardMemorySnapshot.PersistentPages / 256);
+      PostDisplayWriteField (28, 3, 58, Line, WS_COLOR_NORMAL);
+      break;
+
+    default:
+      UnicodeSPrint (Line, sizeof (Line), L"Reserved / other so far: %lu MiB",
+                     mDashboardMemorySnapshot.ReservedPages / 256);
+      PostDisplayWriteField (29, 3, 58, Line, WS_COLOR_NORMAL);
+      break;
+  }
+
+  if (DescriptorIndex == 0) {
+    RegionBytes = mDashboardMemorySnapshot.Pages[0] * EFI_PAGE_SIZE;
+    UnicodeSPrint (Line, sizeof (Line), L"SELECTED DESCRIPTOR 1 / %u",
+                   mDashboardMemorySnapshot.ShownCount);
+    PostDisplayWriteField (31, 3, 58, Line, WS_COLOR_ACCENT);
+    UnicodeSPrint (Line, sizeof (Line), L"TYPE: %s",
+                   PostDisplayGetMemoryTypeName (
+                     mDashboardMemorySnapshot.Types[0]
+                     ));
+    PostDisplayWriteField (32, 3, 58, Line, WS_COLOR_NORMAL);
+    UnicodeSPrint (Line, sizeof (Line), L"BASE: 0x%016lx",
+                   mDashboardMemorySnapshot.Starts[0]);
+    PostDisplayWriteField (33, 3, 58, Line, WS_COLOR_NORMAL);
+    UnicodeSPrint (Line, sizeof (Line), L"PAGES: %lu | SIZE: %lu KiB",
+                   mDashboardMemorySnapshot.Pages[0], RegionBytes / 1024);
+    PostDisplayWriteField (34, 3, 58, Line, WS_COLOR_NORMAL);
+    UnicodeSPrint (Line, sizeof (Line), L"UEFI ATTRIBUTES: 0x%016lx",
+                   mDashboardMemorySnapshot.Attributes[0]);
+    PostDisplayWriteField (35, 3, 58, Line, WS_COLOR_NORMAL);
+  }
+}
+
+VOID
+PostDisplayMemoryMapBegin (
+  IN UINTN   DescriptorCount,
+  IN UINT64  MaxPhysicalAddress
+  )
+{
+  ZeroMem (&mDashboardMemorySnapshot, sizeof (mDashboardMemorySnapshot));
+  mDashboardMemorySnapshot.Status = EFI_SUCCESS;
+  mDashboardMemorySnapshot.DescriptorCount = 0;
+  mDashboardMemorySnapshot.MaxPhysicalAddress = MaxPhysicalAddress;
+  mDashboardMemoryMapExpected = DescriptorCount;
+  mDashboardMemoryMapAvailable = TRUE;
+  mDashboardMemoryMapScanning = TRUE;
+  mDashboardMemoryMapSuccessful = FALSE;
+  mDashboardSelectedRegion = 0;
+  PostDisplayCopyText (
+    mCurrentDetailLabel,
+    sizeof (mCurrentDetailLabel),
+    L"Memory map scan"
+    );
+  PostDisplayCopyText (
+    mCurrentDetailValue,
+    sizeof (mCurrentDetailValue),
+    L"Preparing descriptor scan..."
+    );
+  PostLoggerLog (
+    PostLogLevelVerbose,
+    0,
+    L"t=%Lu us memory map scan started: descriptors=%u max=0x%016lx",
+    PostDisplayGetElapsedTimeUs (PostGetTimeUs ()),
+    DescriptorCount,
+    MaxPhysicalAddress
+    );
+  if (mPostLive && mDashboardMode && (mDashboardPage == 0)) {
+    PostDisplayDrawDashboardMemory (&mDashboardMemorySnapshot);
+  }
+}
+
+EFI_STATUS
+PostDisplayMemoryMapProgress (
+  IN CONST EFI_MEMORY_DESCRIPTOR  *Descriptor,
+  IN UINTN                        DescriptorIndex
+  )
+{
+  EFI_STATUS  Status;
+  UINT64      RegionBytes;
+  UINT64      RegionEnd;
+  UINTN       FirstCell;
+  UINTN       LastCell;
+  UINTN       Cell;
+  UINT8       Category;
+  UINT64      *TypePages;
+  CHAR16      Progress[WS_UI_MAX_TEXT];
+
+  if (Descriptor == NULL || !mDashboardMemoryMapScanning ||
+      DescriptorIndex != mDashboardMemorySnapshot.DescriptorCount ||
+      DescriptorIndex >= mDashboardMemoryMapExpected ||
+      Descriptor->NumberOfPages == 0 ||
+      (Descriptor->PhysicalStart & (EFI_PAGE_SIZE - 1)) != 0 ||
+      Descriptor->NumberOfPages >
+        (MAX_UINT64 - Descriptor->PhysicalStart) / EFI_PAGE_SIZE) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  RegionBytes = Descriptor->NumberOfPages * EFI_PAGE_SIZE;
+  RegionEnd = Descriptor->PhysicalStart + RegionBytes;
+  if (RegionEnd > mDashboardMemorySnapshot.MaxPhysicalAddress) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  Status = PostDisplayMapRangeToCells (
+             Descriptor->PhysicalStart,
+             RegionEnd,
+             mDashboardMemorySnapshot.MaxPhysicalAddress,
+             &FirstCell,
+             &LastCell
+             );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Category = PostDisplayGetMemoryMapCategory (
+               (EFI_MEMORY_TYPE)Descriptor->Type
+               );
+  for (Cell = FirstCell; Cell <= LastCell; Cell++) {
+    mDashboardMemorySnapshot.MapTypeMasks[Cell] |= Category;
+  }
+
+  if (Descriptor->Type == EfiConventionalMemory) {
+    TypePages = &mDashboardMemorySnapshot.ConventionalPages;
+  } else {
+    switch (Descriptor->Type) {
+      case EfiLoaderCode:
+      case EfiLoaderData:
+        TypePages = &mDashboardMemorySnapshot.LoaderPages;
+        break;
+      case EfiBootServicesCode:
+      case EfiBootServicesData:
+        TypePages = &mDashboardMemorySnapshot.BootServicesPages;
+        break;
+      case EfiRuntimeServicesCode:
+      case EfiRuntimeServicesData:
+        TypePages = &mDashboardMemorySnapshot.RuntimeServicesPages;
+        break;
+      case EfiACPIReclaimMemory:
+      case EfiACPIMemoryNVS:
+        TypePages = &mDashboardMemorySnapshot.AcpiPages;
+        break;
+      case EfiMemoryMappedIO:
+      case EfiMemoryMappedIOPortSpace:
+        TypePages = &mDashboardMemorySnapshot.MmioPages;
+        break;
+      case EfiPersistentMemory:
+        TypePages = &mDashboardMemorySnapshot.PersistentPages;
+        break;
+      default:
+        TypePages = &mDashboardMemorySnapshot.ReservedPages;
+        break;
+    }
+  }
+
+  if (Descriptor->NumberOfPages > MAX_UINT64 - *TypePages) {
+    return EFI_COMPROMISED_DATA;
+  }
+  *TypePages += Descriptor->NumberOfPages;
+
+  if ((mDashboardMemorySnapshot.ShownCount <
+       WS_UI_MEMORY_MAX_VISIBLE_DESCRIPTORS) &&
+      (mDashboardMemorySnapshot.ShownCount <
+       ARRAY_SIZE (mDashboardMemorySnapshot.Types))) {
+    UINTN ShownIndex;
+
+    ShownIndex = mDashboardMemorySnapshot.ShownCount++;
+    mDashboardMemorySnapshot.Types[ShownIndex] =
+      (EFI_MEMORY_TYPE)Descriptor->Type;
+    mDashboardMemorySnapshot.Pages[ShownIndex] = Descriptor->NumberOfPages;
+    mDashboardMemorySnapshot.Starts[ShownIndex] = Descriptor->PhysicalStart;
+    mDashboardMemorySnapshot.Attributes[ShownIndex] = Descriptor->Attribute;
+  }
+
+  mDashboardMemorySnapshot.DescriptorCount++;
+  UnicodeSPrint (
+    Progress,
+    sizeof (Progress),
+    L"Descriptor %03u/%03u | type %02u | base 0x%016lx",
+    DescriptorIndex + 1,
+    mDashboardMemoryMapExpected,
+    Descriptor->Type,
+    Descriptor->PhysicalStart
+    );
+  PostDisplayCopyText (
+    mCurrentDetailLabel,
+    sizeof (mCurrentDetailLabel),
+    L"Memory map scan"
+    );
+  PostDisplayCopyText (
+    mCurrentDetailValue,
+    sizeof (mCurrentDetailValue),
+    Progress
+    );
+
+  PostLoggerLog (
+    PostLogLevelVerbose,
+    0,
+    L"t=%Lu us memory map descriptor=%u/%u type=%u base=0x%016lx pages=%Lu",
+    PostDisplayGetElapsedTimeUs (PostGetTimeUs ()),
+    DescriptorIndex + 1,
+    mDashboardMemoryMapExpected,
+    Descriptor->Type,
+    Descriptor->PhysicalStart,
+    Descriptor->NumberOfPages
+    );
+  PostDisplayRecordDetailEvent (L"Memory map scan", Progress);
+
+  if (mPostLive && mDashboardMode) {
+    if (mDashboardPage == 0) {
+      PostDisplayWriteField (7, 3, 58, Progress, WS_COLOR_ACCENT);
+      PostDisplayDrawDashboardMemoryProgress (
+        DescriptorIndex,
+        FirstCell,
+        LastCell,
+        (EFI_MEMORY_TYPE)Descriptor->Type
+        );
+    }
+  } else if (mPostLive) {
+    PostDisplayRefreshLive ();
+  }
+  return EFI_SUCCESS;
+}
+
+VOID
+PostDisplayMemoryMapEnd (
+  IN BOOLEAN  Successful
+  )
+{
+  mDashboardMemoryMapScanning = FALSE;
+  mDashboardMemoryMapSuccessful = (BOOLEAN)(
+                                    Successful &&
+                                    (mDashboardMemorySnapshot.DescriptorCount ==
+                                     mDashboardMemoryMapExpected)
+                                    );
+  if (!mDashboardMemoryMapSuccessful) {
+    PostLoggerLog (
+      PostLogLevelNormal,
+      0,
+      L"t=%Lu us memory map scan failed after %u/%u descriptors",
+      PostDisplayGetElapsedTimeUs (PostGetTimeUs ()),
+      mDashboardMemorySnapshot.DescriptorCount,
+      mDashboardMemoryMapExpected
+      );
+  } else {
+    PostLoggerLog (
+      PostLogLevelVerbose,
+      0,
+      L"t=%Lu us memory map scan completed: descriptors=%u",
+      PostDisplayGetElapsedTimeUs (PostGetTimeUs ()),
+      mDashboardMemorySnapshot.DescriptorCount
+      );
+  }
+  if (mPostLive && mDashboardMode && (mDashboardPage == 0)) {
+    PostDisplayDrawDashboardMemory (&mDashboardMemorySnapshot);
+    PostDisplayDrawDashboardFooter ();
+  }
 }
 
 STATIC
@@ -2241,13 +3179,22 @@ PostDisplayDrawDashboardStage (
       );
     Attribute = PostDisplayResultColor (Result);
   }
-  PostDisplayWriteField (
-    Row,
-    TextColumn,
-    ColumnWidth - 2 - (TextColumn - Column),
-    Line,
-    Attribute
-    );
+  if (Active && mStageHeaderAnimationActive) {
+    PostDisplayWriteScanline (
+      Row,
+      TextColumn,
+      Line,
+      Attribute
+      );
+  } else {
+    PostDisplayWriteField (
+      Row,
+      TextColumn,
+      ColumnWidth - 2 - (TextColumn - Column),
+      Line,
+      Attribute
+      );
+  }
 }
 
 STATIC
@@ -2344,6 +3291,45 @@ PostDisplayDrawDashboardStageTimings (
     if (BarLength > ARRAY_SIZE (Line) - LineIndex - 1) {
       BarLength = ARRAY_SIZE (Line) - LineIndex - 1;
     }
+    if ((Index == mDashboardTimingAnimationStage) && (BarLength != 0)) {
+      UINT64 AnimationDelayStartUs;
+      CHAR16 Bar[97];
+      UINTN  Cell;
+
+      AnimationDelayStartUs = mPostAnimationDelayUs;
+      PostDisplayWriteField (
+        Row,
+        69,
+        (INT32)LineIndex,
+        Line,
+        PostDisplayResultColor (
+          mStageKnown[Index] ? mStageResults[Index] : PostResultNotPerformed
+          )
+        );
+      Bar[1] = L'\0';
+      for (Cell = 0; Cell < BarLength; Cell++) {
+        Bar[0] = L'=';
+        PostDisplayWriteAt (
+          Row,
+          69 + (INT32)LineIndex + (INT32)Cell,
+          Bar,
+          PostDisplayResultColor (
+            mStageKnown[Index] ? mStageResults[Index] : PostResultNotPerformed
+            )
+          );
+        PostDisplayDelay (WS_UI_STAGE_BAR_FRAME_DELAY_US);
+      }
+
+      DEBUG ((
+        DEBUG_INFO,
+        "[NA] POST stage timing animation: stage=%s cells=%u delay=%Lu us\n",
+        PostGetStageName ((WS_POST_STAGE)Index),
+        BarLength,
+        mPostAnimationDelayUs - AnimationDelayStartUs
+        ));
+      continue;
+    }
+
     SetMem16 (&Line[LineIndex], BarLength * sizeof (CHAR16), L'=');
     Line[LineIndex + BarLength] = L'\0';
     PostDisplayWriteField (
@@ -2431,9 +3417,7 @@ PostDisplayDrawDashboardLogs (
     Slot = (mDashboardEventHead + WS_UI_EVENT_CAPACITY - Count + Index) %
            WS_UI_EVENT_CAPACITY;
     Event = &mDashboardEvents[Slot];
-    ElapsedUs = (Event->TimestampUs >= mDashboardStartUs)
-                  ? Event->TimestampUs - mDashboardStartUs
-                  : 0;
+    ElapsedUs = PostDisplayGetElapsedTimeUs (Event->TimestampUs);
     Minutes = (UINTN)(ElapsedUs / 60000000);
     Seconds = (UINTN)((ElapsedUs / 1000000) % 60);
     Milliseconds = (UINTN)((ElapsedUs / 1000) % 1000);
@@ -2850,9 +3834,11 @@ PostDisplayRecordEvent (
     return;
   }
 
-  ElapsedUs = (Event->TimestampUs >= mDashboardStartUs)
-                ? Event->TimestampUs - mDashboardStartUs
-                : 0;
+  if (Event->Type == PostEventModeChanged) {
+    mDashboardStartUs = Event->TimestampUs;
+  }
+
+  ElapsedUs = PostDisplayGetElapsedTimeUs (Event->TimestampUs);
   DEBUG ((
     DEBUG_INFO,
     "[NA] POST event clock: %s +%Lu us detail=%s\n",
@@ -2865,6 +3851,8 @@ PostDisplayRecordEvent (
   Entry->TimestampUs = Event->TimestampUs;
   Entry->PostCode = Event->PostCode;
   Entry->Type = (UINT8)Event->Type;
+  Entry->Stage = (UINT8)Event->Stage;
+  Entry->Result = (UINT8)Event->Result;
   PostDisplayCopyText (Entry->Detail, sizeof (Entry->Detail), Event->Detail);
 
   mDashboardEventHead = (mDashboardEventHead + 1) % WS_UI_EVENT_CAPACITY;
@@ -2876,9 +3864,44 @@ PostDisplayRecordEvent (
   }
 
   if (mDashboardMode && mPostLive) {
-    PostDisplayDrawDashboardLogs ();
+    if (mDashboardPage == 0 && Event->Type != PostEventStageDetail) {
+      PostDisplayDrawDashboardLogs ();
+    } else if (mDashboardPage == 3) {
+      PostDisplayDrawDashboardInteractivePage ();
+    }
   }
 }
+
+STATIC
+VOID
+PostDisplayRecordDetailEvent (
+  IN CONST CHAR16  *Label,
+  IN CONST CHAR16  *Value
+  )
+{
+  WS_POST_EVENT  Event;
+
+  if (!mPostLive || Label == NULL || Value == NULL) {
+    return;
+  }
+
+  ZeroMem (&Event, sizeof (Event));
+  Event.Type = PostEventStageDetail;
+  Event.Stage = (mCurrentStage >= 0 && mCurrentStage < PostStageCount)
+                  ? (WS_POST_STAGE)mCurrentStage
+                  : PostStageEntry;
+  Event.Result = PostResultNotPerformed;
+  Event.TimestampUs = PostGetTimeUs ();
+  UnicodeSPrint (
+    Event.Detail,
+    sizeof (Event.Detail),
+    L"%s: %s",
+    Label,
+    Value
+    );
+  PostDisplayRecordEvent (&Event);
+}
+
 
 STATIC
 VOID
@@ -2923,15 +3946,17 @@ PostDisplayDrawDashboardInteractivePage (
   UINTN                   Index;
   UINTN                   Count;
   UINTN                   Slot;
-  UINTN                   Rendered;
+  UINTN                   FilteredCount;
   UINTN                   Start;
   UINTN                   End;
+  UINTN                   VisibleEntries;
   UINTN                   Minutes;
   UINTN                   Seconds;
   UINTN                   Milliseconds;
   UINT64                  ElapsedUs;
   UINT64                  RegionBytes;
   INT32                   Row;
+  CHAR16                  Severity;
   CHAR16                  Line[192];
   CHAR16                  Title[72];
   CHAR16                  SecureBoot[32];
@@ -2941,7 +3966,9 @@ PostDisplayDrawDashboardInteractivePage (
   INT16                   MaximumTemperatureC;
   UINTN                   TemperatureControllersRead;
   UINTN                   TemperatureControllersFailed;
+  UINTN                   Attribute;
   WS_UI_DASHBOARD_EVENT   *Event;
+  UINTN                   FilteredSlots[WS_UI_EVENT_CAPACITY];
   EFI_STATUS              Status;
   EFI_STATUS              TemperatureStatus;
 
@@ -3130,17 +4157,18 @@ PostDisplayDrawDashboardInteractivePage (
         mScreenRows - 3,
         Title
         );
-      PostDisplayWriteField (
-        4,
-        4,
-        mScreenCols - 9,
-        L"F4 cycles the filter. Retained events are ordered oldest to newest.",
-        WS_COLOR_MUTED
+      UnicodeSPrint (
+        Line,
+        sizeof (Line),
+        L"UP older | DOWN newer | F4 filter | %u retained | dropped %Lu",
+        mDashboardEventCount,
+        mDashboardEventTotal - mDashboardEventCount
         );
+      PostDisplayWriteField (4, 4, mScreenCols - 9, Line, WS_COLOR_MUTED);
       Count = mDashboardEventCount;
       Start = (mDashboardEventHead + WS_UI_EVENT_CAPACITY - Count) %
               WS_UI_EVENT_CAPACITY;
-      Rendered = 0;
+      FilteredCount = 0;
       for (Index = 0; Index < Count; Index++) {
         Slot = (Start + Index) % WS_UI_EVENT_CAPACITY;
         Event = &mDashboardEvents[Slot];
@@ -3152,58 +4180,116 @@ PostDisplayDrawDashboardInteractivePage (
         if (mDashboardLogFilter == 2 && Event->Type != PostEventError) {
           continue;
         }
-        Rendered++;
+        FilteredSlots[FilteredCount++] = Slot;
       }
 
-      Start = (Rendered > 15) ? Rendered - 15 : 0;
-      End = 0;
-      Rendered = 0;
-      for (Index = 0; Index < Count; Index++) {
-        Slot = (mDashboardEventHead + WS_UI_EVENT_CAPACITY - Count + Index) %
-               WS_UI_EVENT_CAPACITY;
+      VisibleEntries = (mScreenRows > 9)
+                         ? (UINTN)(mScreenRows - 10) / 3
+                         : 1;
+      if (mDashboardLogOffset >
+          ((FilteredCount > VisibleEntries)
+             ? FilteredCount - VisibleEntries
+             : 0)) {
+        mDashboardLogOffset =
+          (FilteredCount > VisibleEntries)
+            ? FilteredCount - VisibleEntries
+            : 0;
+      }
+      End = FilteredCount - mDashboardLogOffset;
+      Start = (End > VisibleEntries)
+                ? End - VisibleEntries
+                : 0;
+      for (Index = Start; Index < End; Index++) {
+        CHAR16  Detail[WS_POST_EVENT_DETAIL_MAX];
+        UINTN   DetailLength;
+        UINTN   FieldWidth;
+        UINTN   FirstPartLength;
+
+        Slot = FilteredSlots[Index];
         Event = &mDashboardEvents[Slot];
-        if (mDashboardLogFilter == 1 &&
-            Event->Type != PostEventWarning &&
-            Event->Type != PostEventError) {
-          continue;
-        }
-        if (mDashboardLogFilter == 2 && Event->Type != PostEventError) {
-          continue;
-        }
-        if (Rendered++ < Start) {
-          continue;
-        }
-        if (End >= 15) {
-          break;
-        }
-        ElapsedUs = (Event->TimestampUs >= mDashboardStartUs)
-                      ? Event->TimestampUs - mDashboardStartUs : 0;
+        ElapsedUs = PostDisplayGetElapsedTimeUs (Event->TimestampUs);
         Minutes = (UINTN)(ElapsedUs / 60000000);
         Seconds = (UINTN)((ElapsedUs / 1000000) % 60);
         Milliseconds = (UINTN)((ElapsedUs / 1000) % 1000);
+        Severity = (Event->Type == PostEventError) ? L'!' :
+                   (Event->Type == PostEventWarning) ? L'?' : L'+';
         UnicodeSPrint (
           Line,
           sizeof (Line),
-          L"%02u:%02u.%03u %-15s %s",
+          L"%02u:%02u.%03u [%c][%02X] %-16s %-13s %s",
           Minutes,
           Seconds,
           Milliseconds,
+          Severity,
+          Event->PostCode,
           PostEventTypeName ((WS_POST_EVENT_TYPE)Event->Type),
-          Event->Detail
+          PostGetResultName ((WS_POST_RESULT)Event->Result),
+          PostGetStageName ((WS_POST_STAGE)Event->Stage)
           );
-        Row = 6 + (INT32)End;
+        Row = 6 + (INT32)((Index - Start) * 3);
+        Attribute = (Event->Type == PostEventError) ? WS_COLOR_ERROR :
+                    (Event->Type == PostEventWarning) ? WS_COLOR_WARN :
+                    WS_COLOR_ACCENT;
         PostDisplayWriteField (
           Row,
           4,
           mScreenCols - 9,
           Line,
-          (Event->Type == PostEventError) ? WS_COLOR_ERROR :
-          (Event->Type == PostEventWarning) ? WS_COLOR_WARN : WS_COLOR_NORMAL
+          Attribute
           );
-        End++;
+        PostDisplayCopyText (
+          Detail,
+          sizeof (Detail),
+          Event->Detail
+          );
+        DetailLength = StrLen (Detail);
+        FieldWidth = (UINTN)(mScreenCols - 9);
+        FirstPartLength = (DetailLength > FieldWidth)
+                            ? FieldWidth
+                            : DetailLength;
+        if (FirstPartLength < DetailLength) {
+          CHAR16 SavedCharacter;
+
+          SavedCharacter = Detail[FirstPartLength];
+          Detail[FirstPartLength] = L'\0';
+          PostDisplayWriteField (
+            Row + 1,
+            4,
+            mScreenCols - 9,
+            Detail,
+            WS_COLOR_NORMAL
+            );
+          Detail[FirstPartLength] = SavedCharacter;
+          PostDisplayWriteField (
+            Row + 2,
+            4,
+            mScreenCols - 9,
+            &Detail[FirstPartLength],
+            WS_COLOR_NORMAL
+            );
+        } else {
+          PostDisplayWriteField (
+            Row + 1,
+            4,
+            mScreenCols - 9,
+            Detail,
+            WS_COLOR_NORMAL
+            );
+          PostDisplayFillRow (Row + 2, 4, mScreenCols - 6, WS_COLOR_NORMAL);
+        }
       }
-      if (End == 0) {
+      if (FilteredCount == 0) {
         PostDisplayWriteField (6, 4, mScreenCols - 9, L"No events match this filter.", WS_COLOR_MUTED);
+      } else {
+        UnicodeSPrint (
+          Line,
+          sizeof (Line),
+          L"Showing %u-%u of %u events",
+          Start + 1,
+          End,
+          FilteredCount
+          );
+        PostDisplayWriteRight (mScreenRows - 4, mScreenCols - 4, Line, WS_COLOR_MUTED);
       }
       break;
 
@@ -3289,6 +4375,7 @@ PostDisplayDashboardHandleKey (
   } else if (Key->ScanCode == SCAN_F4) {
     mDashboardPage = 3;
     mDashboardLogFilter = (mDashboardLogFilter + 1) % 3;
+    mDashboardLogOffset = 0;
     DEBUG ((DEBUG_INFO, "[NA] Dashboard view: event filter %u\n", mDashboardLogFilter));
   } else if (Key->ScanCode == SCAN_F5) {
     mDashboardPage = 4;
@@ -3303,6 +4390,16 @@ PostDisplayDashboardHandleKey (
       mDashboardSelectedRegion++;
     }
     DEBUG ((DEBUG_INFO, "[NA] Dashboard memory selection: %u\n", mDashboardSelectedRegion + 1));
+  } else if (mDashboardPage == 3 && Key->ScanCode == SCAN_UP) {
+    if (mDashboardLogOffset < mDashboardEventCount) {
+      mDashboardLogOffset++;
+    }
+    DEBUG ((DEBUG_INFO, "[NA] Dashboard event log: older entries offset=%u\n", mDashboardLogOffset));
+  } else if (mDashboardPage == 3 && Key->ScanCode == SCAN_DOWN) {
+    if (mDashboardLogOffset > 0) {
+      mDashboardLogOffset--;
+    }
+    DEBUG ((DEBUG_INFO, "[NA] Dashboard event log: newer entries offset=%u\n", mDashboardLogOffset));
   } else if (mDashboardPage != 0) {
     mDashboardPage = 0;
     DEBUG ((DEBUG_INFO, "[NA] Dashboard view: main POST\n"));
@@ -3349,7 +4446,9 @@ PostDisplayDrawDashboard (
 
   ZeroMem (&Snapshot, sizeof (Snapshot));
   Snapshot.Status = EFI_NOT_READY;
-  if (mStageCompleted[PostStageMemory]) {
+  if (mDashboardMemoryMapAvailable) {
+    CopyMem (&Snapshot, &mDashboardMemorySnapshot, sizeof (Snapshot));
+  } else if (mStageCompleted[PostStageMemory]) {
     Status = PostDisplayGetMemorySnapshot (&Snapshot);
     if (EFI_ERROR (Status)) {
       Snapshot.Status = Status;
@@ -3391,7 +4490,8 @@ PostDisplayDrawDashboard (
   }
   CopyMem (&mDashboardMemorySnapshot, &Snapshot, sizeof (Snapshot));
   PostDisplayDrawDashboardHeader (Final, Context);
-  if (mStageCompleted[PostStageMemory]) {
+  if (mDashboardMemoryMapAvailable ||
+      mStageCompleted[PostStageMemory]) {
     PostDisplayDrawDashboardMemory (&Snapshot);
   } else {
     PostDisplayDrawDashboardPanel (
@@ -3407,17 +4507,20 @@ PostDisplayDrawDashboard (
       3,
       58,
       (mCurrentStage == PostStageMemory)
-        ? L"Memory phase active; map waits for validation."
+        ? L"Memory phase active; preparing descriptor capture."
         : L"Memory map queued until the MEMORY phase.",
       (mCurrentStage == PostStageMemory) ? WS_COLOR_ACCENT : WS_COLOR_MUTED
       );
-    PostDisplayWriteField (
-      8,
-      3,
-      58,
-      L"No memory values are shown before the check.",
-      WS_COLOR_MUTED
-      );
+    if (mCurrentStage == PostStageMemory &&
+        (mCurrentDetailValue[0] != L'\0')) {
+      PostDisplayWriteField (
+        7,
+        3,
+        58,
+        mCurrentDetailValue,
+        WS_COLOR_ACCENT
+        );
+    }
   }
   PostDisplayDrawDashboardDevices (CpuLeft, CpuRight, FALSE);
   PostDisplayDrawDashboardDevices (GpuLeft, GpuRight, TRUE);
@@ -3505,7 +4608,8 @@ PostDisplayRefreshDashboard (
     RightWidth = RightBound - 67 + 1;
     LeftWidth = RightWidth / 2;
     if (mCurrentStage == PostStageMemory) {
-      if (mStageCompleted[PostStageMemory]) {
+      if (mDashboardMemoryMapAvailable ||
+          mStageCompleted[PostStageMemory]) {
         PostDisplayDrawDashboardMemory (&mDashboardMemorySnapshot);
       } else {
         PostDisplayDrawDashboardPanel (
@@ -3517,21 +4621,13 @@ PostDisplayRefreshDashboard (
           );
         PostDisplayDrawDashboardMemoryTestStatus ();
         if (mCurrentDetailLabel[0] != L'\0') {
-          CHAR16 DetailLine[WS_UI_MAX_TEXT * 2];
-
-          UnicodeSPrint (
-            DetailLine,
-            sizeof (DetailLine),
-            L"%s: %s",
-            mCurrentDetailLabel,
-            mCurrentDetailValue
-            );
-          PostDisplayWriteScanline (6, 3, DetailLine, WS_COLOR_ACCENT);
+          PostDisplayWriteField (6, 3, 58, L"MEMORY MAP CAPTURE", WS_COLOR_ACCENT);
+          PostDisplayWriteField (7, 3, 58, mCurrentDetailValue, WS_COLOR_ACCENT);
           PostDisplayWriteField (
             8,
             3,
             58,
-            L"Memory map scan is in progress; values are not final.",
+            L"Descriptor map appears live during its scan.",
             WS_COLOR_MUTED
             );
         }
@@ -3643,6 +4739,16 @@ PostDisplayGetAnimationDelayUs (
   return mPostAnimationDelayUs;
 }
 
+UINT64
+PostDisplayGetElapsedTimeUs (
+  IN UINT64  TimestampUs
+  )
+{
+  return (TimestampUs >= mDashboardStartUs)
+           ? TimestampUs - mDashboardStartUs
+           : 0;
+}
+
 VOID
 PostDisplaySetMode (
   IN WS_POST_MODE Mode
@@ -3684,9 +4790,16 @@ PostDisplayBanner (
   ZeroMem (mBiosVersion, sizeof (mBiosVersion));
   ZeroMem (mGpuPciIdentity, sizeof (mGpuPciIdentity));
   ZeroMem (mDashboardEvents, sizeof (mDashboardEvents));
+  ZeroMem (&mDashboardMemorySnapshot, sizeof (mDashboardMemorySnapshot));
+  mDashboardMemorySnapshot.Status = EFI_NOT_READY;
   mDashboardEventHead = 0;
   mDashboardEventCount = 0;
   mDashboardEventTotal = 0;
+  mDashboardLogOffset = 0;
+  mDashboardMemoryMapExpected = 0;
+  mDashboardMemoryMapAvailable = FALSE;
+  mDashboardMemoryMapScanning = FALSE;
+  mDashboardMemoryMapSuccessful = FALSE;
   mDashboardPage = 0;
   mDashboardSelectedRegion = 0;
   mDashboardLogFilter = 0;
@@ -3704,6 +4817,15 @@ PostDisplayBanner (
   mPciScanComplete = FALSE;
   mActivityFrame = 0;
   mPostAnimationDelayUs = 0;
+  mPostNumericAnimationActive = FALSE;
+  mDashboardTimingAnimationStage = MAX_UINTN;
+  mStageHeaderAnimationActive = FALSE;
+  mMemoryStressProgressInitialized = FALSE;
+  mMemoryStressPattern = 0;
+  mMemoryStressVerify = FALSE;
+  mMemoryStressPhaseFill = 0;
+  mMemoryStressOverallFill = 0;
+  mMemoryStressAnimationDelayStartUs = 0;
   mCurrentStage = -1;
   PostDisplayDrawPostPage (FALSE, NULL);
 }
@@ -3769,7 +4891,9 @@ PostDisplayStageHeader (
   mActivityFrame++;
   if (mPostLive) {
     if (mDashboardMode) {
+      mStageHeaderAnimationActive = TRUE;
       PostDisplayRefreshDashboard ();
+      mStageHeaderAnimationActive = FALSE;
     } else {
       PostDisplayDrawLiveStatus (mFrameTop + 12, FALSE);
     }
@@ -3782,6 +4906,10 @@ PostDisplayDetail (
   IN CONST CHAR16 *Value
   )
 {
+  CHAR16  AnimatedDetail[WS_UI_MAX_TEXT];
+  UINTN   AnimatedDetailLength;
+  UINTN   AnimatedDetailWidth;
+
   PostDisplayCopyText (
     mCurrentDetailLabel,
     sizeof (mCurrentDetailLabel),
@@ -3792,6 +4920,23 @@ PostDisplayDetail (
     sizeof (mCurrentDetailValue),
     Value
     );
+  if (mPostLive && !mPostNumericAnimationActive &&
+      (Label != NULL) && (Value != NULL)) {
+    PostLoggerLog (
+      PostLogLevelVerbose,
+      0,
+      L"t=%Lu us detail stage=%s label=%s value=%s",
+      PostDisplayGetElapsedTimeUs (PostGetTimeUs ()),
+      (mCurrentStage >= 0 && mCurrentStage < PostStageCount)
+        ? PostGetStageName ((WS_POST_STAGE)mCurrentStage)
+        : PostGetStageName (PostStageEntry),
+      Label,
+      Value
+      );
+  }
+  if (mPostLive && !mPostNumericAnimationActive) {
+    PostDisplayRecordDetailEvent (Label, Value);
+  }
   if (Label != NULL && Value != NULL) {
     if (StrCmp (Label, L"Brand") == 0) {
       PostDisplayCopyText (mCpuBrand, sizeof (mCpuBrand), Value);
@@ -3845,38 +4990,47 @@ PostDisplayDetail (
   }
   mActivityFrame++;
   if (mPostLive) {
-    PostDisplayRefreshLive ();
-    if (mDashboardMode && Label != NULL) {
-      INT32 RightBound;
-      INT32 RightWidth;
-      INT32 LeftWidth;
-
-      RightBound = mScreenCols - 2;
-      RightWidth = RightBound - 67 + 1;
-      LeftWidth = RightWidth / 2;
-      if (StrCmp (Label, L"Brand") == 0 ||
-          StrCmp (Label, L"Logical CPUs") == 0 ||
-          StrCmp (Label, L"Family") == 0 ||
-          StrCmp (Label, L"Model") == 0 ||
-          StrCmp (Label, L"Stepping") == 0 ||
-          StrCmp (Label, L"AVX2") == 0 ||
-          StrCmp (Label, L"CPU Cores") == 0 ||
-          StrCmp (Label, L"CPU Speed (MHz)") == 0) {
-        PostDisplayDrawDashboardDevices (67, 67 + LeftWidth - 1, FALSE);
+    if (mDashboardMode && (Label != NULL) && (Value != NULL)) {
+      UnicodeSPrint (
+        AnimatedDetail,
+        sizeof (AnimatedDetail),
+        L"%s: %s",
+        Label,
+        Value
+        );
+      if (StrCmp (Label, L"Memory stress") != 0) {
+        AnimatedDetailLength = StrLen (AnimatedDetail);
+        AnimatedDetailWidth = (UINTN)(mScreenCols - 85);
+        if (AnimatedDetailWidth >= ARRAY_SIZE (AnimatedDetail)) {
+          AnimatedDetailWidth = ARRAY_SIZE (AnimatedDetail) - 1;
+        }
+        if (AnimatedDetailLength > AnimatedDetailWidth) {
+          AnimatedDetail[AnimatedDetailWidth] = L'\0';
+        }
+        PostDisplayFillRow (1, 81, mScreenCols - 5, WS_COLOR_NORMAL);
+        if (mPostNumericAnimationActive) {
+          PostDisplayWriteField (
+            1,
+            81,
+            mScreenCols - 85,
+            AnimatedDetail,
+            WS_COLOR_ACCENT
+            );
+        } else {
+          PostDisplayWriteScanline (
+            1,
+            81,
+            AnimatedDetail,
+            WS_COLOR_ACCENT
+            );
+        }
       }
-      if (StrCmp (Label, L"Memory stress") == 0) {
-        PostDisplayDrawDashboardMemoryTestStatus ();
-      }
-      if (StrCmp (Label, L"SMBIOS Memory") == 0) {
-        PostDisplayDrawDashboardMemory (&mDashboardMemorySnapshot);
-      }
-      if (StrCmp (Label, L"Platform") == 0 ||
-          StrCmp (Label, L"BIOS Vendor") == 0 ||
-          StrCmp (Label, L"BIOS Version") == 0) {
-        PostDisplayDrawDashboardHeader (FALSE, NULL);
-      }
-      PostDisplayDrawDashboardFooter ();
+      PostDisplayDrawAnimatedDashboardDetail (Label, Value);
+    } else {
+      PostDisplayRefreshLive ();
     }
+  } else if (Label != NULL && Value != NULL) {
+    PostDisplayRefreshLive ();
   }
 }
 
@@ -3891,6 +5045,8 @@ PostDisplayDetailInt (
   UINT64 AnimatedValue;
   UINT64 Quotient;
   UINT64 Remainder;
+  UINT64 AnimationStartUs;
+  UINT64 AnimationDurationUs;
   CHAR16 Text[24];
 
   if (!mPostLive) {
@@ -3899,9 +5055,15 @@ PostDisplayDetailInt (
     return;
   }
 
-  FrameCount = (Value == 0) ? 1 : 8;
+  FrameCount = (Value == 0)
+                 ? 1
+                 : (Value < WS_UI_NUMERIC_MAX_FRAMES)
+                     ? (UINTN)Value
+                     : WS_UI_NUMERIC_MAX_FRAMES;
   Quotient = Value / FrameCount;
   Remainder = Value % FrameCount;
+  AnimationStartUs = PostGetTimeUs ();
+  mPostNumericAnimationActive = TRUE;
   for (Frame = 1; Frame <= FrameCount; Frame++) {
     AnimatedValue = (Quotient * Frame) +
                     ((Remainder * Frame) / FrameCount);
@@ -3911,9 +5073,32 @@ PostDisplayDetailInt (
     UnicodeSPrint (Text, sizeof (Text), L"%03Lu", AnimatedValue);
     PostDisplayDetail (Label, Text);
     if (Frame < FrameCount) {
-      PostDisplayDelay (8000);
+      PostDisplayDelay (WS_UI_NUMERIC_FRAME_DELAY_US);
     }
   }
+  mPostNumericAnimationActive = FALSE;
+  AnimationDurationUs = PostGetTimeUs () - AnimationStartUs;
+  PostDisplayRefreshLive ();
+  DEBUG ((
+    DEBUG_INFO,
+    "[NA] POST numeric animation: %s frames=%u elapsed=%Lu us final=%s\n",
+    Label,
+    FrameCount,
+    AnimationDurationUs,
+    Text
+    ));
+  PostLoggerLog (
+    PostLogLevelVerbose,
+    0,
+    L"t=%Lu us detail stage=%s label=%s value=%s",
+    PostDisplayGetElapsedTimeUs (PostGetTimeUs ()),
+    (mCurrentStage >= 0 && mCurrentStage < PostStageCount)
+      ? PostGetStageName ((WS_POST_STAGE)mCurrentStage)
+      : PostGetStageName (PostStageEntry),
+    Label,
+    Text
+    );
+  PostDisplayRecordDetailEvent (Label, Text);
 }
 
 VOID
@@ -3939,7 +5124,10 @@ PostDisplayStageResult (
   mActivityFrame++;
   if (mPostLive) {
     if (mDashboardMode) {
+      mDashboardTimingAnimationStage =
+        (StageNumber < PostStageCount) ? StageNumber : MAX_UINTN;
       PostDisplayDrawDashboard (FALSE, NULL);
+      mDashboardTimingAnimationStage = MAX_UINTN;
     } else {
       PostDisplayRefreshLive ();
     }
@@ -4791,6 +5979,8 @@ PostDisplayInitialScreen (
   UINTN      PixelHeight;
   UINTN      LogoColumns;
   UINTN      ContentColumns;
+  UINT64     AnimationStartUs;
+  UINT64     AnimationDurationUs;
   EFI_STATUS LogoStatus;
 
   PostDisplayInitPage ();
@@ -4800,6 +5990,7 @@ PostDisplayInitialScreen (
   UiRenderColor (WS_COLOR_ACCENT);
   UiRenderDrawHLine (4, 2, mScreenCols - 2, L'|', L'-', L'|');
   UiRenderResetColor ();
+  AnimationStartUs = PostGetTimeUs ();
 
   LogoRow = (mScreenRows >= 36) ? (mScreenRows - 23) / 2 : 6;
   if (LogoRow < 5) {
@@ -4871,7 +6062,13 @@ PostDisplayInitialScreen (
     );
   PostDisplayWriteScanline (mScreenRows - 3, mScreenCols - 17, L"F2: Diagnostic", WS_COLOR_DIM);
 
-  DEBUG ((DEBUG_INFO, "[NA] Initial screen scanline animation completed\n"));
+    PostDisplayDelay (200000);
+    AnimationDurationUs = PostGetTimeUs () - AnimationStartUs;
+    DEBUG ((
+      DEBUG_INFO,
+      "[NA] Initial screen scanline animation completed in %Lu us\n",
+      AnimationDurationUs
+      ));
 }
 
 VOID

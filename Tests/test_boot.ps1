@@ -214,7 +214,7 @@ Test-Check "QEMU rendered the live UEFI dashboard" {
     $match = [regex]::Match($content, "\[NA\] POST dashboard rendered: (\d+)x(\d+); UEFI descriptors=(\d+); memory-status=Success")
     if (-not $match.Success) { return $false }
     return ([int]$match.Groups[1].Value -ge 140 -and
-            [int]$match.Groups[2].Value -ge 42 -and
+            [int]$match.Groups[2].Value -ge 50 -and
             [int]$match.Groups[3].Value -gt 0)
 }
 
@@ -340,7 +340,7 @@ Test-Check "QMP keyboard navigation preserves POST until Escape" {
         }
         if (-not $dashboardReady) { throw "POST dashboard did not become ready for input." }
 
-        foreach ($key in @("f5", "f2", "f3", "down", "up", "f4", "q", "q", "f2", "esc")) {
+        foreach ($key in @("f5", "f2", "f3", "down", "up", "f4", "f4", "f4", "up", "down", "q", "q", "f2", "esc")) {
             if (-not (Send-QemuKey -Reader $reader -Writer $writer -Key $key)) {
                 throw "QMP rejected key '$key'."
             }
@@ -367,6 +367,9 @@ Test-Check "QMP keyboard navigation preserves POST until Escape" {
                 $content -match "\[NA\] Dashboard memory selection: 2" -and
                 $content -match "\[NA\] Dashboard memory selection: 1" -and
                 $content -match "\[NA\] Dashboard view: event filter 1" -and
+                $content -match "\[NA\] Dashboard view: event filter 0" -and
+                $content -match "\[NA\] Dashboard event log: older entries offset=1" -and
+                $content -match "\[NA\] Dashboard event log: newer entries offset=0" -and
                 $content -match "\[NA\] Dashboard view: main POST" -and
                 $content -match "\[NA\] Dashboard exit requested" -and
                 $content -match "\[NA\] POST handoff to BDS")

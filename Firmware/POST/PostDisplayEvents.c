@@ -81,7 +81,7 @@ PostDisplayEventHandler (
     Level,
     Event->PostCode,
     L"t=%Lu us event=%s stage=%s result=%s detail=%s",
-    Event->TimestampUs,
+    PostDisplayGetElapsedTimeUs (Event->TimestampUs),
     PostEventTypeName (Event->Type),
     StageName,
     ResultName,

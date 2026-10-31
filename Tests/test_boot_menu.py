@@ -157,7 +157,7 @@ def run_test(args):
             if client is None:
                 raise RuntimeError("QEMU QMP did not become available")
 
-            if not wait_for_text(debug_log, "[NA] POST complete:", 30):
+            if not wait_for_text(debug_log, "[NA] POST complete:", 40):
                 raise RuntimeError("Initial OVMF POST did not complete")
             client.key("esc")
 
@@ -174,12 +174,24 @@ def run_test(args):
                 debug_log, "[NA] Initial screen scanline animation completed", 10
             ):
                 raise RuntimeError("NA did not show the Initial Screen before POST")
+            initial_animation = re.search(
+                r"Initial screen scanline animation completed in (\d+) us",
+                read_text(debug_log),
+            )
+            if not initial_animation or int(initial_animation.group(1)) < 750000:
+                raise RuntimeError(
+                    "Initial-screen scanline animation finished too quickly to be visible"
+                )
             if not wait_for_text(debug_log, "[NA] POST dashboard rendered", 10):
                 raise RuntimeError("Live POST dashboard was not rendered")
             if not wait_for_text(debug_log, "[NA] RAM scratch test starting: 64 MiB, 8 patterns", 30):
                 raise RuntimeError("Diagnostic POST did not run the extended RAM test")
             if not wait_for_text(debug_log, "[NA] RAM scratch test passed", 45):
                 raise RuntimeError("Extended RAM test did not complete")
+            if not wait_for_text(
+                debug_log, "Memory stress: Pattern 1/8: VERIFY 100%", 30
+            ):
+                raise RuntimeError("RAM validation did not show live percentage progress")
             if not wait_for_text(debug_log, "[NA] POST complete:", 60, 2):
                 raise RuntimeError("Automatic POST did not complete all stages")
             if not wait_for_text(
@@ -189,6 +201,17 @@ def run_test(args):
             ):
                 raise RuntimeError("Automatic POST did not attempt the Windows handoff")
             post_log = read_text(debug_log)
+            numeric_animations = [
+                (int(frames), int(elapsed))
+                for frames, elapsed in re.findall(
+                    r"POST numeric animation: .* frames=(\d+) elapsed=(\d+) us",
+                    post_log,
+                )
+            ]
+            if not any(frames >= 8 and elapsed >= 250000 for frames, elapsed in numeric_animations):
+                raise RuntimeError(
+                    "Numeric POST values did not remain visible through a multi-frame count-up"
+                )
             screen_position = post_log.index(
                 "[NA] Initial screen scanline animation completed"
             )
@@ -241,6 +264,108 @@ def run_test(args):
             ]
             if len(event_times) < 2 or event_times != sorted(event_times):
                 raise RuntimeError("POST event log timestamps were missing or not monotonic")
+            structured_event_sequences = []
+            structured_event_times = []
+            for line in serial_output.splitlines():
+                match = re.search(
+                    r"\[POST [^\]]+\] t=(\d+) us event=([A-Z_]+)",
+                    line,
+                )
+                if not match:
+                    continue
+                if match.group(2) == "MODE_CHANGED":
+                    if structured_event_times:
+                        structured_event_sequences.append(structured_event_times)
+                    structured_event_times = []
+                structured_event_times.append(int(match.group(1)))
+            if structured_event_times:
+                structured_event_sequences.append(structured_event_times)
+            if (
+                not structured_event_sequences
+                or any(
+                    sequence != sorted(sequence) or sequence[0] > 1_000_000
+                    for sequence in structured_event_sequences
+                )
+            ):
+                raise RuntimeError(
+                    "Structured POST timestamps were not relative to the POST start "
+                    "(sequences: {})".format(
+                        [
+                            (len(sequence), sequence[0], sequence[-1])
+                            for sequence in structured_event_sequences
+                        ]
+                    )
+                )
+            map_progress = re.findall(
+                r"t=(\d+) us memory map descriptor=(\d+)/(\d+) "
+                r"type=(\d+) base=0x([0-9A-Fa-f]{16}) pages=(\d+)",
+                startup_log,
+            )
+            if not map_progress:
+                raise RuntimeError("Live POST memory map descriptor progress was not logged")
+            progress_indices = [int(entry[1]) for entry in map_progress]
+            expected_descriptors = int(map_progress[0][2])
+            if (
+                len(map_progress) != expected_descriptors
+                or progress_indices != list(range(1, expected_descriptors + 1))
+                or any(int(entry[2]) != expected_descriptors for entry in map_progress)
+                or [int(entry[0]) for entry in map_progress]
+                != sorted(int(entry[0]) for entry in map_progress)
+            ):
+                raise RuntimeError(
+                    "Live POST memory map progress was incomplete or out of order"
+                )
+            ram_progress = re.findall(
+                r"detail=Memory stress: Pattern (\d+)/8: (WRITE|VERIFY) (\d{3})%",
+                startup_log,
+            )
+            expected_ram_progress = [
+                (str(pattern), operation, "{:03d}".format(percent))
+                for pattern in range(1, 9)
+                for operation in ("WRITE", "VERIFY")
+                for percent in (0, 25, 50, 75, 100)
+            ]
+            if ram_progress != expected_ram_progress:
+                raise RuntimeError(
+                    "RAM write/verify progress was incomplete or out of sequence"
+                )
+            ram_animation = re.search(
+                r"POST RAM progress animation completed: phases=(\d+) delay=(\d+) us",
+                post_log,
+            )
+            if (
+                not ram_animation
+                or int(ram_animation.group(1)) != 16
+                or int(ram_animation.group(2)) < 600000
+            ):
+                raise RuntimeError(
+                    "RAM progress bars did not animate visibly across all test phases"
+                )
+            stage_bar_animations = re.findall(
+                r"POST stage timing animation: stage=([^ ]+) cells=(\d+) delay=(\d+) us",
+                startup_log,
+            )
+            if (
+                len(stage_bar_animations) < 10
+                or any(
+                    int(delay) < int(cells) * 1000
+                    for _, cells, delay in stage_bar_animations
+                )
+            ):
+                raise RuntimeError(
+                    "Completed POST stages did not animate their timing bars"
+                )
+            retained_logs = re.findall(
+                r"POST dashboard events: retained=(\d+) total=(\d+)",
+                startup_log,
+            )
+            if not retained_logs:
+                raise RuntimeError("POST event-log retention status was not recorded")
+            retained, total = (int(value) for value in retained_logs[-1])
+            if total < 250 or retained != total:
+                raise RuntimeError(
+                    "POST event log dropped or omitted detailed stage output"
+                )
             if "[NA] POST memory map MiB:" not in startup_log:
                 raise RuntimeError("POST memory map type totals were not logged")
             map_match = re.search(

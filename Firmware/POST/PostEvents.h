@@ -33,7 +33,7 @@ typedef enum {
   PostEventCount           = 0x0A
 } WS_POST_EVENT_TYPE;
 
-#define WS_POST_EVENT_DETAIL_MAX    128
+#define WS_POST_EVENT_DETAIL_MAX    192
 #define WS_POST_EVENT_MAX_HANDLERS  16
 
 typedef struct {

@@ -64,7 +64,10 @@ PostMemoryTestScratchPages (
   IN  UINTN    PageCount,
   IN  UINTN    PassCount,
   OUT BOOLEAN  *Mismatch,
-  OUT UINTN    *FailedWord
+  OUT UINTN    *FailedWord,
+  OUT UINT32   *ExpectedValue,
+  OUT UINT32   *ActualValue,
+  OUT EFI_PHYSICAL_ADDRESS  *FailedAddress
   )
 {
   EFI_STATUS            Status;
@@ -72,17 +75,25 @@ PostMemoryTestScratchPages (
   EFI_PHYSICAL_ADDRESS  BaseAddress;
   volatile UINT32       *Words;
   UINTN                 WordCount;
+  UINTN                 ProgressStep;
+  UINTN                 ProgressBoundary;
   UINTN                 Pass;
   UINTN                 Index;
-  CHAR16                Progress[32];
+  UINT32                Percent;
+  CHAR16                Progress[80];
 
   if (PageCount == 0 || PassCount == 0 ||
-      Mismatch == NULL || FailedWord == NULL) {
+      Mismatch == NULL || FailedWord == NULL ||
+      ExpectedValue == NULL || ActualValue == NULL ||
+      FailedAddress == NULL) {
     return EFI_INVALID_PARAMETER;
   }
 
   *Mismatch = FALSE;
   *FailedWord = 0;
+  *ExpectedValue = 0;
+  *ActualValue = 0;
+  *FailedAddress = 0;
   BaseAddress = 0;
   Status = gBS->AllocatePages (
                   AllocateAnyPages,
@@ -96,36 +107,70 @@ PostMemoryTestScratchPages (
 
   Words = (volatile UINT32 *)(UINTN)BaseAddress;
   WordCount = (PageCount * EFI_PAGE_SIZE) / sizeof (*Words);
+  ProgressStep = (WordCount / 4) + ((WordCount % 4) != 0);
 
   // Test only allocated boot-services RAM and release it after the probe.
   for (Pass = 0; Pass < PassCount; Pass++) {
     UnicodeSPrint (
       Progress,
       sizeof (Progress),
-      L"Pattern %lu/%lu: WRITE",
+      L"Pattern %lu/%lu: WRITE 000%%",
       Pass + 1,
       PassCount
       );
     PostDisplayDetail (L"Memory stress", Progress);
 
+    ProgressBoundary = ProgressStep;
     for (Index = 0; Index < WordCount; Index++) {
       Words[Index] = PostMemoryTestPattern (Index, Pass);
+      if (((Index + 1) >= ProgressBoundary) ||
+          ((Index + 1) == WordCount)) {
+        Percent = (UINT32)(((Index + 1) * 100) / WordCount);
+        UnicodeSPrint (
+          Progress,
+          sizeof (Progress),
+          L"Pattern %lu/%lu: WRITE %03u%%",
+          Pass + 1,
+          PassCount,
+          Percent
+          );
+        PostDisplayDetail (L"Memory stress", Progress);
+        ProgressBoundary += ProgressStep;
+      }
     }
 
     UnicodeSPrint (
       Progress,
       sizeof (Progress),
-      L"Pattern %lu/%lu: VERIFY",
+      L"Pattern %lu/%lu: VERIFY 000%%",
       Pass + 1,
       PassCount
       );
     PostDisplayDetail (L"Memory stress", Progress);
 
+    ProgressBoundary = ProgressStep;
     for (Index = 0; Index < WordCount; Index++) {
       if (Words[Index] != PostMemoryTestPattern (Index, Pass)) {
         *Mismatch = TRUE;
         *FailedWord = Index;
+        *ExpectedValue = PostMemoryTestPattern (Index, Pass);
+        *ActualValue = Words[Index];
+        *FailedAddress = BaseAddress + (Index * sizeof (*Words));
         break;
+      }
+      if (((Index + 1) >= ProgressBoundary) ||
+          ((Index + 1) == WordCount)) {
+        Percent = (UINT32)(((Index + 1) * 100) / WordCount);
+        UnicodeSPrint (
+          Progress,
+          sizeof (Progress),
+          L"Pattern %lu/%lu: VERIFY %03u%%",
+          Pass + 1,
+          PassCount,
+          Percent
+          );
+        PostDisplayDetail (L"Memory stress", Progress);
+        ProgressBoundary += ProgressStep;
       }
     }
 
@@ -182,11 +227,16 @@ PostExecMemory (
   BOOLEAN                 MemoryMismatch;
   BOOLEAN                 MapReady;
   UINTN                   FailedWord;
+  UINT32                  ExpectedValue;
+  UINT32                  ActualValue;
+  EFI_PHYSICAL_ADDRESS    FailedAddress;
   UINTN                   ScratchPages;
   UINTN                   ScratchPasses;
   UINTN                   ScratchMegabytes;
   WS_POST_MODE             Mode;
-  CHAR16                Progress[80];
+  UINT64                  MaxPhysicalAddress;
+  UINT64                  RegionEnd;
+  BOOLEAN                 MapProgressStarted;
 
   StartUs = PostGetTimeUs ();
 
@@ -215,15 +265,28 @@ PostExecMemory (
                     ScratchPages,
                     ScratchPasses,
                     &MemoryMismatch,
-                    &FailedWord
+                    &FailedWord,
+                    &ExpectedValue,
+                    &ActualValue,
+                    &FailedAddress
                     );
   if (MemoryMismatch) {
     DEBUG ((
       DEBUG_ERROR,
-      "[NA] RAM scratch test mismatch at word %u\n",
-      FailedWord
+      "[NA] RAM scratch mismatch: address=0x%016lx expected=0x%08x actual=0x%08x\n",
+      FailedAddress,
+      ExpectedValue,
+      ActualValue
       ));
-    PostDisplayDetail (L"Scratch RAM test", L"DATA MISMATCH");
+    UnicodeSPrint (
+      Record->Detail,
+      sizeof (Record->Detail),
+      L"RAM mismatch at offset 0x%016lx: expected 0x%08x, got 0x%08x",
+      FailedAddress,
+      ExpectedValue,
+      ActualValue
+      );
+    PostDisplayDetail (L"Scratch RAM test", Record->Detail);
   } else if (EFI_ERROR ((EFI_STATUS)ScratchStatus)) {
     DEBUG ((
       DEBUG_WARN,
@@ -252,6 +315,8 @@ PostExecMemory (
   Map = NULL;
   DescriptorSize = 0;
   DescriptorVersion = 0;
+  MaxPhysicalAddress = 0;
+  MapProgressStarted = FALSE;
   Status = EFI_BUFFER_TOO_SMALL;
   MapReady = FALSE;
   for (Attempt = 0; Attempt < 3; Attempt++) {
@@ -317,21 +382,30 @@ PostExecMemory (
       EFI_MEMORY_DESCRIPTOR *Desc = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + (Index * DescriptorSize));
 
       if ((Desc->PhysicalStart & (EFI_PAGE_SIZE - 1)) != 0 ||
+          (Desc->NumberOfPages == 0) ||
           Desc->NumberOfPages > (MAX_UINT64 - Desc->PhysicalStart) / EFI_PAGE_SIZE) {
         Status = EFI_COMPROMISED_DATA;
         break;
       }
 
-      UnicodeSPrint (
-        Progress,
-        sizeof (Progress),
-        L"Descriptor %03lu/%03lu | type %02u | base 0x%016lx",
-        Index + 1,
+      RegionEnd = Desc->PhysicalStart + (Desc->NumberOfPages * EFI_PAGE_SIZE);
+      if (RegionEnd > MaxPhysicalAddress) {
+        MaxPhysicalAddress = RegionEnd;
+      }
+    }
+
+    if (!EFI_ERROR (Status)) {
+      PostDisplayMemoryMapBegin (
         MapSize / DescriptorSize,
-        Desc->Type,
-        Desc->PhysicalStart
+        MaxPhysicalAddress
         );
-      PostDisplayDetail (L"Memory map scan", Progress);
+      MapProgressStarted = TRUE;
+    }
+
+    for (Index = 0;
+         !EFI_ERROR (Status) && (Index < (MapSize / DescriptorSize));
+         Index++) {
+      EFI_MEMORY_DESCRIPTOR *Desc = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + (Index * DescriptorSize));
 
       DescriptorCount++;
 
@@ -397,10 +471,18 @@ PostExecMemory (
       if (EFI_ERROR (Status)) {
         break;
       }
+
+      Status = PostDisplayMemoryMapProgress (Desc, Index);
+      if (EFI_ERROR (Status)) {
+        break;
+      }
     }
   }
 
   if (EFI_ERROR (Status)) {
+    if (MapProgressStarted) {
+      PostDisplayMemoryMapEnd (FALSE);
+    }
     if (Map != NULL) {
       gBS->FreePool (Map);
     }
@@ -409,6 +491,10 @@ PostExecMemory (
     Record->StatusCode = Status;
     Record->DurationUs = PostGetTimeUs () - StartUs;
     return EFI_SUCCESS;
+  }
+
+  if (MapProgressStarted) {
+    PostDisplayMemoryMapEnd (TRUE);
   }
 
   // EFI_PAGE_SIZE is 4 KiB. Division avoids overflowing a UINTN in byte math.

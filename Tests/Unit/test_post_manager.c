@@ -899,6 +899,30 @@ TestLogger_InitAndLog (
 
 STATIC
 VOID
+TestDisplay_DashboardBounds (
+  VOID
+  )
+{
+  TEST_ASSERT (
+    PostDisplaySupportsDashboard (160, 50),
+    "Dashboard layout: standard 160x50 console fits without panel overlap"
+    );
+  TEST_ASSERT (
+    PostDisplaySupportsDashboard (140, 50),
+    "Dashboard layout: minimum supported console fits the full layout"
+    );
+  TEST_ASSERT (
+    !PostDisplaySupportsDashboard (160, 49),
+    "Dashboard layout: short consoles fall back before the log overlaps RAM"
+    );
+  TEST_ASSERT (
+    !PostDisplaySupportsDashboard (139, 60),
+    "Dashboard layout: narrow consoles use the compact layout"
+    );
+}
+
+STATIC
+VOID
 TestMemoryMap_Categories (
   VOID
   )
@@ -1174,6 +1198,7 @@ PostManagerTestMain (
   TestEvent_TypeName ();
 
   TestLogger_InitAndLog ();
+  TestDisplay_DashboardBounds ();
   TestMemoryMap_Categories ();
   TestMemoryMap_CellMapping ();
   TestDisplayEvent_LogsStageAndResult ();

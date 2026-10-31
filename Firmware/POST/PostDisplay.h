@@ -40,6 +40,23 @@ PostDisplayDetailInt (
   );
 
 VOID
+PostDisplayMemoryMapBegin (
+  IN UINTN   DescriptorCount,
+  IN UINT64  MaxPhysicalAddress
+  );
+
+EFI_STATUS
+PostDisplayMemoryMapProgress (
+  IN CONST EFI_MEMORY_DESCRIPTOR  *Descriptor,
+  IN UINTN                        DescriptorIndex
+  );
+
+VOID
+PostDisplayMemoryMapEnd (
+  IN BOOLEAN  Successful
+  );
+
+VOID
 PostDisplayStageResult (
   IN UINT8          StageNumber,
   IN UINT8          PostCode,
@@ -97,6 +114,11 @@ PostGetTimeUs (
 UINT64
 PostDisplayGetAnimationDelayUs (
   VOID
+  );
+
+UINT64
+PostDisplayGetElapsedTimeUs (
+  IN UINT64  TimestampUs
   );
 
 VOID
