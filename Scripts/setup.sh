@@ -29,7 +29,7 @@ resolve_edk2() {
 
 EDK2_ROOT="$(resolve_edk2)"
 TOOLCHAIN="${WS_TOOLCHAIN:-GCC}"
-EDK2_REF="${WS_EDK2_REF:-edk2-stable202608}"
+EDK2_TAG="${WS_EDK2_TAG:-edk2-stable202608}"
 
 echo "========================================"
 echo "  WS.firmware Environment Setup"
@@ -63,17 +63,17 @@ check_tool qemu-system-x86_64 || echo "  (qemu-system-x86_64 is only needed to r
 
 if [ ! -f "$EDK2_ROOT/edksetup.sh" ]; then
     echo ""
-    echo "Cloning EDK II ($EDK2_REF) to $EDK2_ROOT ..."
+    echo "Cloning EDK II ($EDK2_TAG) to $EDK2_ROOT ..."
     mkdir -p "$(dirname "$EDK2_ROOT")"
-    git clone --depth 1 --branch "$EDK2_REF" https://github.com/tianocore/edk2.git "$EDK2_ROOT"
+    git clone --depth 1 --branch "$EDK2_TAG" https://github.com/tianocore/edk2.git "$EDK2_ROOT"
 else
     if ! git -C "$EDK2_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         echo "ERROR: EDK2_ROOT exists but is not a Git checkout: $EDK2_ROOT" >&2
         exit 1
     fi
     echo ""
-    echo "Selecting pinned EDK II revision: $EDK2_REF"
-    git -C "$EDK2_ROOT" fetch --depth 1 origin "refs/tags/$EDK2_REF"
+    echo "Selecting pinned EDK II revision: $EDK2_TAG"
+    git -C "$EDK2_ROOT" fetch --depth 1 origin "refs/tags/$EDK2_TAG"
     git -C "$EDK2_ROOT" checkout --detach FETCH_HEAD
 fi
 
