@@ -98,6 +98,93 @@ UiRendererLocateGop (
                 );
 }
 
+/**
+  Select the highest useful GOP mode advertised by the firmware.
+
+  The selector never invents a mode and never exceeds 3840x2160. If the
+  firmware rejects the selected mode, the existing mode remains in use.
+**/
+STATIC
+VOID
+UiRendererSelectPreferredGopMode (
+  IN EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop
+  )
+{
+  EFI_STATUS                       Status;
+  EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info;
+  UINTN                            InfoSize;
+  UINTN                            Mode;
+  UINTN                            BestMode;
+  UINT64                           Area;
+  UINT64                           BestArea;
+  UINTN                            Width;
+  UINTN                            Height;
+  UINTN                            CurrentWidth;
+  UINTN                            CurrentHeight;
+
+  if (Gop == NULL || Gop->Mode == NULL || Gop->QueryMode == NULL ||
+      Gop->SetMode == NULL || Gop->Mode->MaxMode == 0) {
+    return;
+  }
+
+  CurrentWidth = (Gop->Mode->Info != NULL)
+                   ? Gop->Mode->Info->HorizontalResolution : 0;
+  CurrentHeight = (Gop->Mode->Info != NULL)
+                    ? Gop->Mode->Info->VerticalResolution : 0;
+  BestMode = Gop->Mode->Mode;
+  BestArea = (UINT64)CurrentWidth * CurrentHeight;
+
+  for (Mode = 0; Mode < Gop->Mode->MaxMode; Mode++) {
+    Info = NULL;
+    InfoSize = 0;
+    Status = Gop->QueryMode (Gop, Mode, &InfoSize, &Info);
+    if (EFI_ERROR (Status) || Info == NULL) {
+      if (Info != NULL) {
+        gBS->FreePool (Info);
+      }
+      continue;
+    }
+
+    Width = Info->HorizontalResolution;
+    Height = Info->VerticalResolution;
+    Area = (UINT64)Width * Height;
+    if (Width >= 1280 && Height >= 720 &&
+        Width <= 3840 && Height <= 2160 &&
+        (Width * 100 / Height) >= 125 &&
+        (Width * 100 / Height) <= 240 &&
+        Area > BestArea) {
+      BestArea = Area;
+      BestMode = Mode;
+    }
+
+    gBS->FreePool (Info);
+  }
+
+  if (BestMode == Gop->Mode->Mode) {
+    DEBUG ((DEBUG_INFO,
+      "[NA] GOP mode retained: %ux%u (mode %u/%u)\\n",
+      CurrentWidth, CurrentHeight, Gop->Mode->Mode, Gop->Mode->MaxMode));
+    return;
+  }
+
+  Status = Gop->SetMode (Gop, (UINT32)BestMode);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_WARN,
+      "[NA] Preferred GOP mode %u rejected: %r; keeping %ux%u\\n",
+      BestMode, Status, CurrentWidth, CurrentHeight));
+    return;
+  }
+
+  if (Gop->Mode != NULL && Gop->Mode->Info != NULL) {
+    DEBUG ((DEBUG_INFO,
+      "[NA] GOP resolution selected: %ux%u (mode %u/%u)\\n",
+      Gop->Mode->Info->HorizontalResolution,
+      Gop->Mode->Info->VerticalResolution,
+      Gop->Mode->Mode,
+      Gop->Mode->MaxMode));
+  }
+}
+
 STATIC
 BOOLEAN
 UiRendererGetGopTextSize (
@@ -127,7 +214,13 @@ UiRendererGetGopTextSize (
     return FALSE;
   }
 
-  if (Gop->Mode->Info->HorizontalResolution == 0 ||
+  // Ask GOP for the largest advertised desktop-like mode before calculating
+  // the text grid. This affects only the current boot session; it does not
+  // write firmware variables or persist a display preference.
+  UiRendererSelectPreferredGopMode (Gop);
+
+  if (Gop->Mode == NULL || Gop->Mode->Info == NULL ||
+      Gop->Mode->Info->HorizontalResolution == 0 ||
       Gop->Mode->Info->VerticalResolution == 0) {
     return FALSE;
   }
