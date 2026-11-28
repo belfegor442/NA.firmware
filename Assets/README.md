@@ -1,15 +1,105 @@
 # Third-party assets
 
-## Px437 IBM DOS ISO9
+## Terminus bitmap font
 
-The `Px437_IBM_DOS_ISO9.ttf` font is titled *Px437 IBM DOS ISO9*, created by
-VileR in 2020, and sourced from <http://int10h.org>. It is licensed under the
-Creative Commons Attribution-ShareAlike 4.0 International License:
-<https://creativecommons.org/licenses/by-sa/4.0/>.
+The firmware UI embeds an 8x16 monochrome atlas derived from the regular
+`ter-u16n.bdf` bitmap face from Terminus Font. The original font was created
+by Dimitar Toshkov Zhekov; the BDF identifies the copyright as
+`Copyright (C) 2020 Dimitar Toshkov Zhekov` and the license as the SIL Open
+Font License, Version 1.1 (OFL-1.1).
 
-`Bm437_IBM_DOS_ISO9.FON` is the corresponding VileR conversion and carries the
-same license. `Firmware/UI/UiFontData.h` contains a monochrome 8x16 glyph atlas
-rasterized from the TTF for use by the firmware UI; that adaptation is also
-distributed under CC BY-SA 4.0.
+- Project: https://terminus-font.sourceforge.net/
+- Source BDF: `ter-u16n.bdf`, Terminus Font 4.49.1 source family.
+- License: SIL Open Font License 1.1.
+- Embedded derivative: `Firmware/UI/UiFontData.h`.
+- Rasterization: fixed 8x16 glyph cells, indexed in IBM CP437 order so the
+  existing firmware UI box-drawing characters remain available.
 
-Changes: the font is rasterized to a fixed 8x16 monochrome firmware atlas.
+The embedded atlas is distributed as part of NA.Firmware and is not sold as a
+standalone font. The derivative is named the NA firmware bitmap atlas and does
+not claim the reserved font name for a modified font.
+
+### SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+
+PREAMBLE
+
+The goals of the Open Font License (OFL) are to stimulate worldwide development
+of collaborative font projects, to support the font creation efforts of
+academic and linguistic communities, and to provide a free and open framework
+in which fonts may be shared and improved in partnership with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The fonts,
+including any derivative works, can be bundled, embedded, redistributed and/or
+sold with any software provided that any reserved names are not used by
+derivative works. The fonts and derivatives, however, cannot be released under
+any other type of license. The requirement for fonts to remain under this
+license does not apply to any document created using the fonts or their
+derivatives.
+
+DEFINITIONS
+
+"Font Software" refers to the set of files released by the Copyright Holder(s)
+under this license and clearly marked as such. This may include source files,
+build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the copyright
+statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting, or
+substituting -- in part or in whole -- any of the components of the Original
+Version, by changing formats or by porting the Font Software to a new
+environment.
+
+"Author" refers to any designer, engineer, programmer, technical writer or
+other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the Font Software, to use, study, copy, merge, embed, modify, redistribute,
+and sell modified and unmodified copies of the Font Software, subject to the
+following conditions:
+
+1) Neither the Font Software nor any of its individual components, in Original
+or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy contains
+the above copyright notice and this license. These can be included either as
+stand-alone text files, human-readable headers or in the appropriate
+machine-readable metadata fields within text or binary files as long as those
+fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font Name(s)
+unless explicit written permission is granted by the corresponding Copyright
+Holder. This restriction only applies to the primary font name as presented to
+the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font Software
+shall not be used to promote, endorse or advertise any Modified Version,
+except to acknowledge the contribution(s) of the Copyright Holder(s) and the
+Author(s) or with their explicit written permission.
+
+5) The Font Software, modified or unmodified, in part or in whole, must be
+distributed entirely under this license, and must not be distributed under any
+other license. The requirement for fonts to remain under this license does not
+apply to any document created using the Font Software.
+
+TERMINATION
+
+This license becomes null and void if any of the above conditions are not met.
+
+DISCLAIMER
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL,
+INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF
+CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE
+THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
