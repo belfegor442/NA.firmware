@@ -162,7 +162,7 @@ UiRendererSelectPreferredGopMode (
 
   if (BestMode == Gop->Mode->Mode) {
     DEBUG ((DEBUG_INFO,
-      "[NA] GOP mode retained: %ux%u (mode %u/%u)\\n",
+      "[NA] GOP mode retained: %ux%u (mode %u/%u)\n",
       CurrentWidth, CurrentHeight, Gop->Mode->Mode, Gop->Mode->MaxMode));
     return;
   }
@@ -170,14 +170,14 @@ UiRendererSelectPreferredGopMode (
   Status = Gop->SetMode (Gop, (UINT32)BestMode);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_WARN,
-      "[NA] Preferred GOP mode %u rejected: %r; keeping %ux%u\\n",
+      "[NA] Preferred GOP mode %u rejected: %r; keeping %ux%u\n",
       BestMode, Status, CurrentWidth, CurrentHeight));
     return;
   }
 
   if (Gop->Mode != NULL && Gop->Mode->Info != NULL) {
     DEBUG ((DEBUG_INFO,
-      "[NA] GOP resolution selected: %ux%u (mode %u/%u)\\n",
+      "[NA] GOP resolution selected: %ux%u (mode %u/%u)\n",
       Gop->Mode->Info->HorizontalResolution,
       Gop->Mode->Info->VerticalResolution,
       Gop->Mode->Mode,
@@ -226,9 +226,8 @@ UiRendererGetGopTextSize (
   }
 
   //
-  // Keep the firmware-selected GOP mode. Changing it here can leave some
-  // firmware/monitor combinations at an unsupported or incorrectly scaled
-  // resolution.
+  // Match the glyph cell scale to the selected framebuffer resolution.
+  // The embedded source glyphs remain native 8x16 Terminus bitmaps.
   //
   if (Gop->Mode->Info->HorizontalResolution >= 2560 &&
       Gop->Mode->Info->VerticalResolution >= 1440) {
